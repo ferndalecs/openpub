@@ -298,11 +298,12 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     the looser rule from before (their text areas aren't always Publisher's).
     `tools/showntext.js` + `tools/showntext-vs-publisher.py` (`tools/showntext.ps1` runs both)
     compare, box by box, the letters OpenPub shows with the letters Publisher's frame shows.
-  * Differences left in the samples: Publisher stops a box at a row of underscores too long for
-    the line when it follows other words (Cymru textbook p6), where OpenPub breaks the row onto
-    the next lines; a line under the edge of a page-sized rectangle sits 5pt lower than in
-    Publisher (Cymru p27), and a line after a bordered text box 25pt higher (Year 7 booklet
-    p12) - neither follows from stepping whole lines or from the box's edge.
+  * A word that doesn't fit the line beside a shape moves down until it fits whole, as in
+    Publisher (rows of underscores to write on: Cymru textbook p52), and a word wider than a
+    whole line is broken on whole lines only (p6). Not in frames with columns.
+  * Differences left in the samples: a line under the edge of a page-sized rectangle sits 5pt
+    lower than in Publisher (Cymru p27), and a line after a bordered text box 25pt higher (Year
+    7 booklet p12) - neither follows from stepping whole lines or from the box's edge.
   * Fonts Publisher uses but this computer doesn't have are drawn with Calibri, so their
     lines can break differently (in the samples: Aharoni, which Office keeps in its own
     folder, and Gecko, Techno, Architects Daughter). Installed fonts whose name ends in a

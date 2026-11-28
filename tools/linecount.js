@@ -38,8 +38,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
               r.selectNodeContents(n);
               for (const rc of r.getClientRects()) {
                 if (rc.width <= 0.5 || (rc.top + rc.bottom) / 2 > shownTo) continue;
-                const line = lines.find((l) => Math.min(l.b, rc.bottom) - Math.max(l.t, rc.top) > Math.min(l.b - l.t, rc.height) * 0.5);
-                if (line) { line.t = Math.min(line.t, rc.top); line.b = Math.max(line.b, rc.bottom); } else lines.push({ t: rc.top, b: rc.bottom });
+                // (in a box with columns, lines side by side in two columns are two lines)
+                const cols = flow.opCols;
+                const kk = el.getBoundingClientRect().width / sh.w;
+                const col = cols ? Math.max(0, Math.floor(((rc.left - flow.getBoundingClientRect().left) / kk + 0.5) / (cols.w + cols.gap))) : 0;
+                const line = lines.find((l) => l.col === col && Math.min(l.b, rc.bottom) - Math.max(l.t, rc.top) > Math.min(l.b - l.t, rc.height) * 0.5);
+                if (line) { line.t = Math.min(line.t, rc.top); line.b = Math.max(line.b, rc.bottom); } else lines.push({ t: rc.top, b: rc.bottom, col });
               }
             }
           }

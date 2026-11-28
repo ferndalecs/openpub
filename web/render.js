@@ -1122,8 +1122,10 @@
     // Cut the frame into horizontal slabs where the set of shapes doesn't change. In each, the
     // text keeps to one of the gaps the shapes leave (Publisher fills every gap wide enough; one
     // is what CSS floats can do): the widest, preferring the one the slab above used.
-    const ys = Array.from(new Set(rects.flatMap((r) => [r.y0, r.y1]))).sort((a, b) => a - b);
+    const closed = (flow.opWrap.closed || []).map((q) => [Math.max(0, q[0] - sh), q[1] - sh]).filter((q) => q[1] > q[0]);
+    const ys = Array.from(new Set(rects.flatMap((r) => [r.y0, r.y1]).concat(closed.flat()))).sort((a, b) => a - b);
     const slabs = [];
+    flow.opWrap.slabs = slabs; // (for wholeWords: where the text's lines are narrowed, and how far)
     const holes = [];
     flow.opWrap.holes = holes;
     let prev = null;
@@ -1146,6 +1148,14 @@
       if (b - a < 0.01) continue;
       const xs = gapsIn(a, b);
       let gap = [0, cw];
+      // a stretch beside shapes closed for a word that didn't fit there (wholeWords)
+      if (xs && closed.some((q) => q[0] < b - 0.005 && q[1] > a + 0.005)) {
+        const lastC = slabs[slabs.length - 1];
+        if (lastC && Math.abs(lastC.b - a) < 0.01 && lastC.L >= cw - 0.01) lastC.b = b;
+        else slabs.push({ a, b, L: cw, R: cw });
+        prev = null;
+        continue;
+      }
       const minGap = minAt(a, b);
       // gaps wide enough for a word: with two or more, the text uses all of them (the floats keep
       // it between the first and the last; fillHoles makes each line skip the shapes in between)
@@ -1319,10 +1329,80 @@
     }
   }
 
+  /**
+   * Publisher never leaves a piece of a word beside a shape: a word - or a row of underscores -
+   * that doesn't fit the line a shape has narrowed moves down, line by line, until it fits whole;
+   * only a word wider than a whole line is broken, on whole lines (Cymru textbook p52: "1.____"
+   * starts under the love spoon, not beside it with its end on the next line; p6: a row of
+   * underscores longer than the line, beside a picture that reaches down past the box, isn't
+   * shown at all). The browser breaks such a word where it stands, so the stretch beside the
+   * shape is closed from that line down to where the word fits, and the floats built again.
+   */
+  function wholeWords(flow, k) {
+    const W = flow.opWrap;
+    if (W.cols) return;
+    for (let pass = 0; pass < 8; pass++) {
+      const hit = brokenWord(flow, k);
+      if (!hit) return;
+      (W.closed = W.closed || []).push(hit);
+      buildFloats(flow);
+    }
+  }
+
+  /** The first word broken across lines beside a shape: the stretch [from, to] (points down the
+   * flow, as the shapes' rectangles) to close so that it moves below, or null. */
+  function brokenWord(flow, k) {
+    const W = flow.opWrap;
+    const slabs = W.slabs || [];
+    if (!slabs.some((s) => s.R - s.L < W.cw - 0.5)) return null;
+    const sh = W.shift || 0;
+    const ft = flow.getBoundingClientRect().top;
+    const rg = document.createRange();
+    for (const span of flow.querySelectorAll('span')) {
+      const l = span.opLine;
+      const tn = span.firstChild;
+      if (!l || !tn || tn.nodeType !== 3 || tn !== span.lastChild) continue;
+      if (span.classList.contains('op-gap') || span.classList.contains('op-tab') || span.closest('.op-obj')) continue;
+      if (span.getClientRects().length < 2) continue; // (all on one line)
+      // the pieces a line can't end inside: no spaces, hyphens or hyphenation points
+      const re = /[^\s­​-]{2,}/g;
+      for (let m = re.exec(tn.data); m; m = re.exec(tn.data)) {
+        const at = (i) => { rg.setStart(tn, i); rg.setEnd(tn, i + 1); return rg.getClientRects()[0]; };
+        const first = at(m.index), last = at(m.index + m[0].length - 1);
+        if (!first || !last || Math.abs(first.top - last.top) < 1) continue; // not broken
+        // its first line, in the flow (below any shift for centred text)
+        const top = (first.top - ft) / k + l.base - l.top - sh;
+        const beside = slabs.filter((s) => s.a < top + l.lh - 0.3 && s.b > top + 0.3);
+        if (!beside.some((s) => s.R - s.L < W.cw - 0.5)) continue; // a whole line: broken as Publisher breaks it
+        rg.setStart(tn, m.index);
+        rg.setEnd(tn, m.index + m[0].length);
+        let width = 0;
+        for (const r of rg.getClientRects()) width += r.width / k;
+        const para = span.closest('.op-para');
+        const need = Math.min(width, para ? para.getBoundingClientRect().width / k : W.cw) - 0.5;
+        // down through the stretches too narrow for it
+        let to = top;
+        for (const s of slabs) {
+          if (s.b <= top + 0.6) continue;
+          if (s.a > to + 0.6 || s.R - s.L >= need) break;
+          to = s.b;
+        }
+        // (from a little inside its line: the measured top can be half a point out, and the
+        // line above must stay - p6's "Wales." went down with the underscores)
+        const from = top + Math.min(2, l.lh * 0.25);
+        if (to <= from) continue;
+        if ((W.closed || []).some((q) => q[0] <= from + sh + 0.01 && q[1] >= to + sh - 0.01)) continue; // (already closed: something else holds it)
+        return [from + sh, to + sh];
+      }
+    }
+    return null;
+  }
+
   function snapWraps(flows, k) {
     for (const flow of flows) {
       if (!flow.isConnected || !flow.opWrap) continue;
       settleGaps(flow, k);
+      wholeWords(flow, k);
       alignWrapped(flow, k);
       fillHoles(flow, k);
       keepEmptyLines(flow, k);
@@ -1351,7 +1431,12 @@
         snapped = true;
         buildFloats(flow);
       }
-      if (snapped) fillHoles(flow, k); // the floats changed: place the spacers again
+      if (snapped) {
+        // (a shape made longer to put a line on the grid narrows that stretch again: a word
+        // moved below the shape must stay whole there too - Cymru p52)
+        wholeWords(flow, k);
+        fillHoles(flow, k); // the floats changed: place the spacers again
+      }
       alignWrapped(flow, k);
     }
   }

@@ -124,5 +124,26 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   await wait(1500);
   const eng = [...T.sheets()[41].el.querySelectorAll('.op-flow')].sort((a, b) => b.textContent.length - a.textContent.length)[0];
   check('English text still is', !!eng && eng.textContent.includes('­'));
+
+  // (0.3.38) a word that doesn't fit beside a shape moves below it whole. Page 52: the row of
+  // underscores "1.____" under "Ysgrifennwch y 5 prif beth" starts below the love spoon
+  T.goTo(51);
+  await wait(1500);
+  const spoon = [...T.sheets()[51].el.querySelectorAll('.op-flow')].find((f) => /Ysgrifennwch y 5 prif beth/.test(plain(f)));
+  const ps = spoon ? [...spoon.querySelectorAll('.op-para')] : [];
+  const row1 = ps[ps.findIndex((p) => /Ysgrifennwch y 5 prif beth/.test(plain(p))) + 1];
+  const tops = row1 ? [...row1.querySelector('span').getClientRects()].map((r) => Math.round(r.top)) : [];
+  check('a row of underscores that doesn\'t fit beside a picture isn\'t broken there', !!row1 && /^1\._/.test(plain(row1)) && new Set(tops).size === 1, tops);
+  check('...it is under the picture, kept there by a closed stretch', !!spoon && (spoon.opWrap.closed || []).length >= 1, spoon && spoon.opWrap.closed);
+  // page 6: underscores longer than a line, beside a picture reaching down past the box, don't
+  // show (Publisher leaves them out); the words before them do
+  T.goTo(5);
+  await wait(1500);
+  const el6 = [...T.sheets()[5].el.querySelectorAll('.op-shape')].find((e) => e.opShape && e.opShape.text && /My name is Dafydd/.test(plain(e)));
+  const box6 = el6 && el6.querySelector(':scope > .op-text');
+  const span6 = el6 && [...el6.querySelectorAll('.op-para span')].find((s) => /Wales\./.test(s.textContent));
+  const rs6 = span6 ? [...span6.getClientRects()] : [];
+  const bottom6 = box6 ? box6.getBoundingClientRect().bottom : 0;
+  check('underscores too long for the line don\'t go beside the picture: they are left out', rs6.length >= 4 && rs6.filter((r) => r.top < bottom6).length === 3 && box6.opOverflow === true, [rs6.map((r) => Math.round(r.top)), Math.round(bottom6), box6 && box6.opOverflow]);
   done();
 })().catch((e) => { check('no error', false, String(e && e.stack || e)); done(); });
