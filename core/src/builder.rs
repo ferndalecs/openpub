@@ -444,7 +444,12 @@ impl TextCtx<'_> {
             }
             let mark = j.min(b - 1);
             let raw = q.pprops[mark].map(|x| q.paras[x].clone()).unwrap_or_default();
-            let pp = raw.over(&base_para);
+            // a paragraph that names a style takes what it doesn't set itself from that style, and
+            // so do its characters; the others from the first style
+            let styled = raw.style.map(|n| n as usize).filter(|&n| n > 0 && n < q.style_paras.len() && n < q.style_runs.len());
+            let base_para = styled.map(|n| &q.style_paras[n]).unwrap_or(&base_para);
+            let base_run = styled.map(|n| &q.style_runs[n]).unwrap_or(&base_run);
+            let pp = raw.over(base_para);
             let mut para = make_para(&pp, self);
             let mut k = i;
             while k <= mark {
@@ -452,7 +457,7 @@ impl TextCtx<'_> {
                 while m <= mark && q.cprops[m] == q.cprops[k] {
                     m += 1;
                 }
-                let rp = q.cprops[k].map(|x| q.runs[x].clone()).unwrap_or_default().over(&base_run);
+                let rp = q.cprops[k].map(|x| q.runs[x].clone()).unwrap_or_default().over(base_run);
                 let mut text = String::new();
                 let mut inline = None;
                 if m == k + 1 && q.chars[k] == 0xfffc {

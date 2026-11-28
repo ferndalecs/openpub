@@ -145,5 +145,23 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   const rs6 = span6 ? [...span6.getClientRects()] : [];
   const bottom6 = box6 ? box6.getBoundingClientRect().bottom : 0;
   check('underscores too long for the line don\'t go beside the picture: they are left out', rs6.length >= 4 && rs6.filter((r) => r.top < bottom6).length === 3 && box6.opOverflow === true, [rs6.map((r) => Math.round(r.top)), Math.round(bottom6), box6 && box6.opOverflow]);
+  // (0.3.39) a paragraph that names a text style takes its spacing and font from that style:
+  // page 56 "in Wales" has no space after (the first style has 6pt), page 27's "bara lawr" is
+  // in Cambria
+  const paras = (p, re) => T.doc().pages[p].shapes.map((s) => s.text).filter((t) => t && t.paras.some((q) => re.test(q.runs.map((r) => r.text).join('')))).map((t) => t.paras.find((q) => re.test(q.runs.map((r) => r.text).join(''))))[0];
+  const wales = paras(55, /^in Wales/), cymru = paras(55, /^yng Nghymru\?/), bara = paras(26, /^bara lawr/);
+  check('a styled paragraph takes its space after from its style', !!wales && wales.after === 0 && !!cymru && cymru.after === 6, [wales && wales.after, cymru && cymru.after]);
+  check('...and its font', !!bara && bara.runs[0].font === 'Cambria', bara && bara.runs[0].font);
+  // page 27: a box whose top lies under the page's rectangle, with room for one line only:
+  // the line is straight under the rectangle (its letters' box starts 129.6pt down the text
+  // area; a whole step on would be 135.4pt), as in Publisher
+  T.goTo(26);
+  await wait(1500);
+  const el27 = [...T.sheets()[26].el.querySelectorAll('.op-shape')].find((e) => e.opShape && e.opShape.text && /Caerdydd ydy un o/.test(plain(e)));
+  const f27 = el27 && el27.querySelector(':scope > .op-text > .op-flow');
+  const s27 = f27 && f27.querySelector('.op-para span');
+  const k27 = el27 ? el27.getBoundingClientRect().width / el27.opShape.w : 1;
+  const top27 = s27 ? (s27.getClientRects()[0].top - f27.getBoundingClientRect().top) / k27 : -1;
+  check('a first line with no room a whole step down sits straight under the shape', top27 > 128 && top27 < 132, Math.round(top27 * 10) / 10);
   done();
 })().catch((e) => { check('no error', false, String(e && e.stack || e)); done(); });

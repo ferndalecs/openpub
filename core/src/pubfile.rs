@@ -647,6 +647,9 @@ fn para_props(bs: &[Block]) -> ParaProps {
                 }
             }
             (0x04, BVal::Int(v)) => p.align = Some(*v),
+            // the paragraph's style, where it isn't the first one (Cymru p56: "in Wales" has a
+            // style with no space after; the first style has 6pt)
+            (0x19, BVal::Int(v)) => p.style = Some(*v),
             (0x0c, BVal::Int(v)) => p.first = Some(*v as i32),
             (0x0d, BVal::Int(v)) => p.left = Some(*v as i32),
             (0x0e, BVal::Int(v)) => p.right = Some(*v as i32),

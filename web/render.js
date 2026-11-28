@@ -601,7 +601,7 @@
       buildFloats(flow);
       return;
     }
-    flow.opWrap = { rects, cw, twoSided, align, minGap, long };
+    flow.opWrap = { rects, cw, twoSided, align, minGap, long, room: frame.h - m[1] - m[3] };
     buildFloats(flow);
   }
 
@@ -1419,6 +1419,11 @@
           const steps = Math.max(1, Math.ceil((L.top - expect) / L.advance - 0.02));
           const extra = expect + steps * L.advance - L.top;
           if (extra < 0.3) continue;
+          // The frame's first line, pushed down from the very top by a shape, with no room in
+          // the frame for a line at the next whole step: Publisher puts it straight under the
+          // shape (Cymru p27: a box whose top 133pt lie under a rectangle; one line of 10pt at
+          // 134.3pt, where whole lines would put it at 139.4pt and outside the 145.8pt of the box)
+          if (i === 0 && L.paraTop != null && L.paraTop < 0.5 && flow.opWrap.room != null && L.top + extra + L.h > flow.opWrap.room + 0.375 && !flow.opValign) continue;
           // the shape it was pushed under
           const r = flow.opWrap.rects.find((q) => !done.has(q) && Math.abs(q.y1 - L.top) < 1.2);
           if (!r) continue;

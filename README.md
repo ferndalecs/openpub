@@ -228,6 +228,8 @@ python tools/linecount-vs-publisher.py lines.jsonl --list   # lines per paragrap
 powershell -File tools/showntext.ps1                 # per box: the letters shown vs Publisher's
 python tools/linefit-vs-publisher.py fit.jsonl --list   # which "line fits" rule agrees with
                                                      # Publisher (tools/linefit.js)
+python tools/paratops-vs-publisher.py tops.jsonl --list   # where each paragraph starts in its
+                                                     # box (tools/paratops.js) against Publisher
 python tools/rowheights-vs-publisher.py rows.jsonl --list   # table row heights (tools/rowheights.js)
 python tools/celltext.py rows.jsonl                  # where text sits in each table row, from
                                                      # the pictures check.py made
@@ -301,9 +303,15 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   * A word that doesn't fit the line beside a shape moves down until it fits whole, as in
     Publisher (rows of underscores to write on: Cymru textbook p52), and a word wider than a
     whole line is broken on whole lines only (p6). Not in frames with columns.
-  * Differences left in the samples: a line under the edge of a page-sized rectangle sits 5pt
-    lower than in Publisher (Cymru p27), and a line after a bordered text box 25pt higher (Year
-    7 booklet p12) - neither follows from stepping whole lines or from the box's edge.
+  * A frame whose top lies under another shape, with no room for its first line a whole step
+    further down, starts that line straight under the shape (Cymru p27).
+  * Paragraphs take what they don't set themselves (space before and after, font, size) from
+    their own text style where they name one, otherwise from the first style.
+  * Differences left in the samples: a line after a bordered text box sits 25pt higher than in
+    Publisher (Year 7 booklet p12), and an empty line under a table 3pt higher (p10) - neither
+    follows from stepping whole lines or from the box's edge. A line that mixes a large space
+    with smaller text in a font this computer doesn't have is taller than Publisher's
+    (Worksheet 5 p2 title).
   * Fonts Publisher uses but this computer doesn't have are drawn with Calibri, so their
     lines can break differently (in the samples: Aharoni, which Office keeps in its own
     folder, and Gecko, Techno, Architects Daughter). Installed fonts whose name ends in a
