@@ -4639,7 +4639,7 @@
     if (pane === 'new') fillNew();
     if ((pane === 'open' || pane === 'new') && !doc) askAssoc(); else $('assocask').hidden = true;
     if (pane === 'info') fillInfo();
-    if (pane === 'print') bookletInfo();
+    if (pane === 'print' || pane === 'export') bookletInfo();
     $('file').hidden = false;
     $('filebody').scrollTop = 0;
     if (cur) cur.focus();
@@ -5305,9 +5305,79 @@
       $('zoom').value = zoomMode;
       updateButtons();
     };
-    const imgs = [...pagesEl.querySelectorAll('img')];
-    return Promise.all(imgs.map((im) => (im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
+    return loadPictures(pagesEl).then(notePictures);
   }
+  /**
+   * Before printing or making a PDF: waits until every picture in `root` has loaded - pictures,
+   * the masks of see-through pictures sent as a JPEG and a mask, WordArt picture fills and page
+   * backgrounds. One that doesn't load at its print size is asked for again whole; the pages of
+   * any still missing are returned (a gap on paper must never go unexplained).
+   */
+  async function loadPictures(root) {
+    const whole = (url) => {
+      const m = /(?:^|\/)img\/(\d+)\?/.exec(url || '');
+      return m ? `img/${m[1]}?v=${version}` : null;
+    };
+    const fetched = (url) => new Promise((ok) => {
+      const im = new Image();
+      im.onload = () => ok(im.naturalWidth > 0);
+      im.onerror = () => ok(false);
+      im.src = url;
+    });
+    const decoded = (im) => (im.decode ? im.decode().then(() => true, () => false) : Promise.resolve(true)).then((d) => d && im.naturalWidth > 0);
+    const pageOf = (e) => {
+      const slot = e.closest('.bslot');
+      if (slot) return Number(slot.dataset.page) || 0;
+      const sh = e.closest('.sheet');
+      return sh && sh.opSheet ? sh.opSheet.index + 1 : 0;
+    };
+    const missing = new Set();
+    const jobs = [];
+    for (const im of root.querySelectorAll('img')) {
+      jobs.push((async () => {
+        let ok = await decoded(im);
+        if (ok && im.opMask && !(await fetched(im.opMask))) ok = false;
+        if (ok) return;
+        // the whole picture instead (see-through parts and all, no mask)
+        const w = whole(im.getAttribute('src'));
+        im.style.webkitMask = '';
+        im.style.mask = '';
+        im.opMask = null;
+        if (w) { im.src = w; ok = await decoded(im); }
+        if (!ok) missing.add(pageOf(im));
+      })());
+    }
+    for (const im of root.querySelectorAll('image')) {
+      jobs.push((async () => {
+        const url = im.getAttribute('href');
+        if (!url || await fetched(url)) return;
+        const w = whole(url);
+        if (w && await fetched(w)) im.setAttribute('href', w); else missing.add(pageOf(im));
+      })());
+    }
+    for (const bg of root.querySelectorAll('.op-pagebg')) {
+      const m = /url\("([^"]+)"\)/.exec(bg.style.background || '');
+      if (!m || m[1].startsWith('data:')) continue;
+      jobs.push((async () => {
+        if (await fetched(m[1])) return;
+        const w = whole(m[1]);
+        if (w && await fetched(w)) bg.style.background = bg.style.background.replace(m[1], w); else missing.add(pageOf(bg));
+      })());
+    }
+    await Promise.all(jobs);
+    return [...missing].sort((a, b) => a - b);
+  }
+  /** Says which pages lost a picture (loadPictures) or couldn't be drawn (`more`); the note stays
+   * up after printing. */
+  function notePictures(pages, more) {
+    lastMissing = pages;
+    const notes = [...(more || [])];
+    const where = pages.filter((p) => p > 0);
+    const list = where.length > 1 ? where.slice(0, -1).join(', ') + ' and ' + where[where.length - 1] : String(where[0] || '');
+    if (pages.length) notes.push(`A picture ${where.length ? `on page${where.length > 1 ? 's' : ''} ${list} ` : ''}couldn't be loaded, so it is left out of the printout. Try again, or insert the picture again.`);
+    if (notes.length) showNotes(notes, 20000);
+  }
+  let lastMissing = [];
   /** Links on objects become real links while printing, so a PDF keeps them clickable. */
   function addPrintLinks(root) {
     for (const el of root.querySelectorAll('.op-shape')) {
@@ -5390,12 +5460,54 @@
     }
     return { n, sides, paper: [pw, ph], k };
   }
+  /** File > Print and Export: what a booklet of this publication takes, which of its pages are
+   * blank (the pages are made up to a multiple of 4 at the end, as Publisher does) and a map of
+   * the sheets, so the blank halves are expected rather than a surprise. */
   function bookletInfo() {
     if (!doc) return;
     const b = bookletPlan();
-    const blanks = b.n - doc.pages.length;
+    const pages = doc.pages.length;
+    const blanks = b.n - pages;
     const paper = b.k < 1 ? 'A4 paper (landscape), with each page printed smaller' : `paper ${fmtCm(b.paper[0])} × ${fmtCm(b.paper[1])} cm`;
-    $('bookinfo').textContent = `${doc.pages.length} page${doc.pages.length > 1 ? 's' : ''} on ${b.n / 4} sheet${b.n > 4 ? 's' : ''} of ${paper}${blanks ? `; ${blanks} blank page${blanks > 1 ? 's' : ''} added at the end` : ''}.`;
+    const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    $('bookinfo').textContent = `${s(pages, 'page')} on ${s(b.n / 4, 'sheet')} of ${paper}${blanks ? `; ${s(blanks, 'blank page')} at the end (see below)` : ''}.`;
+    $('pdfbookinfo').textContent = `The pages two to a side, ready to print on both sides and fold (see File > Print).${blanks ? ` ${s(blanks, 'blank page')} at the end.` : ''}`;
+    const nums = [];
+    for (let i = pages; i < b.n; i++) nums.push(i + 1);
+    const list = nums.length > 1 ? nums.slice(0, -1).join(', ') + ' and ' + nums[nums.length - 1] : String(nums[0]);
+    const which = ['the back cover', 'the inside of the back cover and the back cover', 'the last page inside, the inside of the back cover and the back cover'][blanks - 1];
+    $('bookblanks').textContent = blanks
+      ? `A folded booklet needs a multiple of 4 pages, so this one has ${b.n}: ${blanks > 1 ? 'pages' : 'page'} ${list} (${which}) ${blanks > 1 ? 'are' : 'is'} left blank, shaded below. To use ${blanks > 1 ? 'them' : 'it'}, add ${s(blanks, 'page')} with Page > Add page.`
+      : `${s(pages, 'page')} fill the sheets exactly: no blank pages are added.`;
+    // the map: one card per sheet, its front and back, each half with its page
+    const map = $('bookmap');
+    map.textContent = '';
+    const hh = 40, hw = Math.max(20, Math.min(64, Math.round(hh * doc.width / doc.height)));
+    const name = (i) => (i < pages ? String(i + 1) : 'blank');
+    for (let i = 0; i < b.sides.length; i += 2) {
+      const card = mk('div', 'bsheet');
+      card.setAttribute('role', 'listitem');
+      const [f, bk] = [b.sides[i], b.sides[i + 1]];
+      card.setAttribute('aria-label', `Sheet ${i / 2 + 1}: front ${name(f[0])} and ${name(f[1])}, back ${name(bk[0])} and ${name(bk[1])}`);
+      card.appendChild(mk('b', null, `Sheet ${i / 2 + 1}`));
+      const faces = mk('div', 'bfaces');
+      for (const [side, label] of [[f, 'front'], [bk, 'back']]) {
+        const face = mk('div', 'bface');
+        const two = mk('div', 'bpair');
+        two.setAttribute('aria-hidden', 'true');
+        for (const p of side) {
+          const half = mk('span', p < pages ? 'bhalf' : 'bhalf blank', name(p));
+          half.style.width = hw + 'px';
+          half.style.height = hh + 'px';
+          two.appendChild(half);
+        }
+        face.appendChild(two);
+        face.appendChild(mk('span', 'blab', label));
+        faces.appendChild(face);
+      }
+      card.appendChild(faces);
+      map.appendChild(card);
+    }
   }
   /** Lays the booklet out for printing (off screen until printed); `printRestore` takes it away. */
   function prepareBooklet() {
@@ -5410,6 +5522,8 @@
     box.id = 'printbook-out';
     document.body.appendChild(box);
     const finish = [];
+    const failed = [];
+    const why = (e) => (e && e.message ? e.message : String(e));
     for (const pair of b.sides) {
       const side = document.createElement('div');
       side.className = 'bside';
@@ -5422,15 +5536,27 @@
         slot.style.width = doc.width * b.k + 'pt';
         slot.style.height = doc.height * b.k + 'pt';
         if (i < doc.pages.length) {
-          const wrap = OpenPub.renderPage(doc, i, { scale: b.k, imageUrl, imageMask });
-          slot.appendChild(wrap);
-          finish.push(wrap);
+          slot.dataset.page = i + 1;
+          // (a page OpenPub can't draw is left blank and said so, as on screen: the others print)
+          try {
+            const wrap = OpenPub.renderPage(doc, i, { scale: b.k, imageUrl, imageMask });
+            wrap.opIndex = i;
+            slot.appendChild(wrap);
+            finish.push(wrap);
+          } catch (e) {
+            slot.textContent = '';
+            failed.push(`Page ${i + 1} couldn't be drawn: ${why(e)}`);
+          }
+        } else {
+          slot.classList.add('bblank');
         }
         side.appendChild(slot);
       }
       box.appendChild(side);
     }
-    for (const w of finish) w.opFinish();
+    for (const w of finish) {
+      try { w.opFinish(); } catch (e) { failed.push(`Page ${w.opIndex + 1} may not be drawn completely: ${why(e)}`); }
+    }
     addPrintLinks(box);
     document.body.classList.add('bookprint');
     printRestore = () => {
@@ -5443,8 +5569,7 @@
       document.body.classList.remove('bookprint');
       updateButtons();
     };
-    const imgs = [...box.querySelectorAll('img')];
-    return Promise.all(imgs.map((im) => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()))).then(() => b);
+    return loadPictures(box).then((pages) => notePictures(pages, failed)).then(() => b);
   }
   function printBooklet() {
     if (!doc || busy) return;
@@ -5937,7 +6062,7 @@
       quiet: (v) => { quiet = !!v; }, toLocal, gridHit, rowEdges,
       clean: () => setDirty(false),
       setBorderArt, setBorderSize, docBorders,
-      bookletPlan, prepareBooklet, exportBookletPdf, printRestore: () => printRestore && printRestore(),
+      bookletPlan, prepareBooklet, exportBookletPdf, printRestore: () => printRestore && printRestore(), loadPictures, lastMissing: () => lastMissing,
       // (printing as printAll does it, without the print dialog)
       preparePrintPictures: () => preparePictures(PRINT_DPI).then(preparePrint),
       preparePdfPictures: () => preparePictures(PDF_DPI).then(preparePrint), pdfSplit: () => pdfSplit,

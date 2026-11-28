@@ -818,7 +818,7 @@
       <p class="lead">Save a copy of this publication in another format. The publication itself isn't changed.</p>
       <div class="rows">
         <button id="pdf" class="rowbtn" title="Save every page as a PDF"><b>PDF</b><span>Every page at its real size, with real text. Best for sharing and printing.</span></button>
-        <button id="pdfbook" class="rowbtn" title="Save a PDF laid out as a folded booklet"><b>PDF booklet</b><span>The pages two to a side, ready to print on both sides and fold (see File &gt; Print).</span></button>
+        <button id="pdfbook" class="rowbtn" title="Save a PDF laid out as a folded booklet"><b>PDF booklet</b><span id="pdfbookinfo">The pages two to a side, ready to print on both sides and fold (see File &gt; Print).</span></button>
         <button id="png" class="rowbtn"><b>Picture of this page</b><span>The page you are on as a PNG picture (150 dots per inch), for a website, an e-mail or a slide.</span></button>
         <button id="docx" class="rowbtn"><b>Word document</b><span>Editable text boxes, tables and pictures in a .docx file. Word lays text out itself, so line breaks can differ.</span></button>
       </div>
@@ -832,12 +832,14 @@
         <button id="printcheck" class="rowbtn" title="Look for things to fix before printing (File > Info)"><b>Check first</b><span>Text that doesn't fit, objects off the page, blurry pictures, placeholder text left in.</span></button>
       </div>
       <h2>Printing a booklet</h2>
+      <p class="lead" id="bookblanks">A folded booklet needs a multiple of 4 pages: blank pages are added at the end when the publication has fewer.</p>
+      <div id="bookmap" role="list" aria-label="How the pages go on the sheets of paper"></div>
       <ol class="steps">
         <li>In the print window, choose <b>Print on both sides</b> and <b>Flip on short edge</b> (the names vary between printers).</li>
         <li>Choose <b>Landscape</b> if the printer asks.</li>
         <li>Fold the stack of sheets in half, with the first page on the outside, and staple along the fold.</li>
       </ol>
-      <p class="lead">Blank pages are added at the end when the number of pages isn't a multiple of 4. A printer that can't print on both sides can print the odd sheets first, then the even ones on the back.</p>
+      <p class="lead">A printer that can't print on both sides can print the odd sheets first, then the even ones on the back.</p>
     </section>
     <section id="fp-info" hidden>
       <h1>Info</h1>

@@ -123,7 +123,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   on objects, page backgrounds; pictures sized like the PDF's: the same booklet gives a 1.4 MB
   Word document) and print (pictures sent at 300 dpi for the size they're printed, not the
   camera's size) - every page, or as a folded booklet (pages two to a
-  side in folding order, on A4 for pages bigger than A5; also as a PDF booklet).
+  side in folding order, on A4 for pages bigger than A5; also as a PDF booklet). Blank pages
+  make a booklet up to a multiple of 4 at the end, as in Publisher; File > Print shows a map of
+  the sheets with the blank halves shaded, and says how many pages would fill them. Before
+  printing or a PDF, every picture is loaded first; one that can't be is asked for again whole,
+  and a picture that still can't be loaded is named with its page instead of leaving an
+  unexplained gap. Page colours and table shading print even when the print window's
+  "Background graphics" is off.
 * **Convert many files at once**: File > Open > Convert a whole folder turns every Publisher file
   in a folder and its subfolders into PDFs, Word documents or `.opub` files, saved next to the
   originals (which aren't changed); files already converted are skipped, and the work carries on
@@ -225,7 +231,10 @@ python tools/linecount-vs-publisher.py lines.jsonl --list   # lines per paragrap
 shapes and WordArt, vertical alignment, columns, page backgrounds, BorderArt) - see `samples/probe/`. `tools/samples.py` lists the
 samples and their slugs.
 
-The editor has automated checks that run inside a debug build:
+The editor has automated checks that run inside a debug build. `powershell -File
+tools/suites.ps1` runs all of them (or `tools/suites.ps1 booktest pdftest` some), each through
+`tools/runtest.ps1`, which opens its window on a second monitor without taking the keyboard;
+logs go to `out/log-<suite>.txt`. One by one:
 `target/debug/openpub.exe samples/year7-booklet.pub --eval=tools/edittest.js` (and
 `tools/apptest.js`, `tools/filetest.js` for the File screen and status bar, `tools/findtest.js` for Find &
 Replace and the text buttons, `tools/pagetest.js` for the shapes gallery, align/flip and page
@@ -233,7 +242,7 @@ setup, `tools/extratest.js` for WordArt, effects, links, table styles, picture a
 the page picture and the designs, `tools/wraptest.js` for editing text that flows round a
 shape, `tools/safetytest.js` for not losing unsaved work, `tools/linktest.js` for linked text boxes
 and text positions, `tools/texttest.js` for the font and size lists, WordArt typed on the page and
-text that doesn't fit). `tools/booktest.js` covers pattern fills and booklets; `tools/bordertest.js` picture borders and 3-D WordArt; `tools/gaptest.js` the marker on turned boxes, PDF links and pictures in shapes in Word; `tools/holetest.js` (on the Cymru textbook) text carried on past boxes in the middle of a line, freeform shapes and unhyphenated Welsh text; `tools/a11ytest.js` accessibility: names for screen readers, WCAG AA contrast and focus styles on every ribbon tab, the File screen and Help, and working the page with the keyboard (Tab / Shift+Tab step through the objects, Esc then Tab leaves the page); `tools/pdftest.js` (Year 7 booklet) pictures asked for at the size they are shown while a PDF is made (the PDF must come out under 5 MB); `tools/sharetest.js` saving over a publication someone else has saved since (keep both / replace). `tools/helptest.js` covers the help page, the table grid, the designs (all their text must
+text that doesn't fit). `tools/booktest.js` covers pattern fills and booklets; `tools/bordertest.js` picture borders and 3-D WordArt; `tools/gaptest.js` the marker on turned boxes, PDF links and pictures in shapes in Word; `tools/holetest.js` (on the Cymru textbook) text carried on past boxes in the middle of a line, freeform shapes and unhyphenated Welsh text; `tools/a11ytest.js` accessibility: names for screen readers, WCAG AA contrast and focus styles on every ribbon tab, the File screen and Help, and working the page with the keyboard (Tab / Shift+Tab step through the objects, Esc then Tab leaves the page); `tools/pdftest.js` (Year 7 booklet) pictures asked for at the size they are shown while a PDF is made (the PDF must come out under 5 MB), and a PDF booklet that `tools/bookpdf.py` checks half by half against the plain PDF (every page where it belongs and drawn the same, only the padding pages blank); `tools/sharetest.js` saving over a publication someone else has saved since (keep both / replace). `tools/helptest.js` covers the help page, the table grid, the designs (all their text must
 fit), the page sizes and the tooltips. `tools/drawtest.js` covers drawing with the mouse, snapping,
 the right-click menu, colour swatches, arrowheads and pictures by paste and drop.
 `tools/rectest.ps1` checks recovery copies: a window is killed mid-work

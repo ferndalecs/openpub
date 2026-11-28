@@ -1,0 +1,73 @@
+# Runs the automated test suites (tools/*test.js) in the debug build, one after another, quietly
+# (test windows on the second monitor, no focus; see tools/runtest.ps1). From any folder:
+#   powershell -File tools\suites.ps1              (all of them)
+#   powershell -File tools\suites.ps1 booktest pdftest
+# Prints each suite's FAIL and SUMMARY lines; full logs in out\log-<suite>.txt. Needs the sample
+# publications in samples\ (not in the repository) and `cargo build -p openpub` first.
+Set-Location (Split-Path -Parent $PSScriptRoot)
+New-Item -ItemType Directory -Force out | Out-Null
+$tests = @(
+  @('samples\year7-booklet.pub', 'edittest', 240),
+  @('samples\probe\probe-wrap.pub', 'wraptest', 120),
+  @('samples\Worksheet_8.pub', 'extratest', 150),
+  @('samples\Worksheet_8.pub', 'findtest', 150),
+  @('samples\Worksheet_8.pub', 'pagetest', 150),
+  @('samples\Worksheet_8.pub', 'filetest', 150),
+  @('out\hostile.opub', 'sectest', 150),
+  @('samples\Worksheet_8.pub', 'safetytest', 120),
+  @('samples\probe\probe-linked.pub', 'linktest', 120),
+  @('samples\Worksheet_8.pub', 'texttest', 150),
+  @('samples\Worksheet_8.pub', 'drawtest', 150),
+  @('samples\Worksheet_8.pub', 'helptest', 150),
+  @('samples\Worksheet_8.pub', 'booktest', 120),
+  @('samples\probe\probe-shapes.pub', 'bordertest', 120),
+  @('samples\Worksheet_8.pub', 'gaptest', 120),
+  @('samples\Cymru Textbook (1) 9 and 10.pub', 'holetest', 240),
+  @('samples\Worksheet_8.pub', 'a11ytest', 200),
+  @('samples\year7-booklet.pub', 'pdftest', 300),
+  @('samples\Worksheet_8.pub', 'sharetest', 120),
+  @('samples\Worksheet_8.pub', 'converttest', 300),
+  @('samples\Cymru Textbook (1).pub', 'splittest', 300),
+  @('samples\probe\probe-shapes.pub', 'shadowtest', 150),
+  @('samples\Worksheet_8.pub', 'chaintest', 150),
+  @('samples\Worksheet_8.pub', 'symtest', 150),
+  @('samples\Worksheet_8.pub', 'wrapuitest', 150),
+  @('samples\Worksheet_8.pub', 'painttest', 150),
+  @('samples\Worksheet_8.pub', 'checktest', 150)
+)
+# (not $want: a suite may use that name)
+$only = @($args)
+foreach ($t in $tests) {
+  if ($only.Count -and $only -notcontains $t[1]) { continue }
+  "== $($t[1])"
+  if ($t[1] -eq 'sectest' -and -not (Test-Path out\hostile.opub)) { python tools\make-hostile-opub.py out\hostile.opub | Out-Null }
+  if ($t[1] -eq 'pdftest') { Remove-Item out\pdf-y7.pdf, out\pdfbook-y7.pdf -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'splittest') { Remove-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'converttest') {
+    Remove-Item -Recurse -Force out\conv -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force 'out\conv\src\Year 7', out\conv\empty | Out-Null
+    Copy-Item samples\Worksheet_8.pub out\conv\src\
+    Copy-Item 'samples\Naked Mole Rat Article.pub' 'out\conv\src\Year 7\'
+    [IO.File]::WriteAllBytes("$PWD\out\conv\src\damaged.pub", [byte[]](1..3000 | ForEach-Object { $_ % 251 }))
+  }
+  if ($t[1] -eq 'sharetest') { Remove-Item out\share-poster*.opub -ErrorAction SilentlyContinue }
+  & "$PSScriptRoot\runtest.ps1" -File $t[0] -Script "tools\$($t[1]).js" -Log "out\log-$($t[1]).txt" -Timeout $t[2] | Select-String 'FAIL|SUMMARY|TIMEOUT' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }
+  if ($t[1] -eq 'pdftest') {
+    $f = Get-Item out\pdf-y7.pdf -ErrorAction SilentlyContinue
+    if ($f -and $f.Length -lt 5MB) { '[runner] OK   the PDF is ' + [math]::Round($f.Length / 1MB, 1) + ' MB' } else { '[runner] FAIL the PDF is missing or too big' }
+    if (Test-Path out\pdfbook-y7.pdf) {
+      python tools\bookpdf.py out\pdfbook-y7.pdf out\pdf-y7.pdf | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[bookpdf] ' + $_.Line }
+    } else { '[runner] FAIL the PDF booklet is missing' }
+  }
+  if ($t[1] -eq 'splittest') {
+    $f = Get-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue
+    if ($f -and $f.Length -lt 14MB) { '[runner] OK   the Cymru PDF is ' + [math]::Round($f.Length / 1MB, 1) + ' MB (16.5 before)' } else { '[runner] FAIL the Cymru PDF is missing or too big' }
+  }
+  if ($t[1] -eq 'converttest') {
+    $made = @('word\Worksheet_8.docx', 'word\Year 7\Naked Mole Rat Article.docx', 'word\openpub-convert.log', 'pdf\Worksheet_8.pdf', 'pdf\Year 7\Naked Mole Rat Article.pdf', 'opub\Naked Mole Rat Article.opub')
+    $missing = @($made | Where-Object { -not (Test-Path "out\conv\$_") -or (Get-Item "out\conv\$_").Length -lt 500 })
+    $extra = @(Get-ChildItem -Recurse out\conv\src -File | Where-Object { $_.Extension -ne '.pub' })
+    if (-not $missing.Count -and -not $extra.Count) { '[runner] OK   the converted files are there, and nothing was added to the source folder' } else { "[runner] FAIL missing: $missing; added to the source: $($extra.Name)" }
+  }
+}

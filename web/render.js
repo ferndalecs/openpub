@@ -6,7 +6,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
 
   const CSS = `
-.op-page { position: relative; background: #fff; overflow: hidden; font-kerning: normal; text-rendering: geometricPrecision; -webkit-font-smoothing: antialiased; }
+.op-page { position: relative; background: #fff; overflow: hidden; font-kerning: normal; text-rendering: geometricPrecision; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .op-page * { box-sizing: border-box; }
 .op-shape { position: absolute; }
 .op-svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -1656,6 +1656,7 @@
         const m = `url("${mask}") 0 0 / 100% 100% no-repeat`;
         img.style.webkitMask = m;
         img.style.mask = m;
+        img.opMask = mask; // (loaded before printing: app.js loadPictures)
       }
       const c = shape.crop || [0, 0, 0, 0];
       const iw = shape.w / Math.max(0.01, 1 - c[0] - c[2]);

@@ -2,7 +2,8 @@
 // the camera's size. Run inside a debug build on the Year 7 booklet (photos of 1600 pixels shown
 // 2 cm wide):
 //   openpub.exe samples/year7-booklet.pub --eval=tools/pdftest.js
-// Writes out/pdf-y7.pdf; the runner checks its size (under 5 MB; it was 40 MB).
+// Writes out/pdf-y7.pdf; the runner checks its size (under 5 MB; it was 40 MB). Also writes
+// out/pdfbook-y7.pdf, the booklet, which the runner checks with tools/bookpdf.py.
 const T = OpenPubApp.test;
 const log = (t) => window.ipc.postMessage(JSON.stringify({ cmd: 'log', text: String(t) }));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,9 +34,18 @@ const check = (name, cond, detail) => {
     await T.preparePrintPictures();
     const printed = [...document.querySelectorAll('#pages img')].map((i) => i.getAttribute('src') || '').filter((s) => /max=/.test(s)).map((s) => +s.match(/max=(\d+)/)[1]);
     check('printing asks for the pictures at 300 dpi (more than the PDF\'s 220)', printed.length === m.length && Math.min(...printed) > Math.min(...m) && Math.round(Math.max(...printed) / Math.max(...m) * 100) >= 130, [Math.min(...printed), Math.min(...m)]);
+    check('...every picture loaded first', T.lastMissing().length === 0, T.lastMissing());
     T.printRestore();
     await wait(300);
     check('...and afterwards the full pictures again', [...document.querySelectorAll('#pages img')].every((i) => !/max=/.test(i.getAttribute('src') || '')));
+
+    // the same publication as a PDF booklet (0.3.34): tools/bookpdf.py compares each half of
+    // each sheet with the page of pdf-y7.pdf it should hold
+    T.exportBookletPdf.path = OPENPUB_OUT + 'pdfbook-y7.pdf';
+    T.exportBookletPdf();
+    for (let i = 0; i < 50 && !document.getElementById('printbook-out'); i++) await wait(100);
+    for (let i = 0; i < 1800 && T.state().busy; i++) await wait(100);
+    check('a PDF booklet is written, every picture loaded first', !T.state().busy && T.lastMissing().length === 0, T.lastMissing());
   } catch (e) {
     check('no error', false, String(e && e.stack || e));
   }
