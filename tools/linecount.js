@@ -1,0 +1,52 @@
+// Lists how many lines each paragraph of each text box takes in OpenPub, and where its lines end
+// in a hyphen, for linecount-vs-publisher.py. Run inside a debug build:
+//   openpub.exe <file.pub> --eval=tools/linecount.js
+// Prints one line: LINES {"name": ..., "boxes": [{page, x, y, w, h, paras: [{n, hy, text}]}]}
+const T = OpenPubApp.test;
+const log = (t) => window.ipc.postMessage(JSON.stringify({ cmd: 'log', text: String(t) }));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  try {
+    const doc = T.doc();
+    const boxes = [];
+    for (let p = 0; p < doc.pages.length; p++) {
+      T.goTo(p);
+      await wait(250);
+      const sheet = T.sheets()[p];
+      if (!sheet || !sheet.el) continue;
+      for (const el of sheet.el.querySelectorAll('.op-shape')) {
+        const sh = el.opShape;
+        if (!sh || !sh.text || sh.kind === 'table' || sh.rotation || sh.wordart) continue;
+        const flow = [...el.children].map((c) => c.querySelector && c.querySelector('.op-flow')).find(Boolean) || el.querySelector(':scope > .op-text .op-flow');
+        if (!flow || flow.closest('td')) continue;
+        const paras = [];
+        for (const para of flow.children) {
+          if (!para.classList.contains('op-para')) continue;
+          // lines: pieces of text whose heights overlap are on the same line (text of different
+          // sizes, or a bullet, starts at different heights on one line)
+          const lines = [];
+          for (const span of para.querySelectorAll('span')) {
+            if (span.classList.contains('op-wrap') || span.closest('.op-obj')) continue;
+            for (const n of span.childNodes) {
+              if (n.nodeType !== 3 || !/\S/.test(n.nodeValue)) continue;
+              const r = document.createRange();
+              r.selectNodeContents(n);
+              for (const rc of r.getClientRects()) {
+                if (rc.width <= 0.5) continue;
+                const line = lines.find((l) => Math.min(l.b, rc.bottom) - Math.max(l.t, rc.top) > Math.min(l.b - l.t, rc.height) * 0.5);
+                if (line) { line.t = Math.min(line.t, rc.top); line.b = Math.max(line.b, rc.bottom); } else lines.push({ t: rc.top, b: rc.bottom });
+              }
+            }
+          }
+          const hidden = para.style.visibility === 'hidden';
+          paras.push({ n: hidden ? -1 : lines.length, text: para.textContent.replace(/[­⁠]/g, '').slice(0, 40) });
+        }
+        boxes.push({ page: p + 1, x: sh.x, y: sh.y, w: sh.w, h: sh.h, paras });
+      }
+    }
+    log('LINES ' + JSON.stringify({ name: doc.name, boxes }));
+  } catch (e) {
+    log('ERROR ' + e + ' ' + e.stack);
+  }
+  T.send({ cmd: 'quit' });
+})();

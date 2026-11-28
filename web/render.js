@@ -2490,6 +2490,11 @@
         // for text - doesn't push its text away
         const m = f.text.margins || [0, 0, 0, 0], SIDE = 12;
         if (r[0] - d[0] <= fr[0] + m[0] + SIDE && r[1] - d[1] <= fr[1] + m[1] && r[2] + d[2] >= fr[2] - m[2] - SIDE && r[3] + d[3] >= fr[3] - m[3]) continue;
+        // a shape reaching only a sliver into the top of the text (less than 4pt, wrap distance
+        // included) leaves the first line alone: it lies in the line's extra spacing, above the
+        // letters (Cymru p1: a photo 3.4pt into "Enw: ____", which stays one line in Publisher).
+        // Square wrapping only: a text box wrapped through, 3.5pt into the text, does move it (Year 7 p11)
+        if (mode === 'square' && r[1] - d[1] <= fr[1] + m[1] && r[3] + d[3] - (fr[1] + m[1]) < 4) continue;
         const bands = (mode === 'tight' || mode === 'through') && !o.wordart ? outlineBands(o) : null;
         if (bands) {
           for (const b of bands) rects.push([b[0] - d[0] - f.x, b[1] - f.y, b[2] + d[2] - f.x, b[3] - f.y, o.seq]);

@@ -217,6 +217,8 @@ python tools/inkrows.py <slug> <page> x0 y0 x1 y1    # where text lines start, o
 powershell -File tools/pubprobe.ps1 -Pub x.pub -Pages 2 -Expr '$s.TextWrap.Type'   # ask Publisher
 python tools/overflow-vs-publisher.py over.jsonl    # boxes OpenPub says don't fit (tools/overflowlist.js):
                                                      # does Publisher's frame show all their text?
+python tools/linecount-vs-publisher.py lines.jsonl --list   # lines per paragraph (tools/linecount.js)
+                                                     # against Publisher's: 98% agree on the samples
 ```
 
 `tools/makeprobe*.ps1` build test publications in Publisher through automation (wrapping, lists,
