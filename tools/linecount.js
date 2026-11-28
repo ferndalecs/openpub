@@ -19,6 +19,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         if (!sh || !sh.text || sh.kind === 'table' || sh.rotation || sh.wordart) continue;
         const flow = [...el.children].map((c) => c.querySelector && c.querySelector('.op-flow')).find(Boolean) || el.querySelector(':scope > .op-text .op-flow');
         if (!flow || flow.closest('td')) continue;
+        // only the lines the box shows count (Publisher's LinesCount is of the text its frame
+        // shows): down to where the flow is cut off, or the frame's edge
+        const boxEl = flow.parentElement;
+        const shownTo = flow.classList.contains('op-cut') ? flow.getBoundingClientRect().bottom
+          : boxEl && boxEl.classList.contains('op-whole') ? Infinity : (boxEl || el).getBoundingClientRect().bottom;
         const paras = [];
         for (const para of flow.children) {
           if (!para.classList.contains('op-para')) continue;
@@ -32,7 +37,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
               const r = document.createRange();
               r.selectNodeContents(n);
               for (const rc of r.getClientRects()) {
-                if (rc.width <= 0.5) continue;
+                if (rc.width <= 0.5 || (rc.top + rc.bottom) / 2 > shownTo) continue;
                 const line = lines.find((l) => Math.min(l.b, rc.bottom) - Math.max(l.t, rc.top) > Math.min(l.b - l.t, rc.height) * 0.5);
                 if (line) { line.t = Math.min(line.t, rc.top); line.b = Math.max(line.b, rc.bottom); } else lines.push({ t: rc.top, b: rc.bottom });
               }

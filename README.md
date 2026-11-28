@@ -228,6 +228,9 @@ python tools/linecount-vs-publisher.py lines.jsonl --list   # lines per paragrap
 powershell -File tools/showntext.ps1                 # per box: the letters shown vs Publisher's
 python tools/linefit-vs-publisher.py fit.jsonl --list   # which "line fits" rule agrees with
                                                      # Publisher (tools/linefit.js)
+python tools/rowheights-vs-publisher.py rows.jsonl --list   # table row heights (tools/rowheights.js)
+python tools/celltext.py rows.jsonl                  # where text sits in each table row, from
+                                                     # the pictures check.py made
 ```
 
 `tools/makeprobe*.ps1` build test publications in Publisher through automation (wrapping, lists,
@@ -306,6 +309,13 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     weight (Gill Sans Ultra Bold, Rockwell Extra Bold) are found by that name.
   * Some tables that Publisher shows with white cells (no fill stored for them in the file)
     are see-through in OpenPub; what tells Publisher to fill them isn't known yet.
+  * Table rows are as tall as Publisher makes them: a row that has to grow for its text is its
+    text, the cell's margins and half its top and bottom borders (the whole border at the
+    table's top and bottom edge) - all 342 rows of the samples within 0.3pt
+    (`tools/rowheights.js` + `tools/rowheights-vs-publisher.py`). Where the text sits in its row
+    (`tools/celltext.py`, on the pictures check.py makes) agrees to about half a point on most
+    tables; on one (Cymru textbook p43: bold Comic Sans, 2.25pt borders, no cell margins)
+    Publisher's text is a point higher, for a reason not found.
 * Editing: undo while typing is per editing session. When a shape that text flows around is
   moved in a document saved by Publisher, the text follows Publisher's saved list of what it
   flows around (shapes added in OpenPub always count). Editing a text box removes any optional

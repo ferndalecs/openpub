@@ -2254,11 +2254,13 @@
       if (r1 > c.r0) td.rowSpan = r1 - c.r0 + 1;
       if (c1 > c.c0) td.colSpan = c1 - c.c0 + 1;
       // the text starts inside the border: Publisher draws borders centred on the grid lines and
-      // keeps the text clear of the inner half (Cymru p43: 2.25pt borders, lines break earlier)
-      // (not above and below: rows grown to fit Century Gothic text are about 1pt taller in
-      // Publisher - Year 7 booklet p17 - but adding the borders there makes Cymru p73 worse)
+      // keeps the text clear of the inner half (Cymru p43: 2.25pt borders, lines break earlier).
+      // Above and below too, and at the table's top and bottom edges the whole border: measured
+      // with tools/rowheights.js on the 19 rows of the samples that Publisher makes taller than
+      // saved for their text - text + margins + those borders gives Publisher's row height to
+      // 0.1pt (Year 7 booklet p4, p17, p20, p21; no borders, p12: nothing added).
       const bw = (i) => (c.borders[i] ? c.borders[i].width / 2 : 0);
-      const m = [c.margins[0] + bw(0), c.margins[1], c.margins[2] + bw(2), c.margins[3]];
+      const m = [c.margins[0] + bw(0), c.margins[1] + bw(1) * (c.r0 === 0 ? 2 : 1), c.margins[2] + bw(2), c.margins[3] + bw(3) * (r1 === rows.length - 1 ? 2 : 1)];
       td.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
       td.style.verticalAlign = c.valign;
       if (c.fill) {
@@ -2279,12 +2281,20 @@
       const lp = c.paras[c.paras.length - 1];
       const lr = lp && lp.runs.find((r) => !r.object && r.size);
       // Publisher's cell: the last line adds none of its extra line spacing to the row, and the
-      // text starts a little lower (about a fifth of the font's line gap) - measured on Cymru p35,
-      // Year 7 booklet p11 and p21
+      // text sits a little lower in its lines than in a text box (about a fifth of the font's
+      // line gap: Calibri, 16pt, 0.8pt - measured without borders on Year 7 booklet p12). That
+      // doesn't make the row taller (p12's rows, tools/rowheights.js), so the text is moved
+      // rather than padded as it was until 0.3.36.
       if (lr && !lp.spacing_exact && lp.spacing > 1) inner.style.marginBottom = pt(-(lp.spacing - 1) * lineEm(lr.font, lr.bold, lr.italic) * lr.size);
       const fp = c.paras[0];
       const fr0 = fp && fp.runs.find((r) => !r.object && r.size);
-      if (fr0 && FONTS[fr0.font]) inner.style.paddingTop = pt(0.22 * FONTS[fr0.font].gap * fr0.size);
+      // (...as far as the top border hasn't already moved it: with 1pt borders Calibri text sits
+      // where the border puts it - Cymru p73 - and with none or hairlines lower - p11, Year 7 p12)
+      const lower = fr0 && FONTS[fr0.font] ? 0.22 * FONTS[fr0.font].gap * fr0.size - (m[1] - c.margins[1]) : 0;
+      if (lower > 0.05) {
+        inner.style.position = 'relative';
+        inner.style.top = pt(lower);
+      }
       td.appendChild(inner);
       rows[c.r0].appendChild(td);
       if (c.borders.some((b) => b)) drawn.push({ td, borders: c.borders });
