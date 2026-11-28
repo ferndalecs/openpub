@@ -89,6 +89,41 @@ const styled = (r) => !!r && r.bold === true && r.color === '#c00000' && r.size 
     check('an object\'s look (fill, outline, shadow) goes to the object clicked', rect.fill && rect.fill.color === '#ff0000' && rect.line.color === '#0000ff' && rect.line.width === 3 && rect.shadow && rect.shadow.dx === 3, [rect.fill, rect.line, rect.shadow]);
     check('...one undo step, and the clicked object is selected', T.state().undo === u2 + 1 && T.state().sel.shape === rect);
 
+    // Word's keys: Ctrl+Shift+C / Ctrl+Shift+V
+    const keys = (target, k) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    const D = await newBox('zeta eta theta', 40, 650);
+    T.commitEdit();
+    T.startEdit(0, A, flow(A), null, { a: { p: 0, o: 2 }, b: { p: 0, o: 2 } });
+    keys(flow(A), 'C');
+    T.commitEdit();
+    T.startEdit(0, D, flow(D), null, { a: { p: 0, o: 5 }, b: { p: 0, o: 8 } });
+    keys(flow(D), 'V');
+    await wait(200);
+    T.commitEdit();
+    check('Ctrl+Shift+C then Ctrl+Shift+V on selected text gives it the look', styled(runOf(D, 'eta ')) || styled(runs(D).find((r) => r.text.trim() === 'eta')), runs(D).map((r) => [r.text, r.bold]));
+    const r2 = (T.addBasic(1), await wait(150), list()[list().length - 1]);
+    const r3 = (T.addBasic(1), await wait(150), list()[list().length - 1]);
+    T.select(0, oval);
+    keys($('view'), 'C');
+    T.selectMany(0, [r2, r3]);
+    const u3 = T.state().undo;
+    keys($('view'), 'V');
+    await wait(200);
+    check('...and on selected objects: all of them, in one undo step', [r2, r3].every((s) => s.fill && s.fill.color === '#ff0000' && s.line.color === '#0000ff') && T.state().undo === u3 + 1);
+
+    // the right-click menu
+    T.select(0, A);
+    T.showCtx(100, 100, 0, A, { x: 0, y: 0 });
+    const items = [...$('ctxmenu').querySelectorAll('button')].map((b) => b.textContent);
+    check('right-click on a text box offers Format painter, Wrap text and Link to text box', ['Format painter', 'Wrap text…', 'Link to text box…'].every((t) => items.some((i) => i.startsWith(t))), items);
+    [...$('ctxmenu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Wrap text')).click();
+    await wait(100);
+    check('...Wrap text opens the wrap list', !$('wrappop').hidden && T.state().tab === 'shape');
+    document.body.click();
+    T.showCtx(100, 100, 0, null, { x: 50, y: 50 });
+    check('right-click on the page offers Check the publication', [...$('ctxmenu').querySelectorAll('button')].some((b) => b.textContent.startsWith('Check the publication')));
+    T.hideCtx();
+
     // Esc, and nothing to copy
     T.select(0, oval);
     T.armPainter();

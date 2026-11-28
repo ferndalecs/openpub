@@ -1636,7 +1636,10 @@
     e.stopPropagation();
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
-    if (ctrl && 'biu'.includes(key) && key.length === 1) {
+    if (ctrl && e.shiftKey && !e.altKey && (key === 'c' || key === 'v')) {
+      e.preventDefault();
+      if (key === 'c') copyLook(); else pasteLook();
+    } else if (ctrl && 'biu'.includes(key) && key.length === 1) {
       e.preventDefault();
       format({ [{ b: 'bold', i: 'italic', u: 'underline' }[key]]: 'toggle' });
     } else if (ctrl && (key === 'f' || key === 'h')) {
@@ -1818,9 +1821,9 @@
   // lowered, colour) and, from a selected object, its fill, outline and shadow. Then selecting
   // text (or clicking a word) gives it the text's look; clicking an object gives it all of it.
   const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'script', 'color'];
-  function armPainter() {
-    if (!doc) return;
-    if (tool && tool.kind === 'paint') { cancelTool(); return; }
+  /** The look of the text at the cursor and (with one object selected, not typing) the object's:
+   * { text, look }, or null when there's nothing to copy. */
+  function captureLook() {
     if (editing) captureSelection();
     const st = currentStyle();
     const text = st ? Object.fromEntries(TEXT_LOOK.filter((k) => st[k] !== undefined).map((k) => [k, st[k]])) : null;
@@ -1829,7 +1832,55 @@
       const s = sel.shape;
       look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, kind: s.kind };
     }
-    if (!text && !look) { showNotes(['Click in some text or select an object first: the painter copies its look.'], 5000); return; }
+    return text || look ? { text, look } : null;
+  }
+  /** Gives `shape` a captured look (no undo step, no redraw). */
+  function applyLook(shape, t) {
+    if (t.look && !shape.wordart && shape.kind !== 'table' && shape.kind !== 'group') {
+      // (a picture or line has no fill of its own to take)
+      if (shape.kind !== 'picture' && shape.kind !== 'line' && t.look.kind !== 'line') {
+        if (t.look.fill) shape.fill = clone(t.look.fill); else delete shape.fill;
+      }
+      if (t.look.line) shape.line = clone(t.look.line); else if (shape.kind !== 'line') delete shape.line;
+      if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
+    }
+    if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
+    if (t.text && shape.wordart) {
+      if (t.text.font) shape.wordart.font = t.text.font;
+      shape.wordart.bold = !!t.text.bold;
+      shape.wordart.italic = !!t.text.italic;
+    }
+  }
+  // Word's keys: Ctrl+Shift+C copies the look, Ctrl+Shift+V gives it to the selected text or objects
+  let copiedLook = null;
+  function copyLook() {
+    const t = captureLook();
+    if (!t) { showNotes(['Click in some text or select an object first, then Ctrl+Shift+C copies its look.'], 5000); return false; }
+    copiedLook = t;
+    showNotes(['Look copied: select text or objects, then Ctrl+Shift+V.'], 3000);
+    return true;
+  }
+  function pasteLook() {
+    if (!copiedLook) { showNotes(['Copy a look first: Ctrl+Shift+C (or use the Format painter).'], 4000); return false; }
+    if (editing) {
+      captureSelection();
+      if (!textSel || (textSel.a.p === textSel.b.p && textSel.a.o === textSel.b.o)) { showNotes(['Select the text to give the look to first.'], 4000); return false; }
+      if (copiedLook.text) format(Object.assign({}, copiedLook.text));
+      return true;
+    }
+    if (!sel) return false;
+    pushUndo(sel.page);
+    for (const s of sel.shapes) applyLook(s, copiedLook);
+    rerender(sel.page);
+    syncToolbar();
+    return true;
+  }
+  function armPainter() {
+    if (!doc) return;
+    if (tool && tool.kind === 'paint') { cancelTool(); return; }
+    const got = captureLook();
+    if (!got) { showNotes(['Click in some text or select an object first: the painter copies its look.'], 5000); return; }
+    const { text, look } = got;
     closeMenus();
     cancelTool();
     tool = { kind: 'paint', text, look, down: false };
@@ -1847,20 +1898,7 @@
     if (!t || !doc.pages[page]) return;
     commitEdit();
     pushUndo(page);
-    if (t.look && !shape.wordart && shape.kind !== 'table' && shape.kind !== 'group') {
-      // (a picture or line has no fill of its own to take)
-      if (shape.kind !== 'picture' && shape.kind !== 'line' && t.look.kind !== 'line') {
-        if (t.look.fill) shape.fill = clone(t.look.fill); else delete shape.fill;
-      }
-      if (t.look.line) shape.line = clone(t.look.line); else if (shape.kind !== 'line') delete shape.line;
-      if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
-    }
-    if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
-    if (t.text && shape.wordart) {
-      if (t.text.font) shape.wordart.font = t.text.font;
-      shape.wordart.bold = !!t.text.bold;
-      shape.wordart.italic = !!t.text.italic;
-    }
+    applyLook(shape, t);
     rerender(page);
     select(page, shape);
   }
@@ -2720,13 +2758,25 @@
       if (one && (shape.wordart || shape.kind === 'text' || shape.kind === 'shape')) add(ctxItem(shape.wordart ? 'Edit the words' : 'Type text in it', 'Enter', () => editTextOf(page, shape)));
       if (one && shape.image != null && shape.kind === 'picture') add(ctxItem('Change picture…', '', replacePicture));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
+      // linked text boxes
+      if (one && linkable(shape)) {
+        const c = chainOf(shape), at = c ? c.findIndex((f) => f.shape === shape) : -1;
+        if (linkSource()) add(ctxItem('Link to text box…', '', armLink));
+        if (at >= 0 && at < c.length - 1) add(ctxItem('Break link', '', breakLink));
+      }
+      sep();
       add(ctxItem('Bring to front', '', () => reorder(true)));
       add(ctxItem('Send to back', '', () => reorder(false)));
+      // (the Wrap text list opens under its button on the Shape Format tab, after this click)
+      add(ctxItem('Wrap text…', '', () => { showTab('shape'); setTimeout(() => $('wrapbtn').click(), 0); }));
+      if (one) add(ctxItem('Format painter', '', armPainter));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
     } else {
       add(ctxItem('Paste', 'Ctrl+V', pasteButton));
       add(ctxItem('Select all', 'Ctrl+A', selectAll));
+      sep();
+      add(ctxItem('Check the publication…', '', () => { showFile('info'); showCheck(); }));
       sep();
       add(ctxItem('Add a text box here', '', () => {
         tool = { kind: 'text' };
@@ -5738,6 +5788,8 @@
     if (ctrl && key === 'd') { e.preventDefault(); duplicate(); return; }
     if (ctrl && key === 'g') { e.preventDefault(); if (e.shiftKey) ungroupSel(); else groupSel(); return; }
     if (ctrl && key === 'a') { e.preventDefault(); selectAll(); return; }
+    // (copy and paste a look, as in Word)
+    if (ctrl && e.shiftKey && !e.altKey && (key === 'c' || key === 'v')) { e.preventDefault(); if (key === 'c') copyLook(); else pasteLook(); return; }
     if (ctrl && key === 'c') { if (sel) copySel(false); return; } // the copy event that follows fills the system clipboard
     if (ctrl && key === 'x') { if (sel) copySel(true); return; }
     if (ctrl && key === 'v') {
@@ -5893,7 +5945,7 @@
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
       editWordArt, endWordArt, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
-      armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck,
+      armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },
   };
