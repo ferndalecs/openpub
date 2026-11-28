@@ -635,8 +635,9 @@ impl Metrics {
                     '\t' => {
                         x += word;
                         word = 0.0;
-                        let stop = p.tabs.iter().map(|t| t.pos).filter(|t| *t > x + 0.5).fold(f64::INFINITY, f64::min);
-                        x = if stop.is_finite() { stop } else { ((x + 0.5) / default_tab).floor() * default_tab + default_tab };
+                        // (the next stop after the text, however close: render.js layoutTabs)
+                        let stop = p.tabs.iter().map(|t| t.pos).filter(|t| *t > x + 0.02).fold(f64::INFINITY, f64::min);
+                        x = if stop.is_finite() { stop } else { ((x + 0.02) / default_tab).floor() * default_tab + default_tab };
                         line_h = line_h.max(lh);
                     }
                     ' ' => {

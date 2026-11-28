@@ -46,11 +46,14 @@ const opts = {{ scale, imageUrl: (i) => IMAGES[i] }};
 const only = q.get('page');
 if (!only) document.body.className = 'all';
 const list = only ? [parseInt(only, 10) - 1] : DOC.pages.map((_, i) => i);
-for (const i of list) {{
-  const w = OpenPub.renderPage(DOC, i, opts);
-  document.body.appendChild(w);
-  w.opFinish();
-}}
+// (installed fonts CSS can't find by the publication's name are added first: render.js)
+OpenPub.prepareFonts(DOC).catch(() => {{}}).then(() => {{
+  for (const i of list) {{
+    const w = OpenPub.renderPage(DOC, i, opts);
+    document.body.appendChild(w);
+    w.opFinish();
+  }}
+}});
 </script>
 </body></html>
 "#

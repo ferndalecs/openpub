@@ -1446,6 +1446,7 @@
     for (const e of flow.querySelectorAll('.op-empty')) {
       e.textContent = '';
       e.appendChild(document.createElement('br'));
+      if (e.opInk != null) { e.style.color = e.opInk; e.opInk = null; } // (render.js: symbol fonts)
     }
     // a page number is one unit: text typed next to it must not go inside it
     for (const f of flow.querySelectorAll('[data-field]')) f.contentEditable = 'false';
@@ -2261,6 +2262,10 @@
     recentFonts.length = Math.min(recentFonts.length, 6);
     if (input.id === 'wafont') setWordArt({ font: v });
     else format({ font: v });
+    // a font CSS only finds by its full name: drawn again once it is ready (render.js prepareFonts)
+    OpenPub.prepareFonts(null, [v]).then((added) => {
+      if (added.length && doc) for (let i = 0; i < doc.pages.length; i++) redraw(i);
+    });
   }
   function choosePick(value) {
     const input = pick.input;
@@ -5215,6 +5220,8 @@
       startScreen();
       return;
     }
+    // (installed fonts CSS can't find by the publication's name, before anything is measured)
+    try { await OpenPub.prepareFonts(data); } catch (e) { /* drawn with a stand-in, as before */ }
     doc = data;
     if (typeof data.template === 'string' && !doc.path) applyTemplate(data.template);
     delete doc.template;

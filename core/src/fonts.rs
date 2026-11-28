@@ -33,6 +33,9 @@ fn installed() -> &'static HashMap<String, std::path::PathBuf> {
                         if styled {
                             let family = ["bold italic", "bold", "italic", "oblique", "light", "semibold"].iter().fold(part.clone(), |p, w| p.strip_suffix(w).map(|s| s.trim().to_string()).unwrap_or(p));
                             out.entry(family).or_insert_with(|| path.clone());
+                            // ...and under its own name: "Gill Sans Ultra Bold" and "Rockwell
+                            // Extra Bold" are fonts of their own, used by that name (Cymru p9)
+                            out.entry(part).or_insert_with(|| path.clone());
                         } else {
                             out.insert(part, path.clone());
                         }
@@ -55,12 +58,28 @@ pub fn families() -> &'static Vec<String> {
             use winreg::RegKey;
             use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
             let mut seen = std::collections::HashSet::new();
+            // every face's name, to tell "Arial Bold" (a face of Arial) from "Gill Sans Ultra
+            // Bold" (a font of its own: there is no "Gill Sans Ultra")
+            let mut faces = std::collections::HashSet::new();
             for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
                 let Ok(key) = RegKey::predef(hive).open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") else { continue };
                 for (name, _) in key.enum_values().flatten() {
                     let base = name.split(" (").next().unwrap_or(&name);
                     for part in base.split(" & ") {
-                        let fam = family_name(part.trim());
+                        faces.insert(part.trim().to_lowercase());
+                    }
+                }
+            }
+            for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+                let Ok(key) = RegKey::predef(hive).open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") else { continue };
+                for (name, _) in key.enum_values().flatten() {
+                    let base = name.split(" (").next().unwrap_or(&name);
+                    for part in base.split(" & ") {
+                        let mut fam = family_name(part.trim());
+                        if !faces.contains(&fam.to_lowercase()) {
+                            // no plain face of that family: the name is the font's own
+                            fam = part.trim().to_string();
+                        }
                         // ("@" fonts are for vertical text)
                         if fam.is_empty() || fam.starts_with('@') || fam.len() > 80 {
                             continue;
@@ -191,5 +210,20 @@ mod tests {
         println!("{} fonts; {:?}", f.len(), &keys[..keys.len().min(10)]);
         println!("calibri -> {:?}", f.get("calibri"));
         println!("{:?}", super::metrics("Calibri"));
+    }
+
+    /// A font whose own name ends in "Bold" is found by that name, and listed under it.
+    #[test]
+    #[cfg(windows)]
+    fn font_named_bold_is_its_own() {
+        let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
+        if !dir.join("GILSANUB.TTF").exists() {
+            return; // (not installed on this computer)
+        }
+        assert!(super::metrics("Gill Sans Ultra Bold").is_some());
+        let fams = super::families();
+        assert!(fams.iter().any(|f| f == "Gill Sans Ultra Bold"), "listed under its own name");
+        assert!(!fams.iter().any(|f| f == "Gill Sans Ultra"), "not under a family that doesn't exist");
+        assert!(fams.iter().any(|f| f == "Arial") && !fams.iter().any(|f| f == "Arial Bold"), "faces of a family still listed once");
     }
 }

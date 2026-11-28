@@ -16,6 +16,8 @@ $psi.WorkingDirectory = (Get-Location).Path
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
 $psi.RedirectStandardOutput = $true
+# (the app writes UTF-8: read as the console's code page, "—" came out as three letters)
+$psi.StandardOutputEncoding = [Text.Encoding]::UTF8
 $p = [System.Diagnostics.Process]::Start($psi)
 $out = $p.StandardOutput.ReadToEndAsync()
 if (-not $p.WaitForExit($Timeout * 1000)) { Write-Host "TIMEOUT - killing"; $p.Kill(); $p.WaitForExit(5000) | Out-Null }

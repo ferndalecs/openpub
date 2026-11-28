@@ -282,8 +282,18 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   * A text line that has to move below a shape is moved down in steps of its line height, as
     Publisher does; a table in the text can still land a point or two away from where
     Publisher puts it.
-  * When text doesn't fit a centred or bottom-aligned frame, Publisher drops the lines that
-    don't fit before aligning; OpenPub aligns all of them.
+  * Text that doesn't fit its frame is left out as in Publisher: a line shows whole or not at
+    all (the lines that fit may reach past the frame's edge with their letters). In centred
+    and bottom-aligned frames, frames with columns, or with a table or picture in the text,
+    lines are still cut off at the frame's edge; and when text doesn't fit a centred or
+    bottom-aligned frame, Publisher drops the lines that don't fit before aligning, while
+    OpenPub aligns all of them.
+    `tools/showntext.js` + `tools/showntext-vs-publisher.py` (`tools/showntext.ps1` runs both)
+    compare, box by box, the letters OpenPub shows with the letters Publisher's frame shows.
+  * Fonts Publisher uses but this computer doesn't have are drawn with Calibri, so their
+    lines can break differently (in the samples: Aharoni, which Office keeps in its own
+    folder, and Gecko, Techno, Architects Daughter). Installed fonts whose name ends in a
+    weight (Gill Sans Ultra Bold, Rockwell Extra Bold) are found by that name.
   * Some tables that Publisher shows with white cells (no fill stored for them in the file)
     are see-through in OpenPub; what tells Publisher to fill them isn't known yet.
 * Editing: undo while typing is per editing session. When a shape that text flows around is

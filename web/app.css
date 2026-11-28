@@ -273,6 +273,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .sheet.blank { visibility: hidden; }
 .sheet .op-flow[contenteditable=true] { outline: none; cursor: text; user-select: text; }
 .sheet .op-text.editing { overflow: visible; }
+/* (while typing, the lines a box can't show aren't cut off: render.js cutLines) */
+.sheet .op-text.editing > .op-flow.op-cut { height: auto; overflow: visible; }
 
 .selbox { position: absolute; border: 1.5px solid var(--sel); pointer-events: none; z-index: 5; }
 .selbox.editing { border-style: dashed; }

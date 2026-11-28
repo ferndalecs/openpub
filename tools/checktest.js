@@ -76,6 +76,11 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     const head = last();
     T.select(0, head); T.format({ size: 36 }); T.setGeom('h', 30); T.setGeom('y', 700); await wait(300);
     check('a one-line heading in a tight box isn\'t "doesn\'t fit" (its first line always shows)', !T.overflowing(0, head) && !has(await T.checkPublication(), "Text doesn't fit", head));
+    // (0.3.35) ...and it is drawn: its letters are in the box
+    const hb = T.shapeEl(0, head).querySelector('.op-text').getBoundingClientRect();
+    const hr = document.createRange(); hr.selectNodeContents(T.shapeEl(0, head).querySelector('.op-para span'));
+    const lr = hr.getClientRects()[0];
+    check('...and is drawn in its box', !!lr && (lr.top + lr.bottom) / 2 < hb.bottom && (lr.top + lr.bottom) / 2 > hb.top, lr && [lr.top, lr.bottom, hb.top, hb.bottom]);
     // ...but a second line that doesn't fit is
     T.select(0, head); T.setGeom('w', 120); await wait(300);
     check('...a second line below the box is', T.overflowing(0, head));

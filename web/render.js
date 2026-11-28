@@ -14,6 +14,8 @@
 .op-pic img { position: absolute; display: block; max-width: none; }
 .op-text { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
 .op-flow { flex: none; width: 100%; }
+.op-text.op-whole { overflow: visible; overflow-x: clip; }
+.op-flow.op-cut { height: var(--op-cut); overflow: visible; overflow-y: clip; }
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .op-para span { font-kerning: normal; }
 .op-tab { display: inline-block; text-indent: 0; white-space: pre; }
@@ -74,6 +76,55 @@
 
   function fontFamily(name) {
     return '"' + String(name).replace(/"/g, '') + '", "Calibri", sans-serif';
+  }
+
+  /** Whether CSS finds a font by this family name: a sample is a different width in it than in
+   * each generic font. */
+  let fontTest = null;
+  function familyResolves(name) {
+    if (!fontTest) fontTest = document.createElement('canvas').getContext('2d');
+    const sample = 'mmmmmmmmmmlliWQ@ 0123456789';
+    const q = '"' + String(name).replace(/"/g, '') + '"';
+    return ['monospace', 'serif', 'sans-serif'].some((base) => {
+      fontTest.font = `72px ${base}`;
+      const a = fontTest.measureText(sample).width;
+      fontTest.font = `72px ${q}, ${base}`;
+      return fontTest.measureText(sample).width !== a;
+    });
+  }
+
+  /**
+   * Installed fonts the browser can't find by the name a publication uses: Windows files "Gill
+   * Sans Ultra Bold" and "Rockwell Extra Bold" under the families "Gill Sans" and "Rockwell",
+   * and CSS looks fonts up by family, so they were drawn in Calibri (Cymru textbook p9). Each is
+   * added under the publication's name from its full name (local()). Must be done before pages
+   * are laid out (text is measured as it is drawn). `names`: the fonts to check - by default
+   * those of `doc` the program found installed (doc.fonts). Resolves to the names added.
+   */
+  const aliased = new Map();
+  function prepareFonts(doc, names) {
+    const list = names || Object.keys((doc && doc.fonts) || {});
+    const jobs = [];
+    for (const n of list) {
+      if (typeof n !== 'string' || !n.trim()) continue;
+      if (!aliased.has(n)) {
+        aliased.set(n, (async () => {
+          if (typeof FontFace === 'undefined' || !document.fonts || familyResolves(n)) return null;
+          try {
+            const face = new FontFace(n.replace(/"/g, ''), `local("${n.replace(/"/g, '')}")`);
+            await face.load();
+            document.fonts.add(face);
+            // (anything measured in the stand-in font is measured again)
+            for (const c of [naturalCache, cssCache]) for (const k of [...c.keys()]) if (k.startsWith(n + '|')) c.delete(k);
+            return n;
+          } catch (e) {
+            return null; // not installed under that full name either
+          }
+        })());
+      }
+      jobs.push(aliased.get(n));
+    }
+    return Promise.all(jobs).then((r) => r.filter(Boolean));
   }
 
   // ---- text --------------------------------------------------------------------------------
@@ -229,9 +280,16 @@
     const s = d.style;
     s.textAlign = p.align;
     if (p.align === 'justify') s.textAlignLast = 'left';
-    if (p.left) s.marginLeft = pt(p.left);
+    // A negative indent doesn't take text outside the frame's margins: Publisher starts such a
+    // line where the others start (Year 7 booklet p10: a line indented -18pt, its first
+    // underscores were cut off by the frame's edge). The first line likewise starts no further
+    // left than the margin.
+    const left = Math.max(0, p.left || 0);
+    const indent1 = Math.max(-left, (p.left || 0) + (p.first || 0) - left);
+    d.opLeft = left; // (tab positions are measured from the margin: layoutTabs)
+    if (left) s.marginLeft = pt(left);
     if (p.right) s.marginRight = pt(p.right);
-    if (p.first) s.textIndent = pt(p.first);
+    if (indent1) s.textIndent = pt(indent1);
     if (p.before) s.marginTop = pt(p.before);
     if (p.after) s.marginBottom = pt(p.after);
     const first = p.runs[0];
@@ -242,7 +300,7 @@
       styleRun(b, brun, p);
       b.textContent = numbered ? numberLabel(p.bullet.number, ctx.listNo || 1, p.bullet.separator) : symbolText(p.bullet.text, brun.font);
       b.contentEditable = 'false';
-      if (p.first < 0) b.style.minWidth = pt(-p.first);
+      if (indent1 < 0) b.style.minWidth = pt(-indent1);
       d.appendChild(b);
     }
     let any = false;
@@ -327,10 +385,22 @@
       styleRun(span, first, p);
       // a no-break space: empty paragraphs need some width so shapes push them like other lines
       span.textContent = String.fromCharCode(0xa0);
+      // (in a symbol font it is a mark - a small square in Wingdings, Year 7 booklet p14 - so
+      // there it isn't drawn; app.js startEdit puts the colour back for typing)
+      if (SYMBOL_FONTS.test(first.font || '')) {
+        span.opInk = span.style.color;
+        span.style.color = 'transparent';
+      }
       d.appendChild(span);
     }
     return d;
   }
+
+  // A tab goes to the next stop after the text before it, however close: Publisher takes a stop
+  // 0.4pt after the text (Year 7 booklet p7: "No similarity" ends 0.4pt before a default stop and
+  // "Both the same" starts there; skipping it pushed the line's last words onto a line that
+  // didn't fit). (TAB_EPS only absorbs rounding in the measured position.)
+  const TAB_EPS = 0.02;
 
   // Tabs can only be sized once the text before them has been laid out.
   function layoutTabs(ctx) {
@@ -339,14 +409,14 @@
       const r = t.span.getBoundingClientRect();
       const k = ctx.pxPerPt();
       // position of the tab inside the paragraph, measured from the paragraph's left indent
-      const x = (r.left - blockRect.left) / k + (t.para.left || 0);
+      const x = (r.left - blockRect.left) / k + (t.block.opLeft != null ? t.block.opLeft : t.para.left || 0);
       let stop = null;
       for (const ts of t.para.tabs || []) {
-        if (ts.pos > x + 0.5) { stop = ts; break; }
+        if (ts.pos > x + TAB_EPS) { stop = ts; break; }
       }
       let target;
       if (stop) target = stop.pos;
-      else target = (Math.floor((x + 0.5) / ctx.defaultTab) + 1) * ctx.defaultTab;
+      else target = (Math.floor((x + TAB_EPS) / ctx.defaultTab) + 1) * ctx.defaultTab;
       t.span.style.width = pt(Math.max(0, target - x));
     }
     ctx.tabs.length = 0;
@@ -463,8 +533,15 @@
       // (a shape hanging down over the top of the text: the first line must clear it entirely,
       // if the frame has room for it below - Year 7 booklet p11, where a heading box reaches
       // 0.7pt into the frame's text; short heading frames (p10) keep their line where it is)
+      const over = r[1] - m[1] <= 0;
       const room = frame.h - m[1] - m[3] >= r[3] - m[1] + firstH;
-      const h = r[1] - m[1] <= 0 && room ? 0 : head;
+      // ...also when the shape covers the whole width of the text and reaches further down than
+      // the line's empty top: with no room below, Publisher leaves the line where it is (Year 7
+      // p14 "Healthy Eating", p15 "Nutrients": the "Term 2" box above reaches 7-9pt into these
+      // heading frames; taking off only the line's empty top left a strip that pushed the
+      // heading a whole line down, out of its frame)
+      if (over && !room && r[4] == null && x0 < MIN_GAP && cw - x1 < MIN_GAP) continue;
+      const h = over && room ? 0 : head;
       const y1 = r[4] != null ? Math.min(r[3] + slack + tail, bottoms.get(r[4]) - h) - m[1] : r[3] - m[1] - h;
       if (x1 - x0 > 0.5 && y1 - y0 > 0.5) rects.push({ x0, x1, y0, y1 });
     }
@@ -479,9 +556,13 @@
     // An unbroken run longer than a line (rows of underscores to write on) is broken wherever a
     // line ends. Publisher doesn't squeeze pieces of it into the slivers beside a shape: for
     // such text a gap must be wide enough to be worth a line.
+    // (Only where those paragraphs are: settleGaps measures where they land - Cymru p3, where
+    // "Reading:" and "Writing:" sit in 69pt gaps between answer boxes, above rows of underscores.)
     const lineW = cols ? cols.w : cw;
-    const longRun = body.paras.some((p) => p.runs.some((r) => !r.object && r.text.split(/\s+/).some((w) => w.length * r.size * 0.45 > lineW)));
-    const minGap = longRun ? Math.min(72, lineW / 3) : 0;
+    const isLong = (p) => p.runs.some((r) => !r.object && r.text.split(/\s+/).some((w) => w.length * r.size * 0.45 > lineW));
+    const long = [];
+    body.paras.forEach((p, i) => { if (isLong(p)) long.push(i); });
+    const minGap = long.length ? Math.min(72, lineW / 3) : 0;
     if (cols) {
       // In a frame with columns the browser lays the flow out as one tall strip cut into
       // columns: put each column's part of the shapes at that column's place in the strip.
@@ -499,7 +580,7 @@
       buildFloats(flow);
       return;
     }
-    flow.opWrap = { rects, cw, twoSided, align, minGap };
+    flow.opWrap = { rects, cw, twoSided, align, minGap, long };
     buildFloats(flow);
   }
 
@@ -541,10 +622,10 @@
       if (!last || r.bottom < last.top - 0.5 || r.bottom > last.bottom + 0.5) continue; // a spacer on an earlier line
       const { para, def } = t.opTab;
       const blk = t.parentNode.getBoundingClientRect();
-      const xa = (r.left - blk.left) / k + (para.left || 0);
-      const stop = (para.tabs || []).find((s) => s.pos > xa + 0.5);
+      const xa = (r.left - blk.left) / k + (t.parentNode.opLeft != null ? t.parentNode.opLeft : para.left || 0);
+      const stop = (para.tabs || []).find((s) => s.pos > xa + TAB_EPS);
       const x = (r.left - g.opSeg.left) / k, o = g.opSeg.x1;
-      const w = stop ? stop.pos - xa : o + (Math.floor((x - o + 0.5) / def) + 1) * def - x;
+      const w = stop ? stop.pos - xa : o + (Math.floor((x - o + TAB_EPS) / def) + 1) * def - x;
       if (t.opTabW0 == null) t.opTabW0 = t.style.width;
       t.style.width = pt(Math.max(0, w));
     }
@@ -1035,14 +1116,19 @@
       if (x < cw) gaps.push([x, cw]);
       return gaps;
     };
+    // the narrowest gap worth using between a and b: wider beside rows of underscores (addWrap),
+    // only where they are once settleGaps has measured that
+    const bands = flow.opWrap.bands;
+    const minAt = (a, b) => (!flow.opWrap.minGap ? 0 : !bands || bands.some((q) => q[0] < b && q[1] > a) ? flow.opWrap.minGap : 0);
     for (let i = 0; i + 1 < ys.length; i++) {
       const a = ys[i], b = ys[i + 1];
       if (b - a < 0.01) continue;
       const xs = gapsIn(a, b);
       let gap = [0, cw];
+      const minGap = minAt(a, b);
       // gaps wide enough for a word: with two or more, the text uses all of them (the floats keep
       // it between the first and the last; fillHoles makes each line skip the shapes in between)
-      const narrow = Math.max(MIN_GAP, flow.opWrap.minGap || 0);
+      const narrow = Math.max(MIN_GAP, minGap);
       const usable = xs && flow.opWrap.twoSided ? xs.filter((g) => g[1] - g[0] >= narrow) : null;
       if (usable && (flow.opWrap.align ? usable.length === 2 : usable.length >= 2)) {
         gap = [usable[0][0], usable[usable.length - 1][1]];
@@ -1062,7 +1148,7 @@
         let score = -Infinity;
         gap = [cw, cw];
         for (const g of xs) {
-          if (g[1] - g[0] < (flow.opWrap.minGap || 0)) continue; // (too narrow for this text)
+          if (g[1] - g[0] < minGap) continue; // (too narrow for this text)
           const keep = prev ? Math.max(0, Math.min(g[1], prev[1]) - Math.max(g[0], prev[0])) : 0;
           const s = g[1] - g[0] + 0.25 * keep;
           if (s > score) { score = s; gap = g; }
@@ -1190,9 +1276,32 @@
    * to a shape moves down a whole line at a time until it's clear, where CSS puts it right under
    * the shape. Lengthen the floats so such lines land where Publisher puts them.
    */
+  /**
+   * The wide gaps addWrap asks for beside rows of underscores apply only where those paragraphs
+   * are: measure where they landed and build the floats again (other text then uses the narrower
+   * gaps, and the rows may move: up to three rounds).
+   */
+  function settleGaps(flow, k) {
+    const W = flow.opWrap;
+    if (!W.minGap || W.cols || !W.long || !W.long.length) return;
+    const paras = [...flow.children].filter((c) => c.classList.contains('op-para'));
+    for (let pass = 0; pass < 3; pass++) {
+      const top = flow.getBoundingClientRect().top;
+      const sh = W.shift || 0;
+      const bands = W.long.map((i) => paras[i]).filter(Boolean).map((p) => {
+        const r = p.getBoundingClientRect();
+        return [(r.top - top) / k - sh, (r.bottom - top) / k - sh];
+      });
+      if (W.bands && W.bands.length === bands.length && W.bands.every((q, j) => Math.abs(q[0] - bands[j][0]) < 0.5 && Math.abs(q[1] - bands[j][1]) < 0.5)) return;
+      W.bands = bands;
+      buildFloats(flow);
+    }
+  }
+
   function snapWraps(flows, k) {
     for (const flow of flows) {
       if (!flow.isConnected || !flow.opWrap) continue;
+      settleGaps(flow, k);
       alignWrapped(flow, k);
       fillHoles(flow, k);
       keepEmptyLines(flow, k);
@@ -2218,9 +2327,104 @@
         const r = first && first.getClientRects()[0];
         if (r && r.top + r.height * 0.95 > limit) para.style.visibility = 'hidden';
       }
-      box.opOverflow = textCutOff(box, flow, limit);
+      const cut = cutLines(box, flow);
+      box.opOverflow = cut || textCutOff(box, flow, limit);
       if (turn) shapeEl.style.transform = turn;
     }
+  }
+
+  /** Where the letters of a line (from cutLines) start and end on the screen: [top, bottom] of
+   * their ink, from each piece's font (a piece's box is the font's whole ascent and descent). */
+  let inkCanvas = null;
+  function inkOfLine(line) {
+    if (!inkCanvas) inkCanvas = document.createElement('canvas').getContext('2d');
+    let top = Infinity, bottom = -Infinity;
+    for (const [span, r] of line.items) {
+      const cs = getComputedStyle(span);
+      inkCanvas.font = `${cs.fontStyle} ${cs.fontWeight} 100px ${cs.fontFamily}`;
+      // (only the letters on this line: a paragraph's piece runs over several)
+      const tn = span.firstChild;
+      let text = '';
+      if (span.getClientRects().length > 1) {
+        const rg = document.createRange();
+        for (let c = 0; c < tn.data.length; c++) {
+          rg.setStart(tn, c);
+          rg.setEnd(tn, c + 1);
+          const q = rg.getClientRects()[0];
+          if (q && Math.abs(q.top - r.top) < 1) text += tn.data[c];
+        }
+      } else text = tn.data;
+      const m = inkCanvas.measureText(text || ' ');
+      const box = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
+      if (!(box > 0)) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom); continue; }
+      const s = r.height / box;
+      top = Math.min(top, r.top + (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent) * s);
+      bottom = Math.max(bottom, r.top + (m.fontBoundingBoxAscent + m.actualBoundingBoxDescent) * s);
+    }
+    return [top, bottom];
+  }
+
+  /**
+   * Publisher shows a line of text whole or not at all: a line that doesn't fit the frame (the
+   * same rule as for paragraphs: 95% of its height inside) isn't drawn, and the lines that fit
+   * are drawn whole, even where letters reach past the frame's edge (Cymru textbook p48: half a
+   * row of underscores showed under the last one Publisher shows; p27: the last line's
+   * descenders were cut off). The flow is cut off between the last line that fits and the next
+   * (.op-cut), and the frame lets the lines that fit hang out of it (.op-whole). Plain text from
+   * the top only: centred and bottom-aligned frames, frames with columns, with a table or
+   * picture in the text, and linked frames whose text goes on in the next are clipped at the
+   * frame's edge as before. Returns whether words were cut off.
+   */
+  function cutLines(box, flow) {
+    flow.classList.remove('op-cut');
+    flow.style.removeProperty('--op-cut');
+    box.classList.remove('op-whole');
+    // (an empty box's "Double-click to type" stays inside it; centred and bottom-aligned text
+    // isn't cut: with extra line spacing Publisher drops lines there that this rule keeps -
+    // tools/makeprobe4.ps1, probe-valign p1 - so it is clipped at the frame as before)
+    const centred = flow.opValign || box.style.justifyContent === 'center' || box.style.justifyContent === 'flex-end';
+    if (centred || flow.opCols || flow.classList.contains('op-blank') || flow.querySelector('.op-obj') || (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1])) return false;
+    const br = box.getBoundingClientRect();
+    if (!br.height || !box.offsetHeight) return false;
+    const kk = br.height / box.offsetHeight; // screen px per CSS px
+    const fr = flow.getBoundingClientRect();
+    // where the flow would start were it aligned to the top (a centred flow that doesn't fit
+    // starts above the frame): lines are tested where they'd be with the text from the top
+    const padTop = parseFloat(getComputedStyle(box).paddingTop) || 0;
+    const shift = ((flow.opWrap && flow.opWrap.shift) || 0) * 96 / 72;
+    const offset = fr.top + shift * kk - (br.top + padTop * kk);
+    const words = (n) => /\S/.test(n.data.replace(/[­⁠ ]/g, ''));
+    const lines = [];
+    for (const span of flow.querySelectorAll('span')) {
+      if (span.classList.contains('op-wrap') || span.closest('.op-obj')) continue;
+      const tn = span.firstChild;
+      if (!tn || tn.nodeType !== 3) continue;
+      const para = span.closest('.op-para');
+      const w = words(tn) && !(para && para.style.visibility === 'hidden');
+      for (const r of span.getClientRects()) {
+        if (!r.height || !r.width) continue;
+        const line = lines.find((l) => Math.min(l.b, r.bottom) - Math.max(l.t, r.top) > Math.min(l.b - l.t, r.height) * 0.5);
+        if (line) { line.t = Math.min(line.t, r.top); line.b = Math.max(line.b, r.bottom); line.h = Math.max(line.h, r.height); line.w = line.w || w; line.items.push([span, r]); } else lines.push({ t: r.top, b: r.bottom, h: r.height, w, items: [[span, r]] });
+      }
+    }
+    lines.sort((a, b) => a.t - b.t);
+    box.classList.add('op-whole');
+    // (the first line always shows - unless a shape has pushed it out of the frame altogether)
+    const i = lines.findIndex((l, j) => (j > 0 ? l.t - offset + l.h * 0.95 > br.bottom : (l.t + l.b) / 2 - offset > br.bottom));
+    if (i < 0) return false;
+    // between the two lines' letters: the boxes the lines are laid out in overlap (Cymru p27:
+    // cut at the bottom of the one above, the tops of the next line's tall letters showed)
+    let y = lines[0].t;
+    if (i > 0) {
+      const above = inkOfLine(lines[i - 1]), below = inkOfLine(lines[i]);
+      // (where letters overlap - deep descenders over tall letters, Comic Sans single-spaced,
+      // Cymru p27, half a point - the middle of the overlap: a hair off each, never a fifth of
+      // the line that shows)
+      y = Math.max((above[1] + below[0]) / 2, above[0] + (above[1] - above[0]) * 0.8);
+    }
+    flow.style.setProperty('--op-cut', ((y - fr.top) / kk).toFixed(2) + 'px');
+    flow.classList.add('op-cut');
+    return lines.slice(i).some((l) => l.w);
   }
 
   /** Whether words in a text box are hidden because they don't fit: a paragraph left out, or
@@ -2245,7 +2449,11 @@
       if (firstTop === null) {
         const f = spans[0] && spans[0].getClientRects()[0];
         firstTop = f ? f.top : null;
-        if (r && f && r.top - f.top < r.height * 0.5) continue;
+        // (...if it is in the box: a first line pushed below it by a shape is lost too)
+        if (r && f && r.top - f.top < r.height * 0.5) {
+          if ((f.top + f.bottom) / 2 > limit) return true;
+          continue;
+        }
       }
       if (r && r.top + r.height * 0.95 > limit) return true;
     }
@@ -2604,5 +2812,5 @@
     return wrap;
   }
 
-  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty };
+  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts };
 })();

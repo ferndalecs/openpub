@@ -54,7 +54,23 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   check('spaces hang at the first box: Darllen starts just after it', near(d, 182.3), d);
   check('and Ysgrifennu just after the second', near(y, 317.8), y);
   check('three tabs after a box count from where the text resumes', near(tg, 316.6), tg);
-  check('the empty line beside the table stays above it', flow.querySelectorAll('.op-kept').length === 1, flow.querySelectorAll('.op-kept').length);
+  // the empty line beside the top of the table stays beside it, one line high, not pushed below
+  // the table (held there by keepEmptyLines until 0.3.34; since 0.3.35 the gap beside the table
+  // is wide enough for it - the wide gaps for rows of underscores apply only where those are)
+  const emptyBeside = (f) => {
+    const paras = [...f.querySelectorAll('.op-para')];
+    const at = paras.findIndex((p) => /Have I done/.test(p.textContent));
+    for (let i = at - 1; i >= 0; i--) {
+      const e = paras[i].querySelector('.op-empty');
+      if (e && paras[i].children.length === 1) return { i, para: paras[i], lh: e.opLine ? e.opLine.lh : 0 };
+    }
+    return null;
+  };
+  const notPushed = (f) => {
+    const e = emptyBeside(f);
+    return !!e && (e.para.classList.contains('op-kept') || e.para.getBoundingClientRect().height / k <= e.lh + 0.5);
+  };
+  check('the empty line beside the table stays above it', notPushed(flow), emptyBeside(flow) && [emptyBeside(flow).para.getBoundingClientRect().height / k, emptyBeside(flow).lh]);
   const pg0 = sheet().querySelector('.op-page').getBoundingClientRect();
   const haveTop = [...flow.querySelectorAll('span')].find((s) => /Have I done/.test(s.textContent));
   const ht = haveTop && (haveTop.getBoundingClientRect().top - pg0.top) / k;
@@ -72,8 +88,8 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
 
   // type into the empty line kept beside the table: it flows normally again, and the text is saved
   const f2 = findFlow();
-  const kept = f2.querySelector('.op-kept');
-  const pi = [...f2.querySelectorAll('.op-para')].indexOf(kept);
+  const eb = emptyBeside(f2);
+  const pi = eb ? eb.i : -1;
   T.startEdit(page, shape, f2, null, { a: { p: pi, o: 0 }, b: { p: pi, o: 0 } });
   await wait(200);
   document.execCommand('insertText', false, 'Typed');
@@ -87,7 +103,7 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   const again = T.doc().pages[page].shapes.find((s) => s.seq === shape.seq);
   check('Undo restores it', textOf(again.text) === before);
   const f3 = findFlow();
-  check('with the empty line kept again', f3 && f3.querySelectorAll('.op-kept').length === 1);
+  check('with the empty line beside the table again', !!f3 && notPushed(f3));
 
   // page 79: a freeform (a wavy line drawn with the curve tool) is drawn as its own outline
   T.goTo(78);
