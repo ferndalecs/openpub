@@ -307,11 +307,11 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     further down, starts that line straight under the shape (Cymru p27).
   * Paragraphs take what they don't set themselves (space before and after, font, size) from
     their own text style where they name one, otherwise from the first style.
+  * Spaces set in a larger size than the words on their line don't make the line taller, as
+    in Publisher (Year 7 booklet p18, Worksheet 5 p2).
   * Differences left in the samples: a line after a bordered text box sits 25pt higher than in
     Publisher (Year 7 booklet p12), and an empty line under a table 3pt higher (p10) - neither
-    follows from stepping whole lines or from the box's edge. A line that mixes a large space
-    with smaller text in a font this computer doesn't have is taller than Publisher's
-    (Worksheet 5 p2 title).
+    follows from stepping whole lines or from the box's edge.
   * Fonts Publisher uses but this computer doesn't have are drawn with Calibri, so their
     lines can break differently (in the samples: Aharoni, which Office keeps in its own
     folder, and Gecko, Techno, Architects Daughter). Installed fonts whose name ends in a

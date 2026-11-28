@@ -293,6 +293,12 @@
     if (p.before) s.marginTop = pt(p.before);
     if (p.after) s.marginBottom = pt(p.after);
     const first = p.runs[0];
+    // Spaces set larger than the words beside them don't make a line taller in Publisher (Year 7
+    // booklet p18: two 16pt spaces before 14pt "Task:", the line is a 14pt line; Worksheet 5 p2:
+    // a 40pt space before a 28pt title; Cymru p34). `wordSize`: the largest size of the
+    // paragraph's words, when it has any.
+    let wordSize = 0;
+    for (const r of p.runs) if (!r.object && /[^ \u00a0\t\n]/.test(r.text || '')) wordSize = Math.max(wordSize, r.size || 0);
     if (p.bullet && first) {
       const b = el('span', 'op-bullet');
       const numbered = p.bullet.number != null;
@@ -361,6 +367,10 @@
         span.opOff = off;
         off += part.length;
         styleRun(span, run, p);
+        if (wordSize && run.size > wordSize && !run.script && /^[ \u00a0]+$/.test(part)) {
+          span.style.lineHeight = '0';
+          span.opLine = null; // (not a line to measure by)
+        }
         if (ctx.editable) span.dataset.r = runKey(run);
         if (run.field) span.dataset.field = run.field;
         if (part === '\t') {
