@@ -206,7 +206,7 @@
     span.opBelow = single - (lh + (bm.asc + bm.desc) * run.size) / 2 - shift;
     // for finding the lines again after layout (snapWraps): the CSS baseline below the top of
     // the letters' box, and the line this run asks for (height, baseline below its top)
-    span.opLine = { base: bm.asc * run.size - shift, lh, top: cssBase, shift };
+    span.opLine = { base: bm.asc * run.size - shift, lh, top: cssBase, shift, single };
     // character spacing: tracking scales every character's width (CSS adds a fixed amount per
     // character, so use the average width of this run's characters); kerning adds points
     let ls = run.kerning || 0;
@@ -393,7 +393,28 @@
       }
       d.appendChild(span);
     }
+    trailingSpaces(d);
     return d;
+  }
+
+  /** Publisher doesn't underline the spaces that end a paragraph (Year 7 booklet p14: "Healthy
+   * Eating " was underlined a space too far): they go in a piece of their own, not underlined
+   * (the same run when the text is read back for editing). */
+  function trailingSpaces(d) {
+    const tail = d.lastElementChild;
+    if (!tail || tail.tagName !== 'SPAN' || tail.classList.contains('op-tab') || tail.classList.contains('op-empty') || (tail.dataset && tail.dataset.field)) return;
+    const tn = tail.firstChild;
+    if (!tn || tn.nodeType !== 3 || tn !== tail.lastChild || !/underline/.test(tail.style.textDecoration)) return;
+    const m = / +$/.exec(tn.data);
+    if (!m || m.index === 0) return;
+    const sp = tail.cloneNode(false);
+    sp.textContent = m[0];
+    tn.data = tn.data.slice(0, m.index);
+    sp.style.textDecoration = /line-through/.test(tail.style.textDecoration) ? 'line-through' : 'none';
+    sp.opLine = tail.opLine;
+    sp.opBelow = tail.opBelow;
+    if (tail.opOff != null) sp.opOff = tail.opOff + tn.data.replace(/­/g, '').length;
+    d.appendChild(sp);
   }
 
   // A tab goes to the next stop after the text before it, however close: Publisher takes a stop
@@ -2319,18 +2340,52 @@
       const shapeEl = box.closest('.op-shape');
       const turn = shapeEl && shapeEl.style.transform;
       if (turn) shapeEl.style.transform = 'none';
-      // the first line always shows; later ones need (most of) their text height inside the frame
-      const limit = box.getBoundingClientRect().bottom;
+      // the first line always shows; later ones must fit (lineFits)
+      flow.classList.remove('op-cut');
+      const fc = fitContext(box, flow);
+      // (a turned shape keeps the rule before: lineFits was measured on boxes that aren't turned,
+      // and a turned star's text area comes out narrower than Publisher's - Cymru p7 "Soft
+      // Mutation!" breaks onto a second line that the stricter rule would hide)
+      fc.loose = !!turn;
       for (const para of flow.children) {
         if (!para.classList.contains('op-para') || para === flow.querySelector('.op-para')) continue;
         const first = para.querySelector('span');
         const r = first && first.getClientRects()[0];
-        if (r && r.top + r.height * 0.95 > limit) para.style.visibility = 'hidden';
+        if (r && !lineFits(first, r, fc)) para.style.visibility = 'hidden';
       }
-      const cut = cutLines(box, flow);
-      box.opOverflow = cut || textCutOff(box, flow, limit);
+      const cut = cutLines(box, flow, fc);
+      box.opOverflow = cut || textCutOff(box, flow, fc);
       if (turn) shapeEl.style.transform = turn;
     }
+  }
+
+  /** What lineFits needs to know about a frame (measured with the text laid out). */
+  function fitContext(box, flow) {
+    const br = box.getBoundingClientRect();
+    const kk = box.offsetHeight ? br.height / box.offsetHeight : 1; // screen px per CSS px
+    const cs = getComputedStyle(box);
+    const padTop = parseFloat(cs.paddingTop) || 0, padBottom = parseFloat(cs.paddingBottom) || 0;
+    const fr = flow.getBoundingClientRect();
+    const shift = ((flow.opWrap && flow.opWrap.shift) || 0) * 96 / 72;
+    // (offset: how far the text sits below where it would be from the top - a centred flow that
+    // doesn't fit starts above the frame; lines are tested where they'd be from the top)
+    return { br, fr, kk, k: kk * 96 / 72, outer: br.bottom, bottom: br.bottom - padBottom * kk, offset: fr.top + shift * kk - (br.top + padTop * kk) };
+  }
+
+  /**
+   * Whether a line of text fits its frame, as Publisher decides: the top of the line plus a
+   * single line's height (no extra line spacing) inside the text area, with a quarter of a pixel
+   * to spare - the rule linked frames already used (overflowPoint). Measured against Publisher
+   * with tools/linefit.js on 366 boxes of the samples: it shows as many lines as Publisher in 364
+   * (the rule before, 95% of the letters inside the frame's outer edge: 357; it kept a second
+   * line in a 45pt box, Cymru p29, and lines of double-spaced text, probe-valign). `span`, `r`:
+   * a piece of the line and one of its boxes.
+   */
+  function lineFits(span, r, fc) {
+    const l = span.opLine;
+    if (!l || !l.single || fc.loose) return r.top - fc.offset + r.height * 0.95 <= fc.outer;
+    const top = r.top - fc.offset + (l.base - l.top) * fc.k;
+    return top + l.single * fc.k <= fc.bottom + 0.375 * fc.k;
   }
 
   /** Where the letters of a line (from cutLines) start and end on the screen: [top, bottom] of
@@ -2365,34 +2420,25 @@
   }
 
   /**
-   * Publisher shows a line of text whole or not at all: a line that doesn't fit the frame (the
-   * same rule as for paragraphs: 95% of its height inside) isn't drawn, and the lines that fit
-   * are drawn whole, even where letters reach past the frame's edge (Cymru textbook p48: half a
-   * row of underscores showed under the last one Publisher shows; p27: the last line's
-   * descenders were cut off). The flow is cut off between the last line that fits and the next
-   * (.op-cut), and the frame lets the lines that fit hang out of it (.op-whole). Plain text from
-   * the top only: centred and bottom-aligned frames, frames with columns, with a table or
-   * picture in the text, and linked frames whose text goes on in the next are clipped at the
+   * Publisher shows a line of text whole or not at all: a line that doesn't fit the frame
+   * (lineFits) isn't drawn, and the lines that fit are drawn whole, even where letters reach past
+   * the frame's edge (Cymru textbook p48: half a row of underscores showed under the last one
+   * Publisher shows; p27: the last line's descenders were cut off). The flow is cut off between
+   * the last line that fits and the next (.op-cut), and the frame lets the lines that fit hang
+   * out of it (.op-whole). A centred or bottom-aligned frame then aligns only the lines it shows,
+   * as Publisher does. Frames with columns, with a table or picture in the text, centred text
+   * flowing round shapes, and linked frames whose text goes on in the next are clipped at the
    * frame's edge as before. Returns whether words were cut off.
    */
-  function cutLines(box, flow) {
+  function cutLines(box, flow, fc) {
     flow.classList.remove('op-cut');
     flow.style.removeProperty('--op-cut');
     box.classList.remove('op-whole');
-    // (an empty box's "Double-click to type" stays inside it; centred and bottom-aligned text
-    // isn't cut: with extra line spacing Publisher drops lines there that this rule keeps -
-    // tools/makeprobe4.ps1, probe-valign p1 - so it is clipped at the frame as before)
-    const centred = flow.opValign || box.style.justifyContent === 'center' || box.style.justifyContent === 'flex-end';
-    if (centred || flow.opCols || flow.classList.contains('op-blank') || flow.querySelector('.op-obj') || (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1])) return false;
-    const br = box.getBoundingClientRect();
+    // (an empty box's "Double-click to type" stays inside it; centred text flowing round shapes
+    // is placed by alignWrapped, which would have to place it again)
+    if (flow.opValign || flow.opCols || flow.classList.contains('op-blank') || flow.querySelector('.op-obj') || (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1])) return false;
+    const { br, fr, kk, offset } = fc;
     if (!br.height || !box.offsetHeight) return false;
-    const kk = br.height / box.offsetHeight; // screen px per CSS px
-    const fr = flow.getBoundingClientRect();
-    // where the flow would start were it aligned to the top (a centred flow that doesn't fit
-    // starts above the frame): lines are tested where they'd be with the text from the top
-    const padTop = parseFloat(getComputedStyle(box).paddingTop) || 0;
-    const shift = ((flow.opWrap && flow.opWrap.shift) || 0) * 96 / 72;
-    const offset = fr.top + shift * kk - (br.top + padTop * kk);
     const words = (n) => /\S/.test(n.data.replace(/[­⁠ ]/g, ''));
     const lines = [];
     for (const span of flow.querySelectorAll('span')) {
@@ -2410,7 +2456,7 @@
     lines.sort((a, b) => a.t - b.t);
     box.classList.add('op-whole');
     // (the first line always shows - unless a shape has pushed it out of the frame altogether)
-    const i = lines.findIndex((l, j) => (j > 0 ? l.t - offset + l.h * 0.95 > br.bottom : (l.t + l.b) / 2 - offset > br.bottom));
+    const i = lines.findIndex((l, j) => (j > 0 ? !l.items.every(([s, r]) => lineFits(s, r, fc)) : (l.t + l.b) / 2 - offset > br.bottom));
     if (i < 0) return false;
     // between the two lines' letters: the boxes the lines are laid out in overlap (Cymru p27:
     // cut at the bottom of the one above, the tops of the next line's tall letters showed)
@@ -2430,7 +2476,7 @@
   /** Whether words in a text box are hidden because they don't fit: a paragraph left out, or
    * its last line cut off at the bottom. (Not worked out for table cells, or a linked box whose
    * text carries on in the next one.) */
-  function textCutOff(box, flow, limit) {
+  function textCutOff(box, flow, fc) {
     const el = box.closest('.op-shape');
     const sh = el && el.opShape;
     if (!sh || box.closest('td')) return false;
@@ -2451,11 +2497,11 @@
         firstTop = f ? f.top : null;
         // (...if it is in the box: a first line pushed below it by a shape is lost too)
         if (r && f && r.top - f.top < r.height * 0.5) {
-          if ((f.top + f.bottom) / 2 > limit) return true;
+          if ((f.top + f.bottom) / 2 - fc.offset > fc.outer) return true;
           continue;
         }
       }
-      if (r && r.top + r.height * 0.95 > limit) return true;
+      if (r && !lineFits(last, r, fc)) return true;
     }
     return false;
   }

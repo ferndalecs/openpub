@@ -148,7 +148,9 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     await wait(200);
     const over = last();
     T.select(page, over);
-    T.setGeom('h', 40);
+    // (46pt: at 6pt the text takes 5 lines, which need 42pt with the box's margins - 0.3.36's
+    // fit rule, Publisher's, doesn't let the fifth hang past the margin as the rule before did)
+    T.setGeom('h', 46);
     await wait(300);
     const sheetEl = T.sheets()[page].el;
     check('a box whose text doesn\'t fit gets a red marker', T.overflowing(page, over) && sheetEl.querySelectorAll('.ovf').length >= 1);
@@ -162,7 +164,7 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     T.undo();
     await wait(300);
     const o2 = last();
-    check('Undo puts the size back', Math.abs(o2.h - 40) < 0.01 && T.overflowing(page, o2), o2.h);
+    check('Undo puts the size back', Math.abs(o2.h - 46) < 0.01 && T.overflowing(page, o2), o2.h);
     T.select(page, o2);
     T.shrinkTextToFit();
     await wait(300);
@@ -172,6 +174,17 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     // (only this box's marker: earlier steps leave other boxes stacked where text flows round them)
     const marked = [...sheetEl.querySelectorAll('.op-text')].filter((b) => b.opOverflow).map((b) => b.closest('.op-shape').opShape);
     check('the marker goes once the text fits', !marked.includes(o2) && sheetEl.querySelectorAll('.ovf').length === marked.length, marked.length);
+    // (0.3.36) text that can't fit even at 6 pt keeps its sizes, and says so
+    T.select(page, o2);
+    T.setGeom('h', 14);
+    await wait(300);
+    const o3 = last();
+    const sizesOf = (s) => JSON.stringify(s.text.paras.flatMap((p) => p.runs.map((r) => r.size)));
+    const before = sizesOf(o3);
+    T.select(page, o3);
+    T.shrinkTextToFit();
+    await wait(300);
+    check('text that can\'t fit even at 6 pt keeps its sizes', sizesOf(last()) === before && /6 pt/.test($('notes').textContent), [sizesOf(last()), $('notes').textContent]);
   } catch (e) {
     check('no error', false, String(e) + ' ' + e.stack);
   }

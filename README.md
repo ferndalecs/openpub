@@ -225,6 +225,9 @@ python tools/overflow-vs-publisher.py over.jsonl    # boxes OpenPub says don't f
                                                      # does Publisher's frame show all their text?
 python tools/linecount-vs-publisher.py lines.jsonl --list   # lines per paragraph (tools/linecount.js)
                                                      # against Publisher's: 98% agree on the samples
+powershell -File tools/showntext.ps1                 # per box: the letters shown vs Publisher's
+python tools/linefit-vs-publisher.py fit.jsonl --list   # which "line fits" rule agrees with
+                                                     # Publisher (tools/linefit.js)
 ```
 
 `tools/makeprobe*.ps1` build test publications in Publisher through automation (wrapping, lists,
@@ -282,14 +285,21 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   * A text line that has to move below a shape is moved down in steps of its line height, as
     Publisher does; a table in the text can still land a point or two away from where
     Publisher puts it.
-  * Text that doesn't fit its frame is left out as in Publisher: a line shows whole or not at
-    all (the lines that fit may reach past the frame's edge with their letters). In centred
-    and bottom-aligned frames, frames with columns, or with a table or picture in the text,
-    lines are still cut off at the frame's edge; and when text doesn't fit a centred or
-    bottom-aligned frame, Publisher drops the lines that don't fit before aligning, while
-    OpenPub aligns all of them.
+  * Text that doesn't fit its frame is left out as in Publisher: a line fits when the top of
+    its line plus a single line's height is inside the text area (measured with
+    `tools/linefit.js` + `tools/linefit-vs-publisher.py`: as many lines as Publisher in 364 of
+    366 boxes of the samples), and shows whole or not at all (the lines that fit may reach past
+    the frame's edge with their letters); centred and bottom-aligned frames align only the lines
+    they show. In frames with columns, with a table or picture in the text, or with centred
+    text flowing round shapes, lines are still cut off at the frame's edge; turned shapes keep
+    the looser rule from before (their text areas aren't always Publisher's).
     `tools/showntext.js` + `tools/showntext-vs-publisher.py` (`tools/showntext.ps1` runs both)
     compare, box by box, the letters OpenPub shows with the letters Publisher's frame shows.
+  * Differences left in the samples: Publisher stops a box at a row of underscores too long for
+    the line when it follows other words (Cymru textbook p6), where OpenPub breaks the row onto
+    the next lines; a line under the edge of a page-sized rectangle sits 5pt lower than in
+    Publisher (Cymru p27), and a line after a bordered text box 25pt higher (Year 7 booklet
+    p12) - neither follows from stepping whole lines or from the box's edge.
   * Fonts Publisher uses but this computer doesn't have are drawn with Calibri, so their
     lines can break differently (in the samples: Aharoni, which Office keeps in its own
     folder, and Gecko, Techno, Architects Daughter). Installed fonts whose name ends in a

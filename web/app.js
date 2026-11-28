@@ -2513,8 +2513,13 @@
         rerender(page);
         return !overflowing(page, sh);
       };
-      // the fewest steps that make it fit
-      if (!apply(steps)) { stuck = true; continue; }
+      // the fewest steps that make it fit (none do: the text keeps its sizes)
+      if (!apply(steps)) {
+        sh.text.paras = orig;
+        rerender(page);
+        stuck = true;
+        continue;
+      }
       let lo = 1, hi = steps;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
