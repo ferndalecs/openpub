@@ -203,6 +203,9 @@ body:not(.has-doc) #status { visibility: hidden; }
 #bar .ribbon button.primary { background: var(--accent); color: var(--accent-ink); }
 #bar .ribbon .big { height: 60px; min-width: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0 8px; line-height: 1.1; }
 #bar .ribbon .big .i { width: 24px; height: 24px; }
+/* (a two-line label: the icon stays level with its neighbours' icons) */
+#bar .ribbon .big:has(.two) { justify-content: flex-start; padding-top: 9px; }
+#bar .ribbon .big .two { text-align: center; line-height: 1; font-size: 12px; }
 #bar .ribbon .ib { display: inline-flex; align-items: center; gap: 5px; }
 .i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; flex: none; vertical-align: middle; }
 #bar .ribbon .split { display: inline-flex; }
