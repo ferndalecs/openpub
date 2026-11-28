@@ -215,6 +215,8 @@ python tools/check.py <slug> 3 4                     # one sample, some pages
 python tools/sheet.py out/shots-<slug> out/sheet.png 3 4   # side-by-side sheet (ours | Publisher)
 python tools/inkrows.py <slug> <page> x0 y0 x1 y1    # where text lines start, ours vs Publisher
 powershell -File tools/pubprobe.ps1 -Pub x.pub -Pages 2 -Expr '$s.TextWrap.Type'   # ask Publisher
+python tools/overflow-vs-publisher.py over.jsonl    # boxes OpenPub says don't fit (tools/overflowlist.js):
+                                                     # does Publisher's frame show all their text?
 ```
 
 `tools/makeprobe*.ps1` build test publications in Publisher through automation (wrapping, lists,

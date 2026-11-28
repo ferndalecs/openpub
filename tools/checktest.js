@@ -69,6 +69,16 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     T.select(0, off); T.setGeom('x', 100); await wait(200);
     const again = await T.checkPublication();
     check('after moving the object onto the page, it isn\'t listed', !has(again, 'Partly off the page', off) && has(again, 'Empty text box', empty));
+    // a one-line heading in a box cut close round it: Publisher shows it whole, so no warning
+    T.addText(); await wait(150);
+    document.execCommand('insertText', false, 'Healthy Eating');
+    T.commitEdit(); await wait(150);
+    const head = last();
+    T.select(0, head); T.format({ size: 36 }); T.setGeom('h', 30); T.setGeom('y', 700); await wait(300);
+    check('a one-line heading in a tight box isn\'t "doesn\'t fit" (its first line always shows)', !T.overflowing(0, head) && !has(await T.checkPublication(), "Text doesn't fit", head));
+    // ...but a second line that doesn't fit is
+    T.select(0, head); T.setGeom('w', 120); await wait(300);
+    check('...a second line below the box is', T.overflowing(0, head));
     // the Print screen offers the check too
     check('File > Print has "Check first"', !!$('printcheck') && !!$('printcheck').closest('#fp-print'));
   } catch (e) {

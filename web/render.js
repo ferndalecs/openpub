@@ -2231,6 +2231,9 @@
     if (!sh || box.closest('td')) return false;
     if (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1]) return false;
     const words = (n) => /\S/.test(n.textContent.replace(/[\u00AD\u2060]/g, ''));
+    // the box's first line always shows, however tall (a heading in a box cut close round it:
+    // Publisher shows it whole - Year 7 p14 "Healthy Eating", Cymru p43's big digits)
+    let firstTop = null;
     for (const para of flow.children) {
       if (!para.classList.contains('op-para') || !words(para)) continue;
       if (para.style.visibility === 'hidden') return true;
@@ -2238,6 +2241,11 @@
       const last = spans[spans.length - 1];
       const rs = last ? last.getClientRects() : [];
       const r = rs[rs.length - 1];
+      if (firstTop === null) {
+        const f = spans[0] && spans[0].getClientRects()[0];
+        firstTop = f ? f.top : null;
+        if (r && f && r.top - f.top < r.height * 0.5) continue;
+      }
       if (r && r.top + r.height * 0.95 > limit) return true;
     }
     return false;
