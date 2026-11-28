@@ -71,6 +71,18 @@ const check = (name, cond, detail) => { if (cond) okN++; else failN++; log((cond
     check('Undo goes back a step at a time', o2 && o2.wrap === 'topbottom', o2 && o2.wrap);
     T.setWrap('bogus');
     check('an unknown way is ignored', list().find((s) => s.seq === oval.seq).wrap === 'topbottom');
+
+    // Word documents: the runner compares one with the object wrapped (square) and one with it
+    // in front of the text (out/wrap-square.docx, out/wrap-front.docx)
+    T.select(0, list().find((s) => s.seq === oval.seq));
+    T.setWrap('square');
+    await wait(200);
+    T.send({ cmd: 'docx', doc: OpenPubApp.docJson(), path: OPENPUB_OUT + 'wrap-square.docx' });
+    await wait(1500);
+    T.setWrap('front');
+    await wait(200);
+    T.send({ cmd: 'docx', doc: OpenPubApp.docJson(), path: OPENPUB_OUT + 'wrap-front.docx' });
+    await wait(1500);
   } catch (e) {
     check('no error', false, String(e && e.stack || e));
   }

@@ -880,12 +880,39 @@
     return { x: (x - r.left) / k(), y: (y - r.top) / k() };
   }
 
+  // the format painter: text selected on the page takes the look when the button comes up
+  document.addEventListener('pointerup', () => {
+    if (tool && tool.kind === 'paint' && tool.down && editing) setTimeout(paintSelection, 0);
+  });
   pagesEl.addEventListener('pointerdown', (e) => {
     if (!doc || busy || e.button !== 0) return;
     closeMenus();
     const sheetEl = e.target.closest('.sheet');
     if (!sheetEl || !sheetEl.opSheet) { select(0, null); return; }
     const page = sheetEl.opSheet.index;
+    if (tool && tool.kind === 'paint') {
+      tool.down = true;
+      const flowEl = e.target.closest('.op-flow');
+      // selecting in the text being typed: painted when the button comes up
+      if (editing && flowEl === editing.flow) return;
+      if (current !== page) setCurrent(page, true);
+      const hit = topShape(e.target, sheetEl);
+      // other text, with a text look: typing starts there, the drag selects (painted on release)
+      const owner = flowEl && flowEl.opOwner && flowEl.closest('.op-shape');
+      if (tool.text && !tool.look && owner && owner.opShape) {
+        // (finishing the typing elsewhere redraws the page: the box's text is found again after)
+        const shape = owner.opShape, at = [...owner.querySelectorAll('.op-flow')].indexOf(flowEl);
+        commitEdit();
+        const el = shapeEl(page, shape);
+        const fresh = (el && [...el.querySelectorAll('.op-flow')][at]) || flowEl;
+        if (fresh.isConnected) startEdit(page, shape, fresh, e);
+        return;
+      }
+      e.preventDefault();
+      if (hit) paintShape(page, hit);
+      else cancelTool();
+      return;
+    }
     if (tool && tool.kind === 'link') {
       e.preventDefault();
       if (current !== page) setCurrent(page, true);
@@ -1602,6 +1629,7 @@
     if (accentKey(e, (ch) => document.execCommand('insertText', false, ch))) { e.stopPropagation(); return; }
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (cancelTool()) return; // (the format painter put down; the typing goes on)
       commitEdit();
       view.focus();
     }
@@ -1783,6 +1811,80 @@
         return [...SIZES].reverse().find((s) => s < cur - 0.01) || Math.max(1, cur - 1);
       },
     });
+  }
+
+  // ---- format painter ---------------------------------------------------------------------------
+  // Copies a look: the text's (font, size, bold, italic, underline, strikethrough, raised or
+  // lowered, colour) and, from a selected object, its fill, outline and shadow. Then selecting
+  // text (or clicking a word) gives it the text's look; clicking an object gives it all of it.
+  const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'script', 'color'];
+  function armPainter() {
+    if (!doc) return;
+    if (tool && tool.kind === 'paint') { cancelTool(); return; }
+    if (editing) captureSelection();
+    const st = currentStyle();
+    const text = st ? Object.fromEntries(TEXT_LOOK.filter((k) => st[k] !== undefined).map((k) => [k, st[k]])) : null;
+    let look = null;
+    if (!editing && sel && sel.shapes.length === 1 && !sel.shape.wordart && sel.shape.kind !== 'table' && sel.shape.kind !== 'group') {
+      const s = sel.shape;
+      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, kind: s.kind };
+    }
+    if (!text && !look) { showNotes(['Click in some text or select an object first: the painter copies its look.'], 5000); return; }
+    closeMenus();
+    cancelTool();
+    tool = { kind: 'paint', text, look, down: false };
+    document.body.classList.add('painting');
+    $('painter').classList.add('on');
+    $('painter').setAttribute('aria-pressed', 'true');
+    $('toolhint').firstChild.textContent = text ? 'Select the text to give this look (or click a word), or click an object. Esc to cancel.' : 'Click an object to give it this look. Esc to cancel.';
+    $('toolhint').hidden = false;
+    updateSelInfo('Format painter – Esc to cancel');
+  }
+  /** The painter's click on an object: its look (fill, outline, shadow; its text's look too). */
+  function paintShape(page, shape) {
+    const t = tool;
+    cancelTool();
+    if (!t || !doc.pages[page]) return;
+    commitEdit();
+    pushUndo(page);
+    if (t.look && !shape.wordart && shape.kind !== 'table' && shape.kind !== 'group') {
+      // (a picture or line has no fill of its own to take)
+      if (shape.kind !== 'picture' && shape.kind !== 'line' && t.look.kind !== 'line') {
+        if (t.look.fill) shape.fill = clone(t.look.fill); else delete shape.fill;
+      }
+      if (t.look.line) shape.line = clone(t.look.line); else if (shape.kind !== 'line') delete shape.line;
+      if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
+    }
+    if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
+    if (t.text && shape.wordart) {
+      if (t.text.font) shape.wordart.font = t.text.font;
+      shape.wordart.bold = !!t.text.bold;
+      shape.wordart.italic = !!t.text.italic;
+    }
+    rerender(page);
+    select(page, shape);
+  }
+  /** The painter on text being typed: the selected text (or the word at the cursor) takes the look. */
+  function paintSelection() {
+    if (!tool || tool.kind !== 'paint' || !tool.text || !editing) return false;
+    const s = window.getSelection();
+    if (!s.rangeCount || !editing.flow.contains(s.anchorNode)) return false;
+    if (s.isCollapsed) wordAtCaret(s);
+    if (s.isCollapsed) return false;
+    const look = tool.text;
+    cancelTool();
+    format(Object.assign({}, look));
+    return true;
+  }
+  /** Selects the word around a collapsed selection (letters, digits, apostrophes and hyphens). */
+  function wordAtCaret(s) {
+    const node = s.anchorNode;
+    if (!node || node.nodeType !== 3) return;
+    const t = node.nodeValue, inWord = (c) => /[\p{L}\p{N}'’­-]/u.test(c || '');
+    let a = s.anchorOffset, b = s.anchorOffset;
+    while (a > 0 && inWord(t[a - 1])) a--;
+    while (b < t.length && inWord(t[b])) b++;
+    if (b > a) s.setBaseAndExtent(node, a, node, b);
   }
 
   // ---- shapes gallery, align and flip, page setup ----------------------------------------------
@@ -2516,7 +2618,9 @@
   function cancelTool() {
     if (!tool) return false;
     tool = null;
-    document.body.classList.remove('drawing', 'linking');
+    document.body.classList.remove('drawing', 'linking', 'painting');
+    $('painter').classList.remove('on');
+    $('painter').setAttribute('aria-pressed', 'false');
     $('toolhint').hidden = true;
     updateSelInfo();
     return true;
@@ -5426,6 +5530,7 @@
 
   // drop-down menus
   for (const b of document.querySelectorAll('#wrappop [data-wrap]')) b.addEventListener('click', () => setWrap(b.dataset.wrap));
+  on('painter', armPainter);
   // (the symbols list shows the recently used ones as of now)
   $('addsym').addEventListener('click', buildSymbolPop);
   on('addpagenum', insertPageNumber);
@@ -5641,7 +5746,7 @@
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
       editWordArt, endWordArt, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
-      armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf,
+      armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },
   };
