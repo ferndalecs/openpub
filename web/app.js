@@ -4949,6 +4949,8 @@
     if (!doc) return;
     const grid = $('infogrid');
     grid.textContent = '';
+    // (an earlier check's list may be out of date)
+    if (!$('checkpub').disabled) $('checklist').textContent = '';
     const row = (k, v) => { grid.appendChild(mk('dt', '', k)); grid.appendChild(mk('dd', '', v)); };
     const cm = (v) => (Math.round(v / 72 * 2.54 * 10) / 10).toString();
     row('Name', (doc.name || 'Untitled') + (dirty ? '  (unsaved changes)' : ''));
@@ -4982,6 +4984,149 @@
     const ul = $('infonotelist');
     ul.textContent = '';
     for (const t of notes) ul.appendChild(mk('li', '', t));
+  }
+
+  // ---- check before printing ---------------------------------------------------------------------
+  // Like Publisher's Design Checker: the things that spoil a printout or a piece of work handed
+  // in, each with the page and object it's about.
+  let placeholderTexts = null;
+  /** The ready-made designs' own words (and new WordArt's), which mean a placeholder left in. */
+  function placeholders() {
+    if (placeholderTexts) return placeholderTexts;
+    placeholderTexts = new Set(['Your text']);
+    const walk = (list) => {
+      for (const s of list) {
+        for (const p of (s.text && s.text.paras) || []) {
+          const t = p.runs.map((r) => r.text || '').join('').trim();
+          if (t.length >= 4) placeholderTexts.add(t);
+        }
+        if (s.children) walk(s.children);
+      }
+    };
+    for (const id of Object.keys(TEMPLATES)) {
+      try { for (const pg of templatePages(id, TEMPLATES[id].w, TEMPLATES[id].h)) walk(pg); } catch (e) { /* (a design that can't be laid out adds nothing) */ }
+    }
+    return placeholderTexts;
+  }
+  const textOfShape = (s) => owners(s).map((o) => o.paras.map((p) => p.runs.map((r) => (r.object ? '' : r.text || '')).join('')).join('\n')).join('\n');
+  const snippet = (t) => { const s = t.replace(/[­⁠]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
+  /** Everything worth fixing before printing: [{ page, shape, what, detail }], in page order. */
+  async function checkPublication() {
+    if (!doc) return [];
+    commitEdit();
+    const found = [];
+    const seenMaster = new Set();
+    const add = (page, shape, what, detail) => {
+      // (a master-page item shows on many pages: once is enough)
+      if (shape && shape.from_master) { if (seenMaster.has(shape.seq + what)) return; seenMaster.add(shape.seq + what); }
+      found.push({ page, shape, what, detail });
+    };
+    // every page drawn, to see which text doesn't fit and how big the pictures are
+    for (const s of sheets) if (s) renderSheet(s);
+    const imgs = [...pagesEl.querySelectorAll('.op-pic img')];
+    await Promise.all(imgs.map((im) => (im.decode ? im.decode().catch(() => {}) : null)));
+    const natural = new Map();
+    for (const im of imgs) {
+      const m = /img\/(\d+)/.exec(im.getAttribute('src') || '');
+      if (m && im.naturalWidth) natural.set(+m[1], [im.naturalWidth, im.naturalHeight]);
+    }
+    const ph = placeholders();
+    const chains = OpenPub.storyChains(doc);
+    doc.pages.forEach((pg, page) => {
+      const s = sheets[page];
+      // text that doesn't fit
+      const over = new Set();
+      if (s && s.el) for (const box of s.el.querySelectorAll('.op-text')) {
+        const el = box.opOverflow && box.closest('.op-shape');
+        // (the words the box shows: a later box of linked text has none of its own)
+        if (el && el.opShape && !over.has(el.opShape)) { over.add(el.opShape); add(page, el.opShape, "Text doesn't fit", (snippet(box.textContent) || 'A text box') + " – the end of it won't print"); }
+      }
+      const walk = (list, top) => {
+        for (const sh of list) {
+          if (sh.children) walk(sh.children, false);
+          // off the page: text cut off at the edge, or an object mostly hanging off it (a background
+          // or a banner running a little past the edge is how designs bleed to the edge: fine)
+          if (top && sh.kind !== 'group') {
+            const b = aabb(sh), tol = 2;
+            const outside = b.x + b.w < 0 || b.y + b.h < 0 || b.x > doc.width || b.y > doc.height;
+            const ix = Math.max(0, Math.min(b.x + b.w, doc.width) - Math.max(b.x, 0)), iy = Math.max(0, Math.min(b.y + b.h, doc.height) - Math.max(b.y, 0));
+            const shown = b.w * b.h > 0 ? (ix * iy) / (b.w * b.h) : 1;
+            const over = b.x < -tol || b.y < -tol || b.x + b.w > doc.width + tol || b.y + b.h > doc.height + tol;
+            const words = (sh.wordart || (sh.text && textOfShape(sh).trim())) && sh.kind !== 'table';
+            if (outside) add(page, sh, 'Off the page', "It won't print at all");
+            else if (over && (words || shown < 0.75)) add(page, sh, 'Partly off the page', words ? 'Some of its words are outside the page and won\'t print' : "The part outside the page won't print");
+          }
+          // empty text boxes added here and never typed in (a publication's own empty boxes are
+          // usually spaces left to write in; the later boxes of linked text fill as text flows)
+          if (sh.kind === 'text' && !sh.wordart && sh.text && sh.seq >= 1000000 && !chains.has(sh.text.story) && !textOfShape(sh).trim()) add(page, sh, 'Empty text box', 'Type in it or delete it');
+          // placeholder words left in
+          const words = sh.wordart ? [String(sh.wordart.text || '').trim()] : sh.text ? sh.text.paras.map((p) => p.runs.map((r) => r.text || '').join('').trim()) : [];
+          const left = words.find((w) => w && ph.has(w));
+          if (left) add(page, sh, 'Placeholder text', `"${snippet(left)}" – replace it with your own`);
+          // pictures too small for their printed size
+          const nat = sh.image != null && natural.get(sh.image);
+          if (nat && sh.w > 20 && sh.h > 20) {
+            const c = sh.crop || [0, 0, 0, 0];
+            const iw = sh.w / Math.max(0.01, 1 - c[0] - c[2]) / 72, ih = sh.h / Math.max(0.01, 1 - c[1] - c[3]) / 72;
+            const info = doc.images && doc.images[sh.image];
+            const turned = info && info.orientation >= 5;
+            const dpi = Math.min((turned ? nat[1] : nat[0]) / iw, (turned ? nat[0] : nat[1]) / ih);
+            // (96, a web picture's own, prints acceptably; much below that looks blurry)
+            if (dpi < 75) add(page, sh, 'Blurry picture', `Only ${Math.round(dpi)} dots per inch at this size – make it smaller, or use a bigger picture`);
+          }
+        }
+      };
+      walk(pg.shapes, true);
+    });
+    // fonts this computer doesn't have
+    const firstUse = new Map();
+    doc.pages.forEach((pg, page) => {
+      const walk = (list) => {
+        for (const sh of list) {
+          const fonts = sh.wordart ? [sh.wordart.font] : owners(sh).flatMap((o) => o.paras.flatMap((p) => p.runs.filter((r) => (r.text || '').trim()).map((r) => r.font)));
+          for (const f of fonts) if (f && !firstUse.has(f)) firstUse.set(f, { page, shape: sh });
+          if (sh.children) walk(sh.children);
+        }
+      };
+      walk(pg.shapes);
+    });
+    for (const [f, at] of firstUse) if (!fontInstalled(f)) add(at.page, at.shape, 'Font not installed', `${f} isn't on this computer: it prints with a similar font`);
+    found.sort((a, b) => a.page - b.page);
+    return found;
+  }
+  /** File > Info > Check: runs the check and lists what it found. */
+  async function showCheck() {
+    const box = $('checklist');
+    box.textContent = '';
+    box.appendChild(mk('p', 'lead', 'Checking…'));
+    $('checkpub').disabled = true;
+    let list = [];
+    try { list = await checkPublication(); } finally { $('checkpub').disabled = false; }
+    box.textContent = '';
+    if (!list.length) {
+      box.appendChild(mk('p', 'ok', 'Nothing found: the publication is ready to print.'));
+      return list;
+    }
+    box.appendChild(mk('p', 'lead', list.length === 1 ? '1 thing to look at:' : `${list.length} things to look at:`));
+    for (const it of list) {
+      const row = mk('div', 'chk');
+      row.setAttribute('role', 'listitem');
+      row.appendChild(mk('span', 'pg', 'Page ' + (it.page + 1)));
+      const t = mk('span', 'what');
+      t.appendChild(mk('b', '', it.what));
+      t.appendChild(document.createTextNode(' ' + it.detail));
+      row.appendChild(t);
+      const go = mk('button', '', 'Show');
+      go.title = 'Go to it on the page';
+      go.addEventListener('click', () => {
+        hideFile();
+        goTo(it.page);
+        if (it.shape && doc.pages[it.page]) select(it.page, it.shape);
+      });
+      row.appendChild(go);
+      box.appendChild(row);
+    }
+    return list;
   }
 
   function fillFonts() {
@@ -5531,6 +5676,8 @@
   // drop-down menus
   for (const b of document.querySelectorAll('#wrappop [data-wrap]')) b.addEventListener('click', () => setWrap(b.dataset.wrap));
   on('painter', armPainter);
+  on('checkpub', showCheck);
+  on('printcheck', () => { showFile('info'); showCheck(); });
   // (the symbols list shows the recently used ones as of now)
   $('addsym').addEventListener('click', buildSymbolPop);
   on('addpagenum', insertPageNumber);
@@ -5746,7 +5893,7 @@
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
       editWordArt, endWordArt, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
-      armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape,
+      armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },
   };

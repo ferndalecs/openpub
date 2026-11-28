@@ -42,8 +42,11 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   hasn't opened anything yet): New (a blank publication in A4, A5, A3, Letter, A2 poster, A6
   postcard, DL leaflet or business card size, or a ready-made flyer, newsletter, certificate,
   notice, folded leaflet, greeting card or project cover - Ctrl+N), Open with the list of recent
-  files, Save, Save As, Export, Print, Info (location, pages, page size, and which of the
-  publication's fonts are installed) and Help (how to do the common things, and the keyboard
+  files, Save, Save As, Export, Print, Info (location, pages, page size, which of the
+  publication's fonts are installed, and Check before printing: text that doesn't fit, objects
+  off the page or with words cut off at the edge, pictures under 75 dpi at their printed size,
+  empty boxes added and never typed in, placeholder text left from a design, missing fonts -
+  each with a Show button) and Help (how to do the common things, and the keyboard
   shortcuts - F1 or the ? button).
 * **Status bar**: page navigation, the selected object with its position and size, the
   two-page view and a zoom slider (10% to 800%).

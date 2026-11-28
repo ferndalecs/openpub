@@ -374,6 +374,13 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #infofonts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 22px; }
 #infofonts .bad { color: #a3520c; }
 #infofonts .ok { color: var(--muted); }
+#checklist { max-width: 760px; }
+#checklist .chk { display: grid; grid-template-columns: 62px 1fr auto; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--bar-line); }
+#checklist .pg { color: var(--muted); font-size: 13px; }
+#checklist .what b { color: #a3520c; font-weight: 600; margin-right: 4px; }
+#checklist .ok { color: #1f6f3f; font-weight: 600; }
+#checklist button { font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; cursor: pointer; }
+#checklist button:hover { border-color: var(--accent); }
 #infonotelist { margin: 0; padding-left: 20px; line-height: 1.5; }
 body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 20px; background: rgba(213,235,230,.8); pointer-events: none; }
 

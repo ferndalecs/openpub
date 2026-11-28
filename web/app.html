@@ -829,6 +829,7 @@
       <div class="rows">
         <button id="print" class="rowbtn" title="Print every page (Ctrl+P)"><b>Print every page</b><span>Each page on its own sheet of paper, at its real size.</span></button>
         <button id="printbook" class="rowbtn" title="Print the pages two to a sheet, in the order for folding into a booklet"><b>Print as a folded booklet</b><span id="bookinfo">Pages two to a side, in the order needed to fold the stack in half and staple it in the middle.</span></button>
+        <button id="printcheck" class="rowbtn" title="Look for things to fix before printing (File > Info)"><b>Check first</b><span>Text that doesn't fit, objects off the page, blurry pictures, placeholder text left in.</span></button>
       </div>
       <h2>Printing a booklet</h2>
       <ol class="steps">
@@ -841,6 +842,10 @@
     <section id="fp-info" hidden>
       <h1>Info</h1>
       <dl id="infogrid"></dl>
+      <h2>Check before printing</h2>
+      <p class="lead">Looks for things that spoil a printout or a piece of work: text that doesn't fit, objects off the page, blurry pictures, empty boxes, placeholder text left in and fonts this computer doesn't have.</p>
+      <p><button id="checkpub" class="primary" title="Look through every page for things to fix before printing">Check the publication</button></p>
+      <div id="checklist" role="list" aria-live="polite"></div>
       <h2>Fonts</h2>
       <p class="lead">Fonts this publication uses. A font that isn't installed on this computer is shown with a similar one, so text may break differently.</p>
       <div id="infofonts"></div>
@@ -861,6 +866,7 @@
         <div><h3>Line things up</h3><p>Drag objects: pink lines show when they line up with the page edges, the middle of the page or each other. Hold <kbd>Alt</kbd> to place freely. <b>Shape Format</b> &gt; <b>Align</b> lines up several at once.</p></div>
         <div><h3>A red <span class="ovfdemo">!</span> on a text box</h3><p>Some of the text doesn't fit. Click the <b>!</b>, then <b>Make box fit text</b> or <b>Shrink text to fit</b> - or drag the box bigger.</p></div>
         <div><h3>Welsh letters (ŵ, ŷ, â...) and symbols</h3><p><b>Insert</b> &gt; <b>Symbol</b> while typing. Or press <kbd>Ctrl+Shift+6</kbd>, then the letter: <kbd>w</kbd> gives ŵ. <kbd>Ctrl+'</kbd> then a letter gives é.</p></div>
+        <div><h3>Check before printing</h3><p><b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> (or <b>File</b> &gt; <b>Print</b> &gt; <b>Check first</b>) lists text that doesn't fit, things off the page, blurry pictures and placeholder text left in. <b>Show</b> takes you to each one.</p></div>
         <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>. To number every page, do it on the master page (<b>Page</b> &gt; <b>Master page</b>).</p></div>
