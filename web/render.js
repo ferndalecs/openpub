@@ -459,7 +459,20 @@
       }
       let target;
       if (stop) target = stop.pos;
-      else target = (Math.floor((x + TAB_EPS) / ctx.defaultTab) + 1) * ctx.defaultTab;
+      else {
+        // A line that starts beside a shape counts its default stops from where it starts, not
+        // from the frame's edge (Cymru p62: the dashes beside the photo are 236pt from the
+        // line's start, as they are on the full-width lines under it). As segmentTabs, for a
+        // line carried on past a shape.
+        let o = 0;
+        const flow = t.block.parentNode, W = flow && flow.opWrap;
+        if (W && W.slabs && !flow.opCols) {
+          const y = (r.bottom - flow.getBoundingClientRect().top) / k - 0.5;
+          const slab = W.slabs.find((s) => s.a < y && s.b > y);
+          if (slab && slab.L > 0.01 && slab.L < x + TAB_EPS) o = slab.L;
+        }
+        target = o + (Math.floor((x - o + TAB_EPS) / ctx.defaultTab) + 1) * ctx.defaultTab;
+      }
       t.span.style.width = pt(Math.max(0, target - x));
     }
     ctx.tabs.length = 0;

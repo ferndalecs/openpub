@@ -133,6 +133,17 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   check('slash-joined words can break after the slash', !!slashed);
   check('and the break point is not part of the text', !!slashed && /bore\/prynhawn\/nos/.test(plain(slashed)));
 
+  // (0.3.42) default tab stops on a line beside a shape count from where the line starts: the
+  // dash after "Roedd pawb yn hoffi" (beside the photo) is as far from its line's start as the
+  // dash after "Doedd rhai pobl ddim yn hoffi" (a full-width line under the photo)
+  {
+    const k62 = T.sheets()[61].el.querySelector('.op-page').getBoundingClientRect().width / T.doc().width;
+    const lastTab = (re) => { const p = slashed && [...slashed.children].find((q) => re.test(plain(q))); const t = p && [...p.querySelectorAll('span.op-tab')].pop(); return t ? (t.getBoundingClientRect().right - slashed.getBoundingClientRect().left) / k62 : NaN; };
+    const beside = lastTab(/^Roedd pawb yn hoffi/), under = lastTab(/^Doedd rhai pobl/);
+    const slab = slashed && slashed.opWrap && slashed.opWrap.slabs.find((s) => s.L > 1);
+    check('tab stops beside a picture count from the line start', !!slab && Math.abs(beside - slab.L - under) < 1, [beside, slab && slab.L, under].join(' '));
+  }
+
   // (0.3.38) a word that doesn't fit beside a shape moves below it whole. Page 52: the row of
   // underscores "1.____" under "Ysgrifennwch y 5 prif beth" starts below the love spoon
   T.goTo(51);
