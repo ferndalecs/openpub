@@ -291,6 +291,13 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     Cymru p62) Publisher doesn't hyphenate: it breaks the line after the slash. OpenPub does
     the same (0.3.41): an invisible break point (U+200B) is drawn after each such slash, in any
     language, and is dropped wherever text is read back from the page, like the soft hyphens.
+  * Runs of different faces or sizes in one paragraph stand on one baseline, and such a line is
+    as tall as in Publisher (0.3.43): the browser places each run's box by its font's ascent
+    and descent rounded to whole pixels at that size, which left bold beside regular Century
+    Gothic half a point out of step and the line that much taller (Year 7 booklet p18).
+    Paragraphs in one face and size, and bullets, are placed as before. Still open on p18:
+    the table in the text sits 2pt lower than Publisher's (one case, no rule found).
+    Tried and dropped: keeping a full stop from starting a line (Cymru p62 "en-joyed . . .").
   * Default tab stops on a line that starts beside a shape are counted from where the line
     starts, as in Publisher (0.3.42; Cymru p62, p80), like those after a shape in mid-line.
     Still different on Cymru p62: Publisher hyphenates "ba-pur" and "en-joyed" there, so

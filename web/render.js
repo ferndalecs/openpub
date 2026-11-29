@@ -136,14 +136,18 @@
   let IMAGE_URL = null;
 
   // The ascent and descent the browser lays text out with (measured in the page: canvas
-  // metrics don't always agree with CSS layout).
+  // metrics don't always agree with CSS layout). With `size` (points), as it lays out text of
+  // that size: the browser rounds a font's ascent and descent to whole pixels, so at 14pt bold
+  // Century Gothic is 23px tall and regular 22px, and their boxes stand half a point out of step
+  // unless each is placed by its own rounded numbers (Year 7 booklet p18).
   const cssCache = new Map();
-  function cssMetrics(font, bold, italic) {
-    const key = font + '|' + (bold ? 'b' : '') + (italic ? 'i' : '');
+  function cssMetrics(font, bold, italic, size) {
+    const px = size > 0 ? size * 96 / 72 : 100;
+    const key = font + '|' + (bold ? 'b' : '') + (italic ? 'i' : '') + (size > 0 ? '|' + size : '');
     let v = cssCache.get(key);
     if (v) return v;
     const box = el('div');
-    box.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;line-height:normal;font-size:100px;padding:0;margin:0;border:0';
+    box.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;line-height:normal;font-size:' + px + 'px;padding:0;margin:0;border:0';
     const span = el('span');
     span.style.fontFamily = fontFamily(font);
     span.style.fontWeight = bold ? 'bold' : 'normal';
@@ -156,7 +160,7 @@
     (document.body || document.documentElement).appendChild(box);
     const r = span.getBoundingClientRect(), b = mark.getBoundingClientRect();
     box.remove();
-    const asc = (b.top - r.top) / 100, desc = (r.bottom - b.top) / 100;
+    const asc = (b.top - r.top) / px, desc = (r.bottom - b.top) / px;
     v = asc > 0.3 && asc < 3 && desc > 0 && desc < 2 ? { asc, desc } : { asc: 0.9, desc: 0.22 };
     cssCache.set(key, v);
     return v;
@@ -168,7 +172,23 @@
     return f ? f.ascent + f.descent + f.gap : naturalLineHeight(font, bold, italic);
   }
 
-  function styleRun(span, run, para) {
+  const faceKey = (run) => run.font + '|' + (run.bold ? 'b' : '') + (run.italic ? 'i' : '') + '|' + run.size;
+
+  /** The run a paragraph's other runs are lined up with (styleRun): how it is placed, and how
+   * far the browser's rounded numbers for its size put its box from where that says. */
+  function lineRef(run, para) {
+    const em = lineEm(run.font, run.bold, run.italic);
+    const lh = para.spacing_exact ? para.spacing : para.spacing * em * run.size;
+    const bm = cssMetrics(run.font, run.bold, run.italic);
+    const cssBase = (lh - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
+    const f = FONTS[run.font];
+    const pubBase = f ? (f.ascent + 0.85 * f.gap) * run.size : (em * run.size - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
+    const x = cssMetrics(run.font, run.bold, run.italic, run.size);
+    const real = (lh - (x.asc + x.desc) * run.size) / 2 + x.asc * run.size;
+    return { key: faceKey(run), shift: pubBase - cssBase, e: real - cssBase, pub: pubBase, top: cssBase, dAsc: (bm.asc - x.asc) * run.size };
+  }
+
+  function styleRun(span, run, para, ref) {
     const s = span.style;
     s.fontFamily = fontFamily(run.font);
     s.fontSize = pt(run.size);
@@ -207,6 +227,25 @@
     // for finding the lines again after layout (snapWraps): the CSS baseline below the top of
     // the letters' box, and the line this run asks for (height, baseline below its top)
     span.opLine = { base: bm.asc * run.size - shift, lh, top: cssBase, shift, single };
+    // One baseline for a line. A run in another face or size than the paragraph's reference run
+    // (`ref`, renderPara) would stand on a baseline of its own: each is moved by its own amount,
+    // and the browser places each box by the font's ascent and descent rounded to whole pixels
+    // at that size (at 14pt bold Century Gothic is 23px tall, regular 22px). The boxes, out of
+    // step, also made the line taller than Publisher's (Year 7 booklet p18: 27.1pt for a 26.5pt
+    // line). Such a run's box is raised to where the reference run's box says the line is, and
+    // its letters put on the reference run's baseline. (Kept within its box: the paragraph's
+    // zero-height strut stays on the common baseline. The reference run, and so every paragraph
+    // in one face and size, is placed as before.)
+    if (ref && !run.script && ref.key !== faceKey(run)) {
+      const x = cssMetrics(run.font, run.bold, run.italic, run.size);
+      const real = (lh - (x.asc + x.desc) * run.size) / 2 + x.asc * run.size;
+      const d = Math.max(-real, Math.min(lh - real, shift - ref.shift - (real - cssBase - ref.e)));
+      s.verticalAlign = pt(d);
+      s.position = 'relative';
+      s.top = pt(ref.shift + d);
+      span.opBelow = single - pubBase - x.desc * run.size;
+      span.opLine = { base: x.asc * run.size - ref.shift + ref.dAsc, lh, top: ref.top + pubBase - ref.pub, shift: ref.shift, single };
+    }
     // character spacing: tracking scales every character's width (CSS adds a fixed amount per
     // character, so use the average width of this run's characters); kerning adds points
     let ls = run.kerning || 0;
@@ -311,10 +350,16 @@
     // paragraph's words, when it has any.
     let wordSize = 0;
     for (const r of p.runs) if (!r.object && /[^ \u00a0\t\n]/.test(r.text || '')) wordSize = Math.max(wordSize, r.size || 0);
+    // the run the others are lined up with (styleRun): the smallest text of the paragraph
+    let small = null;
+    for (const r of p.runs) if (!r.object && !r.script && r.size && (!small || r.size < small.size)) small = r;
+    const ref = small ? lineRef(small, p) : null;
     if (p.bullet && first) {
       const b = el('span', 'op-bullet');
       const numbered = p.bullet.number != null;
       const brun = Object.assign({}, first, { font: (!numbered && p.bullet.font) || first.font, bold: numbered && !!first.bold, italic: false, underline: false });
+      // (not lined up with `ref`: a bullet is a box of its own, and its lines were right as they
+      // were - Year 7 booklet p4's table rows grew 0.2pt a paragraph when it was)
       styleRun(b, brun, p);
       b.textContent = numbered ? numberLabel(p.bullet.number, ctx.listNo || 1, p.bullet.separator) : symbolText(p.bullet.text, brun.font);
       b.contentEditable = 'false';
@@ -369,7 +414,7 @@
           const holder = el('span');
           holder.opOff = off++;
           if (ctx.editable) holder.dataset.r = runKey(run);
-          styleRun(holder, run, p);
+          styleRun(holder, run, p, ref);
           holder.appendChild(br);
           d.appendChild(holder);
           any = true;
@@ -378,7 +423,7 @@
         const span = el('span', part === '\t' ? 'op-tab' : '');
         span.opOff = off;
         off += part.length;
-        styleRun(span, run, p);
+        styleRun(span, run, p, ref);
         if (wordSize && run.size > wordSize && !run.script && /^[ \u00a0]+$/.test(part)) {
           span.style.lineHeight = '0';
           span.opLine = null; // (not a line to measure by)
@@ -404,7 +449,7 @@
     if (!any && first) {
       const span = el('span', 'op-empty');
       if (ctx.editable) span.dataset.r = runKey(first);
-      styleRun(span, first, p);
+      styleRun(span, first, p, ref);
       // a no-break space: empty paragraphs need some width so shapes push them like other lines
       span.textContent = String.fromCharCode(0xa0);
       // (in a symbol font it is a mark - a small square in Wingdings, Year 7 booklet p14 - so

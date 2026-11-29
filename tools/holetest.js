@@ -144,6 +144,24 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
     check('tab stops beside a picture count from the line start', !!slab && Math.abs(beside - slab.L - under) < 1, [beside, slab && slab.L, under].join(' '));
   }
 
+  // (0.3.43) one baseline for a line: a line that mixes faces (regular and italic here) is no
+  // taller than the line height its runs ask for
+  {
+    const k62 = T.sheets()[61].el.querySelector('.op-page').getBoundingClientRect().width / T.doc().width;
+    let mixed = 0, tall = '';
+    for (const p of (slashed ? [...slashed.children] : [])) {
+      const spans = [...p.querySelectorAll('span')].filter((s) => s.opLine && !s.classList.contains('op-bullet'));
+      if (!p.classList.contains('op-para') || p.querySelector('.op-obj, .op-bullet') || spans.length < 2) continue;
+      if (new Set(spans.map((s) => s.style.fontStyle + s.style.fontWeight + s.style.fontSize)).size < 2) continue;
+      const tops = spans.filter((s) => !s.classList.contains('op-tab')).flatMap((s) => [...s.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round((r.top + s.opLine.base * k62) / 4)));
+      if (new Set(tops).size !== 1) continue; // (more than one line)
+      mixed++;
+      const h = p.getBoundingClientRect().height / k62, want = Math.max(...spans.map((s) => s.opLine.lh));
+      if (Math.abs(h - want) > 0.15) tall += ` ${plain(p).slice(0, 20)}: ${h.toFixed(2)} for ${want.toFixed(2)}`;
+    }
+    check('lines that mix regular and italic are as tall as their line height', mixed > 3 && !tall, mixed + tall);
+  }
+
   // (0.3.38) a word that doesn't fit beside a shape moves below it whole. Page 52: the row of
   // underscores "1.____" under "Ysgrifennwch y 5 prif beth" starts below the love spoon
   T.goTo(51);
