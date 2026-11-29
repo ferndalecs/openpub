@@ -21,7 +21,7 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   await wait(1500);
   const sheet = () => T.sheets()[page].el;
   const k = sheet().getBoundingClientRect().width / T.doc().width;
-  const plain = (f) => f.textContent.replace(/­/g, '');
+  const plain = (f) => f.textContent.replace(/[­\u200B]/g, '');
   const findFlow = () => [...sheet().querySelectorAll('.op-flow')].find((f) => /Darllen/.test(plain(f)) && /Target/.test(plain(f)));
   const flow = findFlow();
   check('the form frame is on the page', !!flow);
@@ -33,13 +33,13 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
     const pg = sheet().querySelector('.op-page').getBoundingClientRect();
     for (const s of f.querySelectorAll('span')) {
       if (s.classList.contains('op-gap') || !s.firstChild || s.firstChild.nodeType !== 3) continue;
-      const m = re.exec(s.firstChild.data.replace(/­/g, ''));
+      const m = re.exec(s.firstChild.data.replace(/[­\u200B]/g, ''));
       if (!m) continue;
       const rng = document.createRange();
       // (soft hyphens are in the text: find the match in the original string)
       let i = 0, seen = 0;
       const data = s.firstChild.data;
-      for (; i < data.length && seen < m.index; i++) if (data[i] !== '­') seen++;
+      for (; i < data.length && seen < m.index; i++) if (data[i] !== '­' && data[i] !== '\u200B') seen++;
       rng.setStart(s.firstChild, i);
       rng.setEnd(s.firstChild, i + 1);
       const r = rng.getClientRects()[0];
@@ -118,12 +118,20 @@ const done = () => { log(`SUMMARY ${okN} OK, ${failN} FAIL`); window.ipc.postMes
   T.goTo(33);
   await wait(1500);
   const welsh = [...T.sheets()[33].el.querySelectorAll('.op-flow')].find((f) => /Margot/.test(plain(f)));
-  check('Welsh text is not hyphenated', !!welsh && !welsh.textContent.includes('­'), welsh && (welsh.textContent.match(/­/g) || []).length);
+  check('Welsh text is not hyphenated', !!welsh && !welsh.textContent.includes('­'), welsh && (welsh.textContent.match(/[­\u200B]/g) || []).length);
   // (and English text still is: page 42's long text is marked English (UK))
   T.goTo(41);
   await wait(1500);
   const eng = [...T.sheets()[41].el.querySelectorAll('.op-flow')].sort((a, b) => b.textContent.length - a.textContent.length)[0];
   check('English text still is', !!eng && eng.textContent.includes('­'));
+
+  // (0.3.41) words joined by a slash break after the slash, as in Publisher: page 62's
+  // "bore/prynhawn/nos" has a break point after each slash, and the text read from it has none
+  T.goTo(61);
+  await wait(1500);
+  const slashed = [...T.sheets()[61].el.querySelectorAll('.op-flow')].find((f) => /bore\/​prynhawn\/​nos/.test(f.textContent));
+  check('slash-joined words can break after the slash', !!slashed);
+  check('and the break point is not part of the text', !!slashed && /bore\/prynhawn\/nos/.test(plain(slashed)));
 
   // (0.3.38) a word that doesn't fit beside a shape moves below it whole. Page 52: the row of
   // underscores "1.____" under "Ysgrifennwch y 5 prif beth" starts below the love spoon

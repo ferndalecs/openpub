@@ -48,7 +48,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
             }
           }
           const hidden = para.style.visibility === 'hidden';
-          paras.push({ n: hidden ? -1 : lines.length, text: para.textContent.replace(/[­⁠]/g, '').slice(0, 40) });
+          paras.push({ n: hidden ? -1 : lines.length, text: para.textContent.replace(/[­⁠\u200B]/g, '').slice(0, 40) });
         }
         boxes.push({ page: p + 1, x: sh.x, y: sh.y, w: sh.w, h: sh.h, paras });
       }

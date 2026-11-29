@@ -89,7 +89,7 @@ function inkOf(host, ch) {
           const text = n.data;
           for (let i = 0; i < text.length; i++) {
             const c = text[i];
-            if (/\s|­|⁠/.test(c)) continue;
+            if (/\s|\u200B|­|⁠/.test(c)) continue;
             const ch = plain(c);
             let state;
             if (invisible) state = 'hidden';

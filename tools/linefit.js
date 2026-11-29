@@ -45,7 +45,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           const counts = rects.map(() => 0);
           const rg = document.createRange();
           for (let c = 0; c < tn.data.length; c++) {
-            if (/\s|­|⁠| /.test(tn.data[c])) continue;
+            if (/\s|\u200B|­|⁠| /.test(tn.data[c])) continue;
             rg.setStart(tn, c);
             rg.setEnd(tn, c + 1);
             const q = rg.getClientRects()[0];

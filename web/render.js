@@ -259,9 +259,21 @@
   }
 
   // Publisher hyphenates automatically: mark where words may break.
-  function hyphenate(text, font) {
-    if (!window.OpenPubHyphenate || SYMBOL_FONTS.test(font)) return text;
-    return window.OpenPubHyphenate(text);
+  // Words joined by a slash ("weights/quantities") aren't hyphenated in Publisher: the line
+  // breaks after the slash instead, which the browser needs an invisible break point for
+  // (Year 7 p12, Cymru p62). Text read back from the page drops the mark, as it does soft hyphens.
+  const SLASHED = /[A-Za-zÀ-ɏ]+(?:\/[A-Za-zÀ-ɏ]+)+/g;
+  function hyphenate(text, font, plain) {
+    if (SYMBOL_FONTS.test(font)) return text;
+    const words = (t) => (plain || !window.OpenPubHyphenate || !t ? t : window.OpenPubHyphenate(t));
+    if (text.indexOf('/') < 0) return words(text);
+    let out = '', at = 0;
+    SLASHED.lastIndex = 0;
+    for (let m = SLASHED.exec(text); m; m = SLASHED.exec(text)) {
+      out += words(text.slice(at, m.index)) + m[0].replace(/\//g, '/​');
+      at = m.index + m[0].length;
+    }
+    return out + words(text.slice(at));
   }
 
   // Editing support: formatting is kept on the elements so edited text can be read back.
@@ -383,7 +395,7 @@
           // Publisher hyphenates English text only: text marked as another language (Welsh in
           // the Cymru textbook, pages 34, 36, 37, 57) is never broken inside a word
           const english = !run.lang || (run.lang & 0x3ff) === 0x09;
-          span.textContent = run.field === 'page' ? String(ctx.pageNumber) : (ctx.noHyphen || !english ? symbolText(part, run.font) : hyphenate(symbolText(part, run.font), run.font));
+          span.textContent = run.field === 'page' ? String(ctx.pageNumber) : hyphenate(symbolText(part, run.font), run.font, ctx.noHyphen || !english);
         }
         d.appendChild(span);
         any = true;
@@ -423,7 +435,7 @@
     sp.style.textDecoration = /line-through/.test(tail.style.textDecoration) ? 'line-through' : 'none';
     sp.opLine = tail.opLine;
     sp.opBelow = tail.opBelow;
-    if (tail.opOff != null) sp.opOff = tail.opOff + tn.data.replace(/­/g, '').length;
+    if (tail.opOff != null) sp.opOff = tail.opOff + tn.data.replace(/[­\u200B]/g, '').length;
     d.appendChild(sp);
   }
 
@@ -861,7 +873,7 @@
       if (span.opOff != null) s.opOff = span.opOff + off;
       return s;
     };
-    const before = tn.data.slice(0, c).replace(/­/g, '').length;
+    const before = tn.data.slice(0, c).replace(/[­\u200B]/g, '').length;
     const rest = tn.splitText(c);
     const after = e < text.length ? rest.splitText(e - c) : null;
     const hang = piece(rest, before);
@@ -2549,7 +2561,7 @@
     if (flow.opValign || flow.opCols || flow.classList.contains('op-blank') || flow.querySelector('.op-obj') || (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1])) return false;
     const { br, fr, kk, offset } = fc;
     if (!br.height || !box.offsetHeight) return false;
-    const words = (n) => /\S/.test(n.data.replace(/[­⁠ ]/g, ''));
+    const words = (n) => /\S/.test(n.data.replace(/[­⁠\u200B ]/g, ''));
     const lines = [];
     for (const span of flow.querySelectorAll('span')) {
       if (span.classList.contains('op-wrap') || span.closest('.op-obj')) continue;
@@ -2591,7 +2603,7 @@
     const sh = el && el.opShape;
     if (!sh || box.closest('td')) return false;
     if (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1]) return false;
-    const words = (n) => /\S/.test(n.textContent.replace(/[\u00AD\u2060]/g, ''));
+    const words = (n) => /\S/.test(n.textContent.replace(/[\u00AD\u2060\u200B]/g, ''));
     // the box's first line always shows, however tall (a heading in a box cut close round it:
     // Publisher shows it whole - Year 7 p14 "Healthy Eating", Cymru p43's big digits)
     let firstTop = null;
@@ -2690,7 +2702,7 @@
         if (tn) {
           let off = span.opOff;
           for (let i = 0; i < tn.data.length; i++) {
-            if (tn.data[i] === '­') continue;
+            if (tn.data[i] === '­' || tn.data[i] === '\u200B') continue;
             items.push({ node: tn, i, off });
             off++;
           }

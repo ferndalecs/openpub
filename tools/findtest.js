@@ -48,7 +48,7 @@ const W = 'zqxalpha'; // a word no publication contains
   check('Find Next marks a match and selects its text box', CSS.highlights.has('op-find') && T.state().sel && T.state().sel.shape === shape, $('findmsg').textContent);
   check('and says which one', /^1 of 3/.test($('findmsg').textContent), $('findmsg').textContent);
   const marked = [...CSS.highlights.get('op-find')][0];
-  check('the marked text is the match', marked && marked.toString().replace(/­/g, '').toLowerCase() === W, marked && marked.toString());
+  check('the marked text is the match', marked && marked.toString().replace(/[­\u200B]/g, '').toLowerCase() === W, marked && marked.toString());
   if (window.FINDTEST_STAY) return;
   $('findnext').click();
   await wait(200);

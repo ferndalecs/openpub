@@ -288,10 +288,9 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     differ from Publisher's; in English too, Publisher's own hyphenation sometimes breaks a word
     elsewhere.
     Words joined by a slash ("weights/quantities", Year 7 booklet p12; "bore/prynhawn/nos",
-    Cymru p62) Publisher doesn't hyphenate: it breaks the line after the slash. The browser
-    doesn't break there, so leaving such words unhyphenated alone made p12 a line longer
-    (tried for 0.3.41 and taken out); it needs a break point after the slash that the editor's
-    text positions know about, like the soft hyphens.
+    Cymru p62) Publisher doesn't hyphenate: it breaks the line after the slash. OpenPub does
+    the same (0.3.41): an invisible break point (U+200B) is drawn after each such slash, in any
+    language, and is dropped wherever text is read back from the page, like the soft hyphens.
   * A text line that has to move below a shape is moved down in steps of its line height, as
     Publisher does; a table in the text can still land a point or two away from where
     Publisher puts it.

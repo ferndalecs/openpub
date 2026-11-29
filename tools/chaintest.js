@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 let okN = 0, failN = 0;
 const check = (name, cond, detail) => { if (cond) okN++; else failN++; log((cond ? 'OK   ' : 'FAIL ') + name + (!cond && detail !== undefined ? ' -- ' + JSON.stringify(detail) : '')); };
 const LONG = 'Our class trip to the science museum was the best day of the year. We saw rockets, robots and a real dinosaur skeleton. ';
-const shownText = (page, sh) => { const el = T.shapeEl(page, sh); return el ? el.textContent.replace(/[­⁠]/g, '') : ''; };
+const shownText = (page, sh) => { const el = T.shapeEl(page, sh); return el ? el.textContent.replace(/[­⁠\u200B]/g, '') : ''; };
 (async () => {
   try {
     check('the publication has two pages', T.doc().pages.length >= 2);

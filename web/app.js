@@ -1315,7 +1315,7 @@
     const walk = (n, style) => {
       for (const c of n.childNodes) {
         if (c.nodeType === 3) {
-          const t = c.nodeValue.replace(/­/g, '');
+          const t = c.nodeValue.replace(/[­\u200B]/g, '');
           if (t) push(style, t);
         } else if (c.nodeType === 1) {
           if (c.classList.contains('op-bullet') || c.classList.contains('op-wrap')) continue;
@@ -1349,7 +1349,7 @@
   }
   /** Text with the characters OpenPub adds for laying it out (hyphenation points, the joiners in
    * the spacers beside shapes) taken out. */
-  const plainOf = (t) => t.replace(/[\u00AD\u2060]/g, '');
+  const plainOf = (t) => t.replace(/[\u00AD\u2060\u200B]/g, '');
 
   function paraDivs(flow) {
     return [...flow.children].filter((c) => !c.classList.contains('op-wrap'));
@@ -1404,8 +1404,8 @@
           const v = c.nodeValue;
           last = { node: c, offset: v.length };
           for (let i = 0; i <= v.length; i++) {
-            if (left === 0 && (i === v.length || v[i] !== '­')) return { node: c, offset: i };
-            if (i < v.length && v[i] !== '­') left--;
+            if (left === 0 && (i === v.length || (v[i] !== '­' && v[i] !== '\u200B'))) return { node: c, offset: i };
+            if (i < v.length && (v[i] !== '­' && v[i] !== '\u200B')) left--;
           }
         } else if (c.nodeType === 1) {
           if (c.classList.contains('op-bullet') || c.classList.contains('op-wrap')) continue;
@@ -2463,7 +2463,7 @@
     const top = el.getBoundingClientRect().top;
     let bottom = null;
     for (const span of flow.querySelectorAll('span')) {
-      if (span.classList.contains('op-wrap') || !/\S/.test(span.textContent.replace(/[\u00AD\u2060]/g, ''))) continue;
+      if (span.classList.contains('op-wrap') || !/\S/.test(span.textContent.replace(/[\u00AD\u2060\u200B]/g, ''))) continue;
       for (const r of span.getClientRects()) if (r.height) bottom = Math.max(bottom == null ? -Infinity : bottom, r.bottom);
     }
     if (turn) el.style.transform = turn;
@@ -2546,7 +2546,7 @@
   /** A text box that can take part in linking (not a table, WordArt, or a shape's own text). */
   const linkable = (sh) => !!sh && !!sh.text && sh.kind === 'text' && !sh.wordart;
   /** Whether a box's text body has no text in it. */
-  const emptyText = (t) => !t || !t.paras || t.paras.every((p) => p.runs.every((r) => !r.object && !/\S/.test(String(r.text || '').replace(/[­⁠]/g, ''))));
+  const emptyText = (t) => !t || !t.paras || t.paras.every((p) => p.runs.every((r) => !r.object && !/\S/.test(String(r.text || '').replace(/[­⁠\u200B]/g, ''))));
   /** The selected box, if text can be linked on from it (it isn't followed by another already). */
   function linkSource() {
     if (!sel || sel.shapes.length !== 1 || !linkable(sel.shape)) return null;
@@ -5069,7 +5069,7 @@
     return placeholderTexts;
   }
   const textOfShape = (s) => owners(s).map((o) => o.paras.map((p) => p.runs.map((r) => (r.object ? '' : r.text || '')).join('')).join('\n')).join('\n');
-  const snippet = (t) => { const s = t.replace(/[­⁠]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
+  const snippet = (t) => { const s = t.replace(/[­⁠\u200B]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
   /** Everything worth fixing before printing: [{ page, shape, what, detail }], in page order. */
   async function checkPublication() {
     if (!doc) return [];

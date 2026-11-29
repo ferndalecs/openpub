@@ -36,7 +36,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           const r = span && span.getClientRects()[0];
           let top = null;
           if (r && para.style.visibility !== 'hidden' && (r.top + r.bottom) / 2 <= shownTo) top = Math.round(((r.top - pr.top) / k + span.opLine.base - span.opLine.top) * 100) / 100;
-          paras.push({ top, text: para.textContent.replace(/[­⁠]/g, '').slice(0, 30) });
+          paras.push({ top, text: para.textContent.replace(/[­⁠\u200B]/g, '').slice(0, 30) });
         }
         boxes.push({ page: p + 1, x: sh.x, y: sh.y, w: sh.w, h: sh.h, seq: sh.seq, paras });
       }
