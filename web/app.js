@@ -291,6 +291,7 @@
     const t = thumbs[current];
     if (t && fromScroll) t.el.scrollIntoView({ block: 'nearest' });
     if (masterMode) updateMasterBar();
+    drawRulers();
   }
 
   function goTo(i) {
@@ -324,6 +325,7 @@
     if (keepPage) goTo(page);
     $('zoom').value = zoomMode;
     updateZoomUi();
+    drawRulers();
   }
 
   // The slider runs from 10% to 800% on a logarithmic scale (the middle is about 90%).
@@ -354,6 +356,117 @@
   function stepZoom(dir) {
     const next = dir > 0 ? STEPS.find((s) => s > scale * 1.02) || STEPS[STEPS.length - 1] : [...STEPS].reverse().find((s) => s < scale * 0.98) || STEPS[0];
     setZoom(next);
+  }
+
+  // ---- rulers --------------------------------------------------------------------------------
+  // As in Publisher: centimetres from the top-left corner of the page being worked on, that page
+  // white on the ruler, the selected objects' extent shaded, and a mark where the pointer is.
+  let rulerQueued = false, rulerPtr = null;
+  function drawRulers() {
+    if (rulerQueued) return;
+    rulerQueued = true;
+    requestAnimationFrame(() => { rulerQueued = false; paintRulers(); });
+  }
+  function paintRulers() {
+    const hc = $('hruler'), vc = $('vruler');
+    if (!doc || !document.body.classList.contains('rulers') || !hc.offsetParent) return;
+    const page = sel && sheets[sel.page] ? sel.page : current;
+    const s = sheets[page];
+    if (!s) return;
+    const pr = s.el.getBoundingClientRect(), hr = hc.getBoundingClientRect(), vr = vc.getBoundingClientRect();
+    let span = null;
+    if (sel && sel.page === page && sel.shapes.length) {
+      let u = union(sel.shapes.map(aabb));
+      // (following a drag that is moving or resizing)
+      if (drag && drag.kind === 'move' && drag.moved) u = { x: u.x + drag.dx, y: u.y + drag.dy, w: u.w, h: u.h };
+      else if (drag && drag.kind === 'size' && drag.n) u = aabb(Object.assign({}, sel.shape, drag.n));
+      span = [pr.left + u.x * k(), pr.left + (u.x + u.w) * k(), pr.top + u.y * k(), pr.top + (u.y + u.h) * k()];
+    }
+    const perCm = k() * 72 / 2.54;
+    paintRuler(hc, true, pr.left - hr.left, pr.width, perCm, span && [span[0] - hr.left, span[1] - hr.left], rulerPtr ? rulerPtr.x - hr.left : null);
+    paintRuler(vc, false, pr.top - vr.top, pr.height, perCm, span && [span[2] - vr.top, span[3] - vr.top], rulerPtr ? rulerPtr.y - vr.top : null);
+  }
+  /** One ruler: `o` where the page starts on it and `len` its length (screen px), `perCm` screen
+   * px per centimetre, `span` the selection's extent, `ptr` the pointer (or null). */
+  function paintRuler(c, horiz, o, len, perCm, span, ptr) {
+    const dpr = window.devicePixelRatio || 1;
+    const W = c.clientWidth, H = c.clientHeight;
+    if (!W || !H) return;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+    }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const along = horiz ? W : H, across = horiz ? H : W;
+    const band = (a, b, color) => {
+      g.fillStyle = color;
+      if (horiz) g.fillRect(a, 0, b - a, H); else g.fillRect(0, a, W, b - a);
+    };
+    band(0, along, '#e4e1db'); // off the page
+    band(o, o + len, '#ffffff'); // the page
+    if (span) band(Math.min(span[0], span[1]), Math.max(span[0], span[1]), 'rgba(26,115,232,.2)');
+    // numbers every 1, 2, 5... cm (whatever is far enough apart to read); millimetres, half and
+    // quarter centimetres as the zoom allows
+    const label = [1, 2, 5, 10, 20, 50].find((n) => n * perCm >= 30) || 100;
+    const minor = perCm / 10 >= 5 ? 10 : perCm / 4 >= 5 ? 4 : perCm / 2 >= 5 ? 2 : 1;
+    const first = Math.floor(-o / perCm) - 1, last = Math.ceil((along - o) / perCm) + 1;
+    g.strokeStyle = '#8a857b';
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let cm = first; cm <= last; cm++) {
+      for (let d = 0; d < minor; d++) {
+        const p = Math.round(o + (cm + d / minor) * perCm) + 0.5;
+        if (p < -1 || p > along + 1) continue;
+        const t = d === 0 ? (cm % label === 0 ? across : across * 0.42) : d * 2 === minor ? across * 0.3 : across * 0.18;
+        if (horiz) { g.moveTo(p, H); g.lineTo(p, H - t); } else { g.moveTo(W, p); g.lineTo(W - t, p); }
+      }
+    }
+    g.stroke();
+    g.fillStyle = '#4a463f';
+    g.font = '10px "Segoe UI", system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    for (let cm = first; cm <= last; cm++) {
+      if (cm % label) continue;
+      const p = o + cm * perCm, txt = String(Math.abs(cm));
+      if (horiz) {
+        g.textAlign = 'left';
+        g.fillText(txt, p + 3, H * 0.36);
+      } else {
+        // (read from the bottom up, as on Publisher's ruler)
+        g.save();
+        g.translate(W * 0.36, p + 3);
+        g.rotate(-Math.PI / 2);
+        g.textAlign = 'right';
+        g.fillText(txt, 0, 0);
+        g.restore();
+      }
+    }
+    // the edge next to the pages, and where the pointer is
+    g.fillStyle = '#c9c4ba';
+    if (horiz) g.fillRect(0, H - 1, W, 1); else g.fillRect(W - 1, 0, 1, H);
+    if (ptr != null && ptr >= 0 && ptr <= along) {
+      g.fillStyle = 'rgba(26,115,232,.9)';
+      if (horiz) g.fillRect(Math.round(ptr), 0, 1, H); else g.fillRect(0, Math.round(ptr), W, 1);
+    }
+  }
+  function setRulers(on) {
+    document.body.classList.toggle('rulers', on);
+    $('rulers').checked = on;
+    try { localStorage.setItem('openpub.rulers', on ? '1' : '0'); } catch (e) { /* not remembered */ }
+    // (the page area changes size: a zoom that fits the window is worked out again)
+    if (doc && String(zoomMode).startsWith('fit')) relayout(true);
+    drawRulers();
+  }
+  {
+    let on = true;
+    try { on = localStorage.getItem('openpub.rulers') !== '0'; } catch (e) { /* shown */ }
+    document.body.classList.toggle('rulers', on);
+    $('rulers').checked = on;
+    $('rulers').addEventListener('change', (e) => setRulers(e.target.checked));
+    view.addEventListener('scroll', drawRulers, { passive: true });
+    window.addEventListener('resize', drawRulers);
+    if (window.ResizeObserver) new ResizeObserver(drawRulers).observe(view);
   }
 
   // ---- undo --------------------------------------------------------------------------------
@@ -646,6 +759,7 @@
   function showSel() {
     hideSel();
     updateSelInfo();
+    drawRulers();
     if (!sel) return;
     const s = sheets[sel.page];
     if (!s || !s.rendered) return;
@@ -784,7 +898,10 @@
         const n = rangeCells(cellSel).length;
         t = n === 1 ? '1 cell selected' : n + ' cells selected';
       } else if (sel.shapes.length > 1) t = sel.shapes.length + ' objects selected';
-      else t = kindName(sel.shape) + (cropMode ? ' – cropping' : '');
+      else if (cropMode) t = kindName(sel.shape) + ' – cropping';
+      else if (editing && editing.shape === sel.shape) t = kindName(sel.shape) + ' – typing (Esc when done)';
+      else if (typesOnClick(sel.page, sel.shape)) t = kindName(sel.shape) + ' – click in it or start typing';
+      else t = kindName(sel.shape);
     }
     if (!text && waEdit) t = 'WordArt – type the words, then press Esc or click away';
     if (masterMode) t = 'Master page' + (t ? ' · ' + t : '');
@@ -886,6 +1003,7 @@
   });
   pagesEl.addEventListener('pointerdown', (e) => {
     if (!doc || busy || e.button !== 0) return;
+    showHoverBox(null);
     closeMenus();
     const sheetEl = e.target.closest('.sheet');
     if (!sheetEl || !sheetEl.opSheet) { select(0, null); return; }
@@ -952,15 +1070,20 @@
       capture(e);
       return;
     }
-    let collapse = false;
+    let collapse = false, typeAt = null;
     if (add) {
       if (sel && sel.page === page) select(page, shape, 'toggle'); else select(page, shape);
       if (!sel || !sel.shapes.includes(shape)) return;
     } else if (sel && sel.page === page && sel.shapes.includes(shape)) {
+      // a click (not a drag) on a text box that is already selected types in it, where clicked
+      if (typesOnClick(page, shape)) {
+        const f = e.target.closest('.op-flow');
+        typeAt = { at: f ? flowsOf(page, shape).indexOf(f) : -1 };
+      }
       if (editing) commitEdit();
       collapse = sel.shapes.length > 1;
     } else select(page, shape);
-    drag = { kind: 'move', page, shape, collapse, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
+    drag = { kind: 'move', page, shape, collapse, typeAt, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
     capture(e);
   });
 
@@ -1015,6 +1138,8 @@
   }
 
   pagesEl.addEventListener('pointermove', (e) => {
+    rulerPtr = { x: e.clientX, y: e.clientY };
+    drawRulers();
     const d = drag;
     if (!d) { hover(e); return; }
     const dx = (e.clientX - d.x0) / k(), dy = (e.clientY - d.y0) / k();
@@ -1201,6 +1326,10 @@
         }
         rerender(page);
       } else if (d.collapse) select(page, d.shape);
+      else if (d.typeAt && sel && sel.page === page && single() === d.shape) {
+        editAt(page, d.shape, d.typeAt.at, { clientX: d.x0, clientY: d.y0 });
+        return;
+      }
     } else if ((d.kind === 'size' || d.kind === 'crop') && d.n) {
       const sh = sel.shape;
       pushUndo(page);
@@ -1235,18 +1364,48 @@
 
   // grid lines of the selected table show a resize pointer
   let hoverSheet = null;
-  function hover(e) {
-    const tsh = selTable();
-    const s = tsh && !editing && sheets[sel.page];
-    let cur = '';
-    if (s && e.target.closest('.sheet') === s.el && topShape(e.target, s.el) === tsh) {
-      const g = gridHit(sel.page, tsh, toLocal(tsh, sheetPoint(s.el, e.clientX, e.clientY)));
-      if (g) cur = g.axis === 'col' ? 'col-resize' : 'row-resize';
+  // the pointer says what a click will do: an I-beam over a text box that types where clicked,
+  // the four arrows over other objects (they move), resize arrows on a selected table's lines
+  // an object pointed at shows its edges (as in Publisher), so boxes without a border can be found
+  let hoverBox = null;
+  function showHoverBox(sheetEl, shape) {
+    if (!sheetEl || !shape) {
+      if (hoverBox) hoverBox.remove();
+      return;
     }
-    if (hoverSheet && (!s || hoverSheet !== s.el)) hoverSheet.style.cursor = '';
-    hoverSheet = s ? s.el : null;
-    if (hoverSheet) hoverSheet.style.cursor = cur;
+    if (!hoverBox) {
+      hoverBox = document.createElement('div');
+      hoverBox.className = 'hoverbox';
+    }
+    hoverBox.classList.toggle('master', !!shape.from_master);
+    placeBox(hoverBox, shape.x, shape.y, shape.w, shape.h, shape.rotation || 0);
+    if (hoverBox.parentNode !== sheetEl) sheetEl.appendChild(hoverBox);
   }
+  function hover(e) {
+    const sheetEl = e.target.closest ? e.target.closest('.sheet') : null;
+    const live = sheetEl && sheetEl.opSheet && doc ? sheetEl : null;
+    let cur = '';
+    let outline = null;
+    if (live && !tool) {
+      const page = live.opSheet.index, shape = topShape(e.target, live);
+      if (shape && !(sel && sel.page === page && sel.shapes.includes(shape)) && !(editing && editing.shape === shape)) outline = shape;
+      const tsh = selTable();
+      if (shape && shape === tsh && sel.page === page) {
+        const g = !editing && gridHit(page, tsh, toLocal(tsh, sheetPoint(live, e.clientX, e.clientY)));
+        if (g) cur = g.axis === 'col' ? 'col-resize' : 'row-resize';
+      } else if (shape && (typesOnClick(page, shape) || (editing && editing.shape === shape))) cur = 'text';
+      else if (shape) cur = 'move';
+    }
+    if (hoverSheet && hoverSheet !== live) hoverSheet.style.cursor = '';
+    hoverSheet = live;
+    if (hoverSheet && hoverSheet.style.cursor !== cur) hoverSheet.style.cursor = cur;
+    showHoverBox(live, outline);
+  }
+  pagesEl.addEventListener('pointerleave', () => {
+    showHoverBox(null);
+    rulerPtr = null;
+    drawRulers();
+  });
 
   pagesEl.addEventListener('dblclick', (e) => {
     if (!doc || busy) return;
@@ -1257,19 +1416,18 @@
     const page = sheetEl.opSheet.index;
     if (cropMode) { setCropMode(false); return; }
     if (shape.wordart) { editWordArt(page, shape); return; }
-    select(page, shape);
     const td = e.target.closest('td');
-    let flow = e.target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
-    if (!flow && shape.kind !== 'table') {
-      if (!shape.text && (shape.kind === 'shape' || shape.kind === 'text')) {
-        pushUndo(page);
-        shape.text = newTextBody();
-        rerender(page);
-      }
-      const el = shapeEl(page, shape);
-      flow = el && el.querySelector('.op-flow');
-    }
-    if (flow && flow.opOwner) startEdit(page, shape, flow, e);
+    const flow = e.target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
+    // already typing in this text: the second click put the cursor there, or the browser has just
+    // selected the word that was double-clicked (as in Word). Starting again would finish the
+    // typing, redraw the page and leave the cursor in text that is no longer on it.
+    if (editing && flow && flow === editing.flow) return;
+    if (editing && !flow && editing.shape === shape) return; // (in the margin of the box being typed in)
+    if (!flow && shape.kind === 'table') return;
+    // (which text box: selecting finishes any other typing, and that redraws the page)
+    const at = flow ? flowsOf(page, shape).indexOf(flow) : -1;
+    select(page, shape);
+    editAt(page, shape, at, e);
   });
 
   // ---- text editing ------------------------------------------------------------------------
@@ -1440,8 +1598,76 @@
     return null;
   }
 
+  /** Where the cursor goes for a click at a point on the screen: that place in the text, or, for a
+   * point beside or under the text (the box's margins, the empty space under the last line), the
+   * nearest place on the nearest line - as in Publisher, a click anywhere in a text box puts the
+   * cursor in its text. Null if the text has nowhere to put it. */
+  function caretInFlow(flow, x, y) {
+    if (!document.caretRangeFromPoint) return null;
+    const at = (cx, cy) => {
+      const r = document.caretRangeFromPoint(cx, cy);
+      return r && flow.contains(r.startContainer) ? r : null;
+    };
+    const hit = at(x, y);
+    if (hit) return hit;
+    // (a point off the screen - only a script sends one - is left to the browser)
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+    // the lines of the text, as boxes on the screen: the nearest one, then the nearest point on it
+    const all = document.createRange();
+    all.selectNodeContents(flow);
+    let best = null, bd = Infinity;
+    for (const rc of all.getClientRects()) {
+      if (rc.width <= 0 || rc.height <= 0) continue;
+      const dy = y < rc.top ? rc.top - y : y > rc.bottom ? y - rc.bottom : 0;
+      const dx = x < rc.left ? rc.left - x : x > rc.right ? x - rc.right : 0;
+      const d = dy * 1000 + dx; // the nearest line first, then the nearest end of it
+      if (d < bd) { bd = d; best = rc; }
+    }
+    if (best) {
+      const r = at(Math.min(Math.max(x, best.left + 1), best.right - 1), best.top + best.height / 2);
+      if (r) return r;
+    }
+    // (no lines drawn yet: an empty box) the end of the text
+    const end = fromOffset(flow, { p: 1e6, o: 1e9 });
+    if (!end) return null;
+    const r = document.createRange();
+    r.setStart(end.node, end.offset);
+    r.collapse(true);
+    return r;
+  }
+
+  /** The text boxes of a shape on the page (several for a table or a group). */
+  function flowsOf(page, shape) {
+    const el = shapeEl(page, shape);
+    return el ? [...el.querySelectorAll('.op-flow')].filter((f) => f.opOwner) : [];
+  }
+
+  /** Starts typing in a shape at a point on the screen. `at` is which of its text boxes (from
+   * flowsOf, found again because finishing other typing redraws the page); -1 for its first. A
+   * shape or text box with no text yet is given some. */
+  function editAt(page, shape, at, ev) {
+    if (!shape.text && (shape.kind === 'shape' || shape.kind === 'text')) {
+      pushUndo(page);
+      shape.text = newTextBody();
+      rerender(page);
+    }
+    const flows = flowsOf(page, shape);
+    const flow = flows[at] || flows[0];
+    if (flow) startEdit(page, shape, flow, ev);
+    return !!flow;
+  }
+
+  /** A click on this shape starts typing in it: a text box, or a shape with words, that is
+   * already selected on its own (a first click selects it; dragging still moves it). */
+  const typesOnClick = (page, shape) => !!sel && sel.page === page && single() === shape && !cropMode && !shape.wordart
+    && (shape.kind === 'text' || (shape.kind === 'shape' && !!shape.text));
+
   function startEdit(page, shape, flow, ev, restoreSel) {
+    const owner = flow.opOwner;
     commitEdit();
+    // (finishing other typing redraws its page: the text box is found again on the page)
+    if (!flow.isConnected) flow = findFlow(page, shape, owner);
+    if (!flow) return;
     editing = { flow, owner: flow.opOwner, shape, page, before: JSON.stringify(flow.opOwner.paras), wasClean: !dirty };
     for (const e of flow.querySelectorAll('.op-empty')) {
       e.textContent = '';
@@ -1459,9 +1685,9 @@
     if (restoreSel) {
       const a = fromOffset(flow, restoreSel.a), b = fromOffset(flow, restoreSel.b);
       if (a && b) s.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
-    } else if (ev && document.caretRangeFromPoint) {
-      const r = document.caretRangeFromPoint(ev.clientX, ev.clientY);
-      if (r && flow.contains(r.startContainer)) {
+    } else if (ev) {
+      const r = caretInFlow(flow, ev.clientX, ev.clientY);
+      if (r) {
         s.removeAllRanges();
         s.addRange(r);
       }
@@ -3484,6 +3710,7 @@
   function syncToolbar() {
     updateSelGeom();
     syncPageUi();
+    fitRibbon(); // (groups come and go with what is selected)
     const st = currentStyle();
     const active = document.activeElement;
     const setv = (id, v) => { const e = $(id); if (e && e !== active) e.value = v; };
@@ -3633,7 +3860,7 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
@@ -3688,7 +3915,27 @@
       b.tabIndex = on ? 0 : -1;
       $('p-' + t).hidden = !on;
     }
+    fitRibbon();
   }
+  /** When a tab's groups don't fit on one row in this window, groups take the compact look (their
+   * small buttons show just their pictures) one at a time from the right, as Office does, until
+   * they fit - rather than a second row that pushes the page down. */
+  let fitQueued = false;
+  function fitRibbon() {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => {
+      fitQueued = false;
+      const p = $('p-' + activeTab);
+      if (!p || p.hidden) return;
+      const gs = [...p.children].filter((g) => g.classList.contains('grp'));
+      for (const g of gs) g.classList.remove('compact');
+      const shown = gs.filter((g) => g.offsetParent);
+      const wraps = () => shown.some((g) => g.offsetTop > shown[0].offsetTop + 4);
+      for (let i = shown.length - 1; i >= 0 && wraps(); i--) shown[i].classList.add('compact');
+    });
+  }
+  window.addEventListener('resize', fitRibbon);
   function updateTabs() {
     const lv = sel ? leaves(sel.shapes) : [];
     $('t-shape').hidden = !sel;
@@ -5755,6 +6002,12 @@
   on('addellipse', () => armTool('shape', 3, 'an ellipse'));
   on('addline', () => armTool('line', 20));
   on('addtext', () => armTool('text'));
+  // Home > Objects (as in Publisher): the same as on the Insert tab; the table and shape lists
+  // open there (after this click has finished, or closing menus on the click would shut them)
+  on('h-addtext', () => armTool('text'));
+  on('h-addpic', insertPicture);
+  on('h-addtable', () => { showTab('insert'); setTimeout(() => $('addtable').click(), 0); });
+  on('h-shapes', () => { showTab('insert'); setTimeout(() => $('shapesbtn').click(), 0); });
   on('toolcancel', () => { cancelTool(); view.focus({ preventScroll: true }); });
   onChange('arrows', setArrows);
   // Page
@@ -5971,7 +6224,16 @@
       else if (masterMode) setMasterMode(false);
     } else if (cellSel && sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); clearCells(); }
     else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeSelected(); }
-    else if (sel && e.key === 'Enter' && single() && sel.shape.wordart) { e.preventDefault(); editWordArt(sel.page, sel.shape); }
+    else if (sel && (e.key === 'Enter' || e.key === 'F2') && single() && sel.shape.wordart) { e.preventDefault(); editWordArt(sel.page, sel.shape); }
+    else if (sel && e.key === 'F2' && single() && !cellSel) {
+      // F2 (as in Office): type in the selected object, the cursor at the end of its text
+      e.preventDefault();
+      editAt(sel.page, sel.shape, -1, null);
+      if (editing) {
+        const end = fromOffset(editing.flow, { p: 1e6, o: 1e9 });
+        if (end) window.getSelection().setBaseAndExtent(end.node, end.offset, end.node, end.offset);
+      }
+    }
     else if (sel && single() && !cellSel && !ctrl && !e.altKey && e.key.length === 1 && e.key !== ' ' && (sel.shape.wordart || sel.shape.kind === 'text' || sel.shape.kind === 'shape')) {
       // a letter typed with a box selected goes into it (WordArt: its words are replaced)
       e.preventDefault();

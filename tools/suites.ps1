@@ -33,7 +33,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'symtest', 150),
   @('samples\Worksheet_8.pub', 'wrapuitest', 150),
   @('samples\Worksheet_8.pub', 'painttest', 150),
-  @('samples\Worksheet_8.pub', 'checktest', 150)
+  @('samples\Worksheet_8.pub', 'checktest', 150),
+  @('samples\Worksheet_8.pub', 'clicktest', 120)
 )
 # (not $want: a suite may use that name)
 $only = @($args)

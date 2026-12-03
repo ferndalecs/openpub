@@ -48,8 +48,10 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   empty boxes added and never typed in, placeholder text left from a design, missing fonts -
   each with a Show button) and Help (how to do the common things, and the keyboard
   shortcuts - F1 or the ? button).
-* **Status bar**: page navigation, the selected object with its position and size, the
-  two-page view and a zoom slider (10% to 800%).
+* **Status bar**: page navigation, the selected object with its position and size (and how to
+  type in it), rulers on or off, the two-page view and a zoom slider (10% to 800%).
+* **Rulers** along the top and left of the pages, as in Publisher: centimetres from the corner of
+  the page being worked on, the selected objects' extent shaded and the pointer marked.
 * **Accessibility**: every control has a name for screen readers and a visible focus outline,
   text meets WCAG AA contrast, the page can be worked with the keyboard (Tab / Shift+Tab select
   the objects one by one and a screen reader hears which, Enter types in one, the arrow keys
@@ -57,7 +59,9 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   colour swatches keep their colours while the selection is drawn in the highlight colour.
 * **Open** `.pub` (Publisher 2003 and later) and `.opub` files: File > Open, Ctrl+O, drag and
   drop, or a path on the command line.
-* **Edit** (ribbon with Home / Insert / Page / Shape / Table / Picture tabs):
+* **Edit** (ribbon with Home / Insert / Page / Shape / Table / Picture tabs; Home has
+  Publisher's Objects group - Draw Text Box, Picture, Table, Shapes - and in a narrow window the
+  groups on the right shrink to their icons rather than wrapping onto a second row):
   * Shapes: select (click, Shift+click or drag a box for several, Ctrl+A for all), move, resize,
     rotate (handle, exact angle, ±90°), nudge with the arrow keys, duplicate, delete, cut/copy/
     paste, group/ungroup, bring to front/send to back, exact position and size in cm. Text boxes,
@@ -68,7 +72,10 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     front of text or Behind text. Format painter (Home): copies the look of text (font, size,
     bold, italic, underline, strikethrough, raised/lowered, colour) or of an object (fill,
     outline, shadow) to selected text, a clicked word or a clicked object.
-  * Text: double-click to type, or select a box and just start typing (also in table cells and
+  * Text: double-click where to type, or click a selected text box again (a drag still moves it),
+    or press F2, or select a box and just start typing - a click beside or under the text goes
+    to the nearest line; the pointer is an I-beam where a click will type, and the object under
+    the pointer shows its edges (also in table cells and
     linked text boxes, where the text flows on through the chain); spelling checked as you type;
     font (a list of the computer's fonts, each shown in its own lettering, with the
     publication's and recently used fonts first) and size (a list, or type any size), larger/smaller

@@ -191,6 +191,17 @@
         </div>
         <div class="gl">Paragraph</div>
       </div>
+      <div class="grp" role="group" aria-label="Objects">
+        <div class="gb">
+          <button id="h-addtext" class="big" title="Draw a text box: click on the page, or drag to choose its size"><svg class="i"><use href="#i-text"/></svg><span class="two">Draw<br>Text Box</span></button>
+          <button id="h-addpic" class="big" title="Add a picture from a file"><svg class="i"><use href="#i-pic"/></svg>Picture…</button>
+          <div class="col">
+            <button id="h-addtable" class="ib" title="Insert a table (opens the Insert tab)"><svg class="i"><use href="#i-table"/></svg>Table ▾</button>
+            <button id="h-shapes" class="ib" title="Add a shape (opens the Insert tab)"><svg class="i"><use href="#i-shapes"/></svg>Shapes ▾</button>
+          </div>
+        </div>
+        <div class="gl">Objects</div>
+      </div>
       <div class="grp" role="group" aria-label="Arrange">
         <div class="gb col">
           <div class="r">
@@ -732,9 +743,14 @@
 </div>
 <main>
   <nav id="thumbs" aria-label="Pages"></nav>
-  <section id="view" tabindex="0" aria-label="Pages of the publication">
-    <div id="pages"></div>
-  </section>
+  <div id="work">
+    <div id="rcorner" aria-hidden="true"></div>
+    <canvas id="hruler" aria-hidden="true"></canvas>
+    <canvas id="vruler" aria-hidden="true"></canvas>
+    <section id="view" tabindex="0" aria-label="Pages of the publication">
+      <div id="pages"></div>
+    </section>
+  </div>
 </main>
 <div id="findbar" role="dialog" aria-label="Find and replace" hidden>
   <div class="fr"><label for="findq">Find</label><input id="findq" type="text" spellcheck="false" autocomplete="off"><button id="findnext" class="primary" title="Find the next match (Enter)">Find Next</button><button id="findclose" title="Close (Esc)" aria-label="Close">×</button></div>
@@ -750,6 +766,7 @@
   <span id="selinfo" role="status"></span>
   <span id="selgeom"></span>
   <span class="grow"></span>
+  <label class="toggle" title="Show rulers (centimetres) along the top and left of the pages"><input id="rulers" type="checkbox" checked> Rulers</label>
   <label class="toggle" title="Show facing pages side by side"><input id="spread" type="checkbox"> Two pages</label>
   <span class="sep"></span>
   <select id="zoom" title="Zoom" aria-label="Zoom">
@@ -860,7 +877,8 @@
       <h1>Help</h1>
       <p class="lead">How to do the most common things. Hover over any button to see what it does.</p>
       <div class="howto">
-        <div><h3>Add text</h3><p><b>Insert</b> &gt; <b>Text box</b>, then click on the page (or drag to choose the size) and type. To change text, double-click it - or click the box once and just start typing.</p></div>
+        <div><h3>Add text</h3><p><b>Home</b> &gt; <b>Draw Text Box</b> (or <b>Insert</b> &gt; <b>Text box</b>), then click on the page (or drag to choose the size) and type.</p></div>
+        <div><h3>Change text</h3><p>Double-click where you want to type. Or click the box once to select it, then click again in the text - or just start typing to add to the end. While typing, double-click a word to select it. <kbd>Esc</kbd> when done.</p></div>
         <div><h3>Change the font, size or colour</h3><p>Select the words (or click the box's edge for all of it), then use the <b>Home</b> tab. The font and size boxes open lists; the colour box opens a palette.</p></div>
         <div><h3>Add a picture</h3><p>Drag a picture from File Explorer onto the page, paste one with <kbd>Ctrl+V</kbd> (a screenshot works too), or use <b>Insert</b> &gt; <b>Picture</b>.</p></div>
         <div><h3>Add a shape or a line</h3><p><b>Insert</b> &gt; <b>Shapes</b> (or Rectangle, Ellipse, Line), then click on the page or drag to draw it. Hold <kbd>Shift</kbd> for a square, a circle or a straight line.</p></div>
@@ -889,7 +907,7 @@
         <tr><th>Print</th><td><kbd>Ctrl+P</kbd></td><th>Group / Ungroup</th><td><kbd>Ctrl+G</kbd> / <kbd>Ctrl+Shift+G</kbd></td></tr>
         <tr><th>Find / Replace</th><td><kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd></td><th>Delete what's selected</th><td><kbd>Delete</kbd></td></tr>
         <tr><th>Bold / Italic / Underline</th><td><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd> / <kbd>Ctrl+U</kbd></td><th>Move a little / more / very little</th><td>arrow keys / with <kbd>Shift</kbd> / with <kbd>Alt</kbd></td></tr>
-        <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box</th><td><kbd>Enter</kbd> (or just type)</td></tr>
+        <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box</th><td><kbd>F2</kbd> or <kbd>Enter</kbd> (or just type)</td></tr>
         <tr><th>Bigger / smaller text</th><td><kbd>Ctrl+Shift+&gt;</kbd> / <kbd>Ctrl+Shift+&lt;</kbd></td><th>Stop typing, or put a tool down</th><td><kbd>Esc</kbd></td></tr>
         <tr><th>Zoom in / out</th><td><kbd>Ctrl++</kbd> / <kbd>Ctrl+-</kbd> (or <kbd>Ctrl</kbd>+wheel)</td><th>Next / previous page</th><td><kbd>Page Down</kbd> / <kbd>Page Up</kbd></td></tr>
         <tr><th>Fit the page width</th><td><kbd>Ctrl+0</kbd></td><th>Open a link on an object</th><td><kbd>Ctrl</kbd>+click</td></tr>

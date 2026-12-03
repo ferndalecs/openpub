@@ -218,6 +218,9 @@ body:not(.has-doc) #status { visibility: hidden; }
 #bar .ribbon .big:has(.two) { justify-content: flex-start; padding-top: 9px; }
 #bar .ribbon .big .two { text-align: center; line-height: 1; font-size: 12px; }
 #bar .ribbon .ib { display: inline-flex; align-items: center; gap: 5px; }
+/* a window too narrow for the tab's groups on one row: the small buttons with a picture show just
+   the picture, as Office does (the name stays as the tooltip and for screen readers) */
+#bar .ribbon .grp.compact .ib:has(> svg.i) { font-size: 0; gap: 0; padding: 0 5px; min-width: 28px; justify-content: center; }
 .i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; flex: none; vertical-align: middle; }
 #bar .ribbon .split { display: inline-flex; }
 #bar .ribbon .split > button { border-radius: 5px 0 0 5px; }
@@ -252,6 +255,15 @@ body.master-mode .sheet .op-own { opacity: .16; filter: grayscale(1); }
 
 /* ---- page list ------------------------------------------------------------------------------ */
 main { flex: 1; display: flex; min-height: 0; }
+/* the page area with its rulers (as in Publisher) along the top and left */
+#work { flex: 1; min-width: 0; min-height: 0; display: grid; --ruler: 0px; grid-template-columns: var(--ruler) minmax(0, 1fr); grid-template-rows: var(--ruler) minmax(0, 1fr); }
+body.has-doc.rulers #work { --ruler: 18px; }
+#rcorner { grid-area: 1 / 1; background: var(--bar); border-right: 1px solid var(--bar-line); border-bottom: 1px solid var(--bar-line); }
+#hruler { grid-area: 1 / 2; }
+#vruler { grid-area: 2 / 1; }
+#hruler, #vruler { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vruler, body:not(.rulers) #rcorner, body:not(.rulers) #hruler, body:not(.rulers) #vruler { display: none; }
+#work > #view { grid-area: 2 / 2; min-width: 0; min-height: 0; }
 #thumbs { width: 168px; flex: none; overflow-y: auto; background: var(--thumb-bg); border-right: 1px solid var(--bar-line); padding: 10px 0; position: relative; }
 #thumbs:empty { display: none; }
 .thumb { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 8px; cursor: pointer; color: var(--muted); font-size: 12px; border: 0; background: none; width: 100%; font-family: inherit; touch-action: none; }
@@ -278,6 +290,9 @@ main { flex: 1; display: flex; min-height: 0; }
 
 .selbox { position: absolute; border: 1.5px solid var(--sel); pointer-events: none; z-index: 5; }
 .selbox.editing { border-style: dashed; }
+/* the edges of the object under the pointer (Publisher shows them the same way) */
+.hoverbox { position: absolute; border: 1px solid rgba(26,115,232,.55); pointer-events: none; z-index: 4; }
+.hoverbox.master { border-color: var(--master); }
 .selbox.multi { border-width: 1px; box-shadow: 0 0 0 1px rgba(255,255,255,.8); }
 .selbox.union { border: 1px dashed var(--sel); background: rgba(26,115,232,.04); }
 .selbox.master { border-color: var(--master); }
@@ -399,15 +414,16 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 20px; background: rgba(213,235,230,.8); pointer-events: none; }
 
 @media print {
-  body.bookprint main, body.bookprint #view, body.bookprint #pages { display: none !important; }
+  body.bookprint main, body.bookprint #work, body.bookprint #view, body.bookprint #pages { display: none !important; }
   body.bookprint #printbook-out { position: static; left: auto; }
   #printbook-out .bside { break-after: page; break-inside: avoid; }
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #notes, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, #file, #status, #findbar, #masterbar, .selbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #notes, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after { display: none !important; }
-  main, #view { display: block; overflow: visible; }
+  main, #work, #view { display: block; overflow: visible; }
+  #rcorner, #hruler, #vruler { display: none !important; }
   #pages { display: block; padding: 0; }
   .row { display: block; }
   .sheet { box-shadow: none !important; break-after: page; break-inside: avoid; margin: 0; }
@@ -423,7 +439,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
    offer, and the selection, guides and snap lines are drawn in the highlight colour ------- */
 @media (forced-colors: active) {
   .sheet, .sheet .clip, .op-page-wrap, .thumb .op-page-wrap, .swatch input, .swatchpop .sw button { forced-color-adjust: none; }
-  .selbox, .selbox .h, .selbox .stem { forced-color-adjust: none; border-color: Highlight; }
+  .selbox, .selbox .h, .selbox .stem, .hoverbox { forced-color-adjust: none; border-color: Highlight; }
   .selbox .h { background: Canvas; }
   .selbox .guide, .snapline, #thumbs .dropline { forced-color-adjust: none; background: Highlight; }
   .selbox .cell { forced-color-adjust: none; outline-color: Highlight; background: transparent; }

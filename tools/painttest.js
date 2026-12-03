@@ -64,6 +64,9 @@ const styled = (r) => !!r && r.bold === true && r.color === '#c00000' && r.size 
     T.startEdit(0, A, flow(A), null, { a: { p: 0, o: 2 }, b: { p: 0, o: 2 } });
     T.armPainter();
     const span = [...flow(C).querySelectorAll('span')].find((s) => /delta/.test(s.textContent));
+    // (a real pointer is on the screen: the box is brought into view first)
+    span.scrollIntoView({ block: 'center' });
+    await wait(100);
     const r = span.getBoundingClientRect();
     const at = { clientX: r.left + 8, clientY: r.top + r.height / 2, bubbles: true, cancelable: true, button: 0, pointerId: 1 };
     span.dispatchEvent(new PointerEvent('pointerdown', at));
