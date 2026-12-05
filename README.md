@@ -277,11 +277,14 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     side. Line breaks beside a shape can differ a little.
   * WordArt: plain, arched, wavy and vertical (stacked) styles are drawn, and the styles that
     fit the words between two edges (slant, cascade, inflate, deflate, fade, triangle, can) by
-    scaling and shearing each letter (fade up/down approximated); 3-D WordArt is drawn
-    with depth in its side colour, its direction approximated (Office's 3-D projection isn't
-    reproduced). Gradients of several colours, gradients from the middle out and texture fills
-    are drawn (a texture is spread over the letters rather than repeated at its own size); 3-D
-    perspective (WordArt turned in space) comes out flat.
+    scaling and shearing each letter (fade up/down approximated). 3-D WordArt (0.3.45) is
+    drawn from Office's own 3-D settings: turned in space, seen in perspective (or parallel)
+    from its viewpoint, its sides stepping back in the side colour, face and sides darkened by
+    its lights as in Publisher. Approximated: each side is lit as one colour (Publisher shades
+    every edge on its own), no shine on metallic styles; publications saved as .opub before
+    0.3.45 keep the older flat depth until reopened from the .pub. Gradients of several
+    colours, gradients from the middle out and texture fills are drawn (a texture is spread
+    over the letters rather than repeated at its own size).
   * BorderArt (picture borders) is drawn from the tiles stored in the file, on Windows. In the
     editor a picture border can be added (eight built-in designs, or one already in the
     publication), resized or taken off. In the Word export it becomes a picture of the border

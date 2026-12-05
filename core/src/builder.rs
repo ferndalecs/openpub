@@ -919,7 +919,27 @@ impl<'a> Conv<'a> {
         let k = depth * 0.45;
         dx *= k;
         dy *= k;
-        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)) })
+        let int = |id: u16, d: i32| s.props.get(&id).map(|v| *v as i32).unwrap_or(d) as f64;
+        let fixed = |id: u16, d: i32| int(id, d) / 65536.0;
+        let view = View3d {
+            depth,
+            rot_x: xrot.to_degrees(),
+            rot_y: yrot.to_degrees(),
+            parallel: style & 0x4 != 0,
+            skew_angle: fixed(0x2d0, 225 << 16),
+            skew_amount: int(0x2d1, 50).clamp(0.0, 100.0) / 100.0,
+            vx: int(0x2cb, 1_250_000) / 12700.0,
+            vy: int(0x2cc, -1_250_000) / 12700.0,
+            vz: int(0x2cd, 9_000_000) / 12700.0,
+            ox: fixed(0x2ce, 32768),
+            oy: fixed(0x2cf, -32768),
+            ambient: fixed(0x2d2, 22178),
+            key: [int(0x2d3, 50000), int(0x2d4, 0), int(0x2d5, 10000), fixed(0x2d6, 43712)],
+            fill: [int(0x2d7, -50000), int(0x2d8, 0), int(0x2d9, 10000), fixed(0x2da, 43712)],
+            light_face: b & 0x1_0000 == 0 || b & 0x1 != 0,
+            metallic: b & 0x4_0000 != 0 && b & 0x4 != 0,
+        };
+        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), view: Some(view) })
     }
 
     fn rect_pt(&self, r: [f64; 4]) -> [f64; 4] {

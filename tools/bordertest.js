@@ -23,8 +23,20 @@ const check = (name, cond, detail) => {
     check('3-D WordArt is read with its depth', deep.length >= 6 && deep.every((s) => isFinite(s.wordart.extrude.dx) && isFinite(s.wordart.extrude.dy)), deep.length);
     const w27 = deep.find((s) => s.wordart.text === 'WordArt 27');
     check('...the depth goes the way the WordArt is turned (WordArt 27: down and to the left)', w27 && w27.wordart.extrude.dx < 0 && w27.wordart.extrude.dy > 0, w27 && w27.wordart.extrude);
-    const layers = w27 && T.shapeEl(0, w27).querySelectorAll('svg > g').length;
-    check('...and drawn with its sides behind the letters', layers >= 2, layers);
+    // (0.3.45: drawn in perspective from Office's 3-D settings, one layer per step of depth)
+    const el27 = w27 && T.shapeEl(0, w27);
+    const layers = el27 ? [...el27.querySelectorAll(':scope > .op-depth')] : [];
+    const face27 = el27 && el27.querySelector(':scope > svg.op-svg');
+    check('...and drawn with its sides behind the letters', layers.length >= 2 && face27 && layers.every((l) => l.compareDocumentPosition(face27) & Node.DOCUMENT_POSITION_FOLLOWING), layers.length);
+    const mid = (e) => { const r = e.getBoundingClientRect(); return [(r.left + r.right) / 2, (r.top + r.bottom) / 2]; };
+    const far = layers[0] && mid(layers[0]), near = face27 && mid(face27);
+    check('...turned so its right end and bottom come forward: the sides show below and to the right, as in Publisher', far && near && far[0] > near[0] && far[1] > near[1], [far, near]);
+    check('...in perspective (WordArt 27 is turned in space)', face27 && /^matrix3d\(/.test(face27.style.transform) && !/,\s*1\)$/.test(face27.style.transform), face27 && face27.style.transform);
+    const lit = face27 && /brightness\(([\d.]+)\)/.exec(face27.style.filter);
+    check('...its face darkened by the lighting, as Publisher does', lit && +lit[1] < 0.5, face27 && face27.style.filter);
+    const w24 = deep.find((s) => s.wordart.text === 'WordArt 24');
+    const side24 = w24 && T.shapeEl(0, w24).querySelector(':scope > .op-depth text');
+    check('white sides are lit, so they show on white paper (WordArt 24)', side24 && side24.getAttribute('fill') !== '#ffffff', side24 && side24.getAttribute('fill'));
     check('flat WordArt stays flat', wa.filter((s) => !s.wordart.extrude).length >= 10);
 
     // ---- WordArt fills (0.3.14): several colours, from the middle out, textures

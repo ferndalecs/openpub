@@ -172,6 +172,35 @@ pub struct Extrude {
     pub dy: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Office's own 3-D settings, for drawing the depth in perspective with its lighting
+    /// (none in files saved before 0.3.45: then `dx`, `dy` are drawn flat).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<View3d>,
+}
+
+/// Office 3-D (shape properties 0x280-0x2ff): depth, turn, how it is seen and lit. Distances in
+/// points, angles in degrees, origin as fractions of the shape from its centre.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct View3d {
+    pub depth: f64,
+    pub rot_x: f64,
+    pub rot_y: f64,
+    pub parallel: bool,
+    pub skew_angle: f64,
+    pub skew_amount: f64,
+    /// viewpoint from the origin
+    pub vx: f64,
+    pub vy: f64,
+    pub vz: f64,
+    pub ox: f64,
+    pub oy: f64,
+    pub ambient: f64,
+    /// key and fill lights: x, y, z (direction) and intensity
+    pub key: [f64; 4],
+    pub fill: [f64; 4],
+    pub light_face: bool,
+    pub metallic: bool,
 }
 
 fn is_le_one(v: &u8) -> bool {

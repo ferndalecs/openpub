@@ -1934,7 +1934,9 @@
     if (shape.kind === 'line' || geo.paths.every((p) => p.fill === false)) geo = trimForArrows(shape, geo);
 
     if (shape.wordart) {
-      d.appendChild(renderWordArt(shape, mkSvg()));
+      const svg = renderWordArt(shape, mkSvg());
+      d.appendChild(svg);
+      depth3d(shape, d, svg);
       addShadow(d, shape, ctx);
       parent.appendChild(d);
       return;
@@ -2167,6 +2169,7 @@
       // stacked letters: along the shape's length, each turned a quarter turn back (the shape
       // itself is turned a quarter turn, so they stand upright) and stretched to its cell
       const band = H / n, ink = m.inkAsc + m.inkDesc * 0.5;
+      const stack = svgEl('g', {});
       lines.forEach((line, i) => {
         const chars = [...line];
         if (!chars.length) return;
@@ -2184,9 +2187,11 @@
           else paint(t, { line: shape.line }, svg);
           if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
           if (shape.line) { t.setAttribute('vector-effect', 'non-scaling-stroke'); t.setAttribute('paint-order', 'stroke'); }
-          svg.appendChild(t);
+          stack.appendChild(t);
         });
       });
+      addDepth(shape, svg, stack);
+      svg.appendChild(stack);
       svg.style.overflow = 'visible';
       return svg;
     }
@@ -2238,6 +2243,9 @@
    * back along the depth, in the side colour. */
   function addDepth(shape, svg, g) {
     const ex = shape.wordart.extrude;
+    // (with Office's 3-D settings the depth is drawn in perspective: depth3d, after the
+    // letters are painted)
+    if (ex && ex.view && ex.view.depth > 0.2) { svg.opSides = g.cloneNode(true); return; }
     if (!(ex && isFinite(ex.dx) && isFinite(ex.dy) && Math.hypot(ex.dx, ex.dy) > 0.2)) return;
     const len = Math.min(120, Math.hypot(ex.dx, ex.dy));
     const steps = Math.max(2, Math.min(60, Math.ceil(len / 0.6)));
@@ -2258,6 +2266,92 @@
       back.appendChild(layer);
     }
     svg.appendChild(back);
+  }
+
+  /**
+   * 3-D WordArt as Office draws it (shape.wordart.extrude.view, from the 3-D properties): the
+   * letters turned in depth (rot_x, rot_y round the middle), seen from the viewpoint in
+   * perspective (or along the skew, `parallel`), with their sides stepping back `depth` points
+   * in the side colour; faces and sides lit by the ambient, key and fill lights. `svg` holds
+   * the painted letters (its opSides: the letters unpainted). Each depth layer is a copy of the
+   * letters placed with a CSS matrix3d, so the browser does the perspective.
+   */
+  function depth3d(shape, d, svg) {
+    const ex = shape.wordart.extrude, v = ex && ex.view, sides = svg.opSides;
+    if (!v || !sides) return;
+    delete svg.opSides;
+    const W = shape.w, H = shape.h, cx = W / 2, cy = H / 2;
+    const rad = Math.PI / 180;
+    // (signs, turn centre, viewpoint and light directions chosen by comparing with Publisher's
+    // pictures of tools/makeprobe.ps1's WordArt gallery, probe-shapes.pub: Office's X turn tips
+    // the bottom towards the viewer, its light y points up)
+    const ay = v.rot_y * rad, ax = -v.rot_x * rad;
+    const z0 = 0;
+    // turn: round the vertical axis, then the horizontal one
+    const rot = (x, y, z) => {
+      const x1 = x * Math.cos(ay) + z * Math.sin(ay), z1 = -x * Math.sin(ay) + z * Math.cos(ay);
+      return [x1, y * Math.cos(ax) - z1 * Math.sin(ax), y * Math.sin(ax) + z1 * Math.cos(ax)];
+    };
+    const ex0 = cx + v.ox * W + v.vx, ey0 = cy + v.oy * H + v.vy;
+    const vz = Math.max(50, v.vz || 708);
+    // (parallel: the full depth seen edge-on is too much, Office draws it foreshortened)
+    const skew = [Math.cos(v.skew_angle * rad) * v.skew_amount * 0.45, -Math.sin(v.skew_angle * rad) * v.skew_amount * 0.45];
+    // homogeneous image of the shape's point (u, w) at depth z: [x, y, w]
+    const project = (u, w, z) => {
+      const [x, y, zz] = rot(u - cx, w - cy, z - z0);
+      const P = [x + cx, y + cy, zz + z0];
+      if (v.parallel) return [P[0] + skew[0] * P[2], P[1] + skew[1] * P[2], 1];
+      const k = P[2] / vz;
+      return [P[0] + ex0 * k, P[1] + ey0 * k, 1 + k];
+    };
+    // CSS matrix3d (px) for the layer at depth z: columns are the images of u, w, 1
+    const PX = 4 / 3;
+    const matrix = (z) => {
+      const o = project(0, 0, z), a = project(1, 0, z), b = project(0, 1, z);
+      const cu = [a[0] - o[0], a[1] - o[1], a[2] - o[2]], cw = [b[0] - o[0], b[1] - o[1], b[2] - o[2]];
+      return `matrix3d(${cu[0]},${cu[1]},0,${cu[2] / PX},${cw[0]},${cw[1]},0,${cw[2] / PX},0,0,1,0,${o[0] * PX},${o[1] * PX},0,${o[2]})`;
+    };
+    // lighting: Lambert, lights in Office's directions (x right, y up, z towards the viewer)
+    const norm = (q) => { const l = Math.hypot(...q) || 1; return q.map((c) => c / l); };
+    const lights = [v.key, v.fill].map((L) => ({ dir: norm([L[0], -L[1], L[2]]), i: L[3] }));
+    const lit = (n) => Math.min(1.2, v.ambient + lights.reduce((s, L) => s + L.i * Math.max(0, n[0] * L.dir[0] + n[1] * L.dir[1] + n[2] * L.dir[2]), 0));
+    const front = rot(0, 0, -1).map((c, i) => (i === 2 ? -c : c));
+    const faceK = v.light_face ? lit(front) : 1;
+    // the sides seen: those facing the way the far face moves
+    const f0 = project(cx, cy, 0), f1 = project(cx, cy, v.depth);
+    const mx = f1[0] / f1[2] - f0[0] / f0[2], my = f1[1] / f1[2] - f0[1] / f0[2];
+    const side = norm([mx, my, 0.5 * Math.hypot(mx, my)]);
+    // (each side faces its own way: the brightest that shows stands for them all)
+    const cand = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]].map((q) => rot(...q)).filter((n) => n[0] * side[0] + n[1] * side[1] > -0.05);
+    const sideK = Math.max(lit(side), ...cand.map((n) => lit([n[0], n[1], -n[2]])));
+    const fillHex = shape.fill && /^#[0-9a-f]{6}$/i.test(shape.fill.color) ? shape.fill.color : '#808080';
+    const base = /^#[0-9a-f]{6}$/i.test(ex.color || '') ? ex.color : fillHex;
+    const scale = (hex, k) => {
+      const n = parseInt(hex.slice(1), 16);
+      return '#' + [n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.max(0, Math.min(255, Math.round(c * k))).toString(16).padStart(2, '0')).join('');
+    };
+    const len = Math.hypot(mx, my);
+    const steps = Math.max(2, Math.min(60, Math.ceil(len / 0.5)));
+    // (a flipped shape: mirrored inside its box before it is turned)
+    const flip = shape.flip_h || shape.flip_v ? ` translate(${shape.flip_h ? W * PX : 0}px, ${shape.flip_v ? H * PX : 0}px) scale(${shape.flip_h ? -1 : 1}, ${shape.flip_v ? -1 : 1})` : '';
+    const place = (e, z) => { e.style.position = 'absolute'; e.style.left = '0'; e.style.top = '0'; e.style.transformOrigin = '0 0'; e.style.transform = matrix(z) + flip; };
+    for (let i = steps; i >= 1; i--) {
+      const z = v.depth * i / steps;
+      const layer = svgEl('svg', { class: 'op-depth', width: svg.getAttribute('width'), height: svg.getAttribute('height'), viewBox: svg.getAttribute('viewBox') });
+      layer.style.overflow = 'visible';
+      const copy = sides.cloneNode(true);
+      const c = scale(base, sideK * (1 - 0.25 * i / steps));
+      for (const t of copy.querySelectorAll('text')) {
+        t.setAttribute('fill', c);
+        t.removeAttribute('fill-opacity');
+        t.setAttribute('stroke', i === steps ? scale(base, sideK * 0.5) : 'none');
+      }
+      layer.appendChild(copy);
+      place(layer, z);
+      d.insertBefore(layer, svg);
+    }
+    place(svg, 0);
+    if (Math.abs(faceK - 1) > 0.01) svg.style.filter = `brightness(${faceK.toFixed(3)})`;
   }
 
   /**
