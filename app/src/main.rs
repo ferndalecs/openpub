@@ -443,6 +443,11 @@ fn main() -> wry::Result<()> {
             builder = builder.with_position(PhysicalPosition::new(x, y));
         }
         builder = builder.with_focused(false);
+        // and can be made the size of a small school screen: OPENPUB_TEST_SIZE=1024,740
+        let size: Vec<f64> = std::env::var("OPENPUB_TEST_SIZE").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).collect();
+        if let [w, h] = size[..] {
+            builder = builder.with_inner_size(LogicalSize::new(w, h));
+        }
     }
     // (a conversion to PDF draws its pages in a window nobody sees)
     if converting {

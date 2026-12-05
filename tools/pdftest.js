@@ -27,6 +27,9 @@ const check = (name, cond, detail) => {
     check('...small ones small (a photo 2 cm wide: a couple of hundred pixels)', m.length && Math.min(...m) < 300, Math.min(...m));
     for (let i = 0; i < 1800 && T.state().busy; i++) await wait(100);
     check('the export finishes', !T.state().busy);
+    // (the pages are drawn again a moment after: on a slow PC the check once looked before any
+    // picture was back)
+    for (let i = 0; i < 100 && !document.querySelector('#pages img'); i++) await wait(100);
     const after = [...document.querySelectorAll('#pages img')].map((i) => i.getAttribute('src') || '');
     check('...and the page shows the full pictures again', after.length > 0 && after.every((s) => !/max=/.test(s)), after.filter((s) => /max=/.test(s)).length);
 
@@ -37,6 +40,7 @@ const check = (name, cond, detail) => {
     check('...every picture loaded first', T.lastMissing().length === 0, T.lastMissing());
     T.printRestore();
     await wait(300);
+    for (let i = 0; i < 100 && !document.querySelector('#pages img'); i++) await wait(100);
     check('...and afterwards the full pictures again', [...document.querySelectorAll('#pages img')].every((i) => !/max=/.test(i.getAttribute('src') || '')));
 
     // the same publication as a PDF booklet (0.3.34): tools/bookpdf.py compares each half of

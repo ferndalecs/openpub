@@ -90,12 +90,14 @@ async function dragOnPage(target, a, b, more) {
     // (5 screen pixels: enough to count as a drag, close enough to the margin to snap without Alt)
     await dragOnPage(T.shapeEl(0, r), [r.x + 20, r.y + 20], [r.x + 20 + 5 / k, r.y + 20], { altKey: true });
     check('Alt places it freely', near(r.x, x1 + 5 / k, 0.05) && !near(r.x, 36, 0.01), r.x);
-    // sizing: the right edge snaps to the page centre
+    // sizing: the right edge snaps to the page centre. (Dropped 2 screen pixels LEFT of it: the
+    // text box above is centred at 300pt, 2.4pt right of the centre, and on a small screen such
+    // as 1024x768, 2 pixels to the right is nearer that box's centre, which then rightly wins.)
     T.select(0, r);
     await wait(100);
     const he = document.querySelector('.selbox .h.e');
     const cx = T.doc().width / 2;
-    await dragOnPage(he, [r.x + r.w, r.y + r.h / 2], [cx + 2 / k, r.y + r.h / 2]);
+    await dragOnPage(he, [r.x + r.w, r.y + r.h / 2], [cx - 2 / k, r.y + r.h / 2]);
     check('a side dragged near the page centre stops on it', near(r.x + r.w, cx, 0.01), r.x + r.w);
 
     // ---- the right-click menu
