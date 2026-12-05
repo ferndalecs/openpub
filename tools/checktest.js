@@ -36,7 +36,9 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     const cv = document.createElement('canvas'); cv.width = 40; cv.height = 40;
     const g = cv.getContext('2d'); g.fillStyle = '#3a7'; g.fillRect(0, 0, 40, 40); g.fillStyle = '#fff'; g.fillRect(10, 10, 20, 20);
     T.send({ cmd: 'pastePicture', data: cv.toDataURL('image/png').split(',')[1] });
-    await wait(1500);
+    // (until the picture is there, not a fixed time: on the school's VM 1.5 s wasn't always enough)
+    for (let i = 0; i < 150 && last() === wa; i++) await wait(100);
+    await wait(200);
     const pic = last();
     check('a picture was added', pic.image != null, pic.kind);
     T.select(0, pic); T.setGeom('w', 200); T.setGeom('h', 200); T.setGeom('y', 120); await wait(300);

@@ -80,7 +80,9 @@ const check = (name, cond, detail) => {
     const cv = document.createElement('canvas'); cv.width = 60; cv.height = 40;
     const g = cv.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 60, 40);
     T.send({ cmd: 'pastePicture', data: cv.toDataURL('image/png').split(',')[1] });
-    await wait(1500);
+    // (until the picture is there, not a fixed time: a slow PC can take longer than 1.5 s)
+    for (let i = 0; i < 150 && !T.doc().pages.some((p) => p.shapes.some((s) => s.image != null)); i++) await wait(100);
+    await wait(200);
     const at = T.doc().pages.findIndex((p) => p.shapes.some((s) => s.image != null));
     const pic = at >= 0 && T.doc().pages[at].shapes.find((s) => s.image != null);
     check('a picture was added', !!pic, at);
