@@ -34,7 +34,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'wrapuitest', 150),
   @('samples\Worksheet_8.pub', 'painttest', 150),
   @('samples\Worksheet_8.pub', 'checktest', 150),
-  @('samples\Worksheet_8.pub', 'clicktest', 120)
+  @('samples\Worksheet_8.pub', 'clicktest', 120),
+  @('samples\year7-booklet.pub', 'smalltest', 150)
 )
 # (not $want: a suite may use that name)
 $only = @($args)
@@ -53,7 +54,11 @@ foreach ($t in $tests) {
     [IO.File]::WriteAllBytes("$PWD\out\conv\src\damaged.pub", [byte[]](1..3000 | ForEach-Object { $_ % 251 }))
   }
   if ($t[1] -eq 'sharetest') { Remove-Item out\share-poster*.opub -ErrorAction SilentlyContinue }
+  # (smalltest: a window the size of the school test PC's 1024x768 screen)
+  $size = $env:OPENPUB_TEST_SIZE
+  if ($t[1] -eq 'smalltest') { $env:OPENPUB_TEST_SIZE = '1024,700' }
   & "$PSScriptRoot\runtest.ps1" -File $t[0] -Script "tools\$($t[1]).js" -Log "out\log-$($t[1]).txt" -Timeout $t[2] | Select-String 'FAIL|SUMMARY|TIMEOUT' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }
+  if ($size) { $env:OPENPUB_TEST_SIZE = $size } else { Remove-Item env:OPENPUB_TEST_SIZE -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pdftest') {
     $f = Get-Item out\pdf-y7.pdf -ErrorAction SilentlyContinue
     if ($f -and $f.Length -lt 5MB) { '[runner] OK   the PDF is ' + [math]::Round($f.Length / 1MB, 1) + ' MB' } else { '[runner] FAIL the PDF is missing or too big' }

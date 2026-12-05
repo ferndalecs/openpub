@@ -3141,7 +3141,7 @@
       e.preventDefault();
       if (input.disabled) return;
       if (swatchFor === input) { hideSwatches(); return; }
-      closeMenus();
+      closeMenus(input);
       openSwatches(input);
     });
     input.addEventListener('change', () => addRecentColour(input.value));
@@ -3151,7 +3151,7 @@
     if (swatchFor && (e.target === swatchFor || (swatchFor.closest('label') && swatchFor.closest('label').contains(e.target)))) return;
     hideSwatches();
   }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('swatchpop').hidden) { hideSwatches(); e.stopPropagation(); } }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('swatchpop').hidden) { hideSwatches(); e.stopPropagation(); e.opDone = true; } }, true);
 
   // ---- arrowheads -------------------------------------------------------------------------------
   function setArrows(v) {
@@ -3907,6 +3907,7 @@
   let activeTab = 'home';
   function showTab(name) {
     if ($('t-' + name).hidden) name = 'home';
+    if (name !== activeTab) closeFolds();
     activeTab = name;
     for (const t of TABS) {
       const on = t === name;
@@ -3919,7 +3920,9 @@
   }
   /** When a tab's groups don't fit on one row in this window, groups take the compact look (their
    * small buttons show just their pictures) one at a time from the right, as Office does, until
-   * they fit - rather than a second row that pushes the page down. */
+   * they fit - rather than a second row that pushes the page down. If that isn't enough (Shape
+   * Format, or a small school screen), whole groups fold into one button that opens the group
+   * below it, the least used first (data-fold, then from the right), as Office does too. */
   let fitQueued = false;
   function fitRibbon() {
     if (fitQueued) return;
@@ -3929,11 +3932,63 @@
       const p = $('p-' + activeTab);
       if (!p || p.hidden) return;
       const gs = [...p.children].filter((g) => g.classList.contains('grp'));
-      for (const g of gs) g.classList.remove('compact');
+      // (an opened group is measured shut; it stays open if it is still folded afterwards)
+      const opened = gs.find((g) => g.classList.contains('open'));
+      if (opened) opened.classList.remove('open');
+      for (const g of gs) g.classList.remove('compact', 'folded');
       const shown = gs.filter((g) => g.offsetParent);
       const wraps = () => shown.some((g) => g.offsetTop > shown[0].offsetTop + 4);
       for (let i = shown.length - 1; i >= 0 && wraps(); i--) shown[i].classList.add('compact');
+      const rank = (g) => (g.dataset.fold ? +g.dataset.fold : 1000 + shown.length - shown.indexOf(g));
+      const order = [...shown].sort((a, b) => rank(a) - rank(b));
+      let n = 0;
+      for (; n < order.length && wraps(); n++) foldGroup(order[n]);
+      // (folding a wide group can leave room to open again more-used ones folded before it)
+      for (let i = n - 2; i >= 0; i--) {
+        order[i].classList.remove('folded');
+        if (wraps()) order[i].classList.add('folded');
+      }
+      if (opened && opened.classList.contains('folded') && opened.offsetParent) opened.classList.add('open');
+      else if (opened && opened.querySelector(':scope > .gfold')) opened.querySelector(':scope > .gfold').setAttribute('aria-expanded', 'false');
     });
+  }
+  /** A group shown as one button; clicking it opens the group's controls below it. */
+  function foldGroup(g) {
+    let b = g.querySelector(':scope > .gfold');
+    if (!b) {
+      const name = (g.querySelector(':scope > .gl') || {}).textContent || g.getAttribute('aria-label') || '';
+      b = document.createElement('button');
+      b.className = 'gfold big';
+      b.setAttribute('aria-haspopup', 'true');
+      b.setAttribute('aria-expanded', 'false');
+      b.title = (g.getAttribute('aria-label') || name) + ': click for its buttons';
+      b.innerHTML = '<span class="two"></span><span class="caret">▾</span>';
+      b.firstChild.textContent = name;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = !g.classList.contains('open');
+        closeMenus();
+        if (!open) return;
+        g.classList.add('open');
+        b.setAttribute('aria-expanded', 'true');
+        syncToolbar();
+        // (kept inside the window)
+        const body = g.querySelector(':scope > .gb');
+        body.style.left = '';
+        const r = body.getBoundingClientRect();
+        if (r.right > innerWidth - 4) body.style.left = Math.max(-g.getBoundingClientRect().left + 4, innerWidth - 4 - r.right) + 'px';
+      });
+      g.prepend(b);
+    }
+    g.classList.add('folded');
+  }
+  function closeFolds(keep) {
+    for (const g of document.querySelectorAll('.grp.open')) {
+      if (keep && g.contains(keep)) continue;
+      g.classList.remove('open');
+      const b = g.querySelector(':scope > .gfold');
+      if (b) b.setAttribute('aria-expanded', 'false');
+    }
   }
   window.addEventListener('resize', fitRibbon);
   function updateTabs() {
@@ -6125,21 +6180,36 @@
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const open = $(menu).hidden;
-      closeMenus();
+      closeMenus($(btn));
       $(menu).hidden = !open;
       $(btn).setAttribute('aria-expanded', String(open));
       if (open) syncToolbar();
     });
   }
-  function closeMenus() {
+  /** Closes the drop-down menus and folded ribbon groups (but not the folded group holding `keep`). */
+  function closeMenus(keep) {
     for (const m of document.querySelectorAll('.pop')) m.hidden = true;
-    for (const b of document.querySelectorAll('[aria-haspopup]')) b.setAttribute('aria-expanded', 'false');
+    for (const b of document.querySelectorAll('[aria-haspopup]:not(.gfold)')) b.setAttribute('aria-expanded', 'false');
+    closeFolds(keep);
   }
   document.addEventListener('click', (e) => {
+    const t = e.target;
     // fields inside a menu keep it open
-    if (e.target.closest && e.target.closest('.pop') && e.target.closest('label, input')) return;
+    if (t.closest && t.closest('.pop') && t.closest('label, input')) return;
+    // and inside an opened ribbon group: its fields and lists keep it open (a button closes it)
+    if (t.closest && t.closest('.grp.open > .gb') && t.closest('label, input, select')) {
+      for (const m of document.querySelectorAll('.pop')) if (!m.contains(t)) m.hidden = true;
+      return;
+    }
     closeMenus();
   });
+  document.addEventListener('keydown', (e) => {
+    const g = e.key === 'Escape' && !e.opDone && document.querySelector('.grp.open');
+    if (!g) return;
+    e.stopPropagation();
+    closeFolds();
+    g.querySelector(':scope > .gfold').focus();
+  }, true);
 
   let resizeTimer = 0;
   window.addEventListener('resize', () => {

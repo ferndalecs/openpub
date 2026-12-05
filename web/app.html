@@ -357,7 +357,7 @@
 
     <!-- Shape Format (contextual) -->
     <div class="panel" role="tabpanel" id="p-shape" aria-labelledby="t-shape" hidden>
-      <div class="grp" role="group" aria-label="Fill">
+      <div class="grp" role="group" aria-label="Fill" data-fold="10">
         <div class="gb col">
           <div class="r">
             <label class="swatch" title="Fill colour">Fill<input id="fill" type="color" value="#ffffff" aria-label="Fill colour"></label>
@@ -379,7 +379,7 @@
         </div>
         <div class="gl">Fill</div>
       </div>
-      <div class="grp" role="group" aria-label="Gradient and shadow">
+      <div class="grp" role="group" aria-label="Gradient and shadow" data-fold="2">
         <div class="gb col">
           <div class="r">
             <select id="graddir" title="Gradient: blend the fill colour into a second colour" aria-label="Gradient direction">
@@ -397,7 +397,7 @@
         </div>
         <div class="gl">Effects</div>
       </div>
-      <div class="grp" role="group" aria-label="WordArt" id="wagrp" hidden>
+      <div class="grp" role="group" aria-label="WordArt" data-fold="7" id="wagrp" hidden>
         <div class="gb col">
           <div class="r"><button id="waedit" class="ib" title="Change the words (or double-click the WordArt on the page)"><svg class="i"><use href="#i-text"/></svg>Edit text</button></div>
           <div class="r">
@@ -424,7 +424,7 @@
         </div>
         <div class="gl">WordArt</div>
       </div>
-      <div class="grp" role="group" aria-label="Link">
+      <div class="grp" role="group" aria-label="Link" data-fold="3">
         <div class="gb">
           <div class="menu"><button id="linkbtn" class="big tog" title="Link this object to a web page or e-mail address (Ctrl+click the object to open it)" aria-haspopup="true" aria-expanded="false" aria-controls="linkpop"><svg class="i"><use href="#i-link"/></svg>Link ▾</button>
             <div class="pop" id="linkpop" hidden>
@@ -437,7 +437,7 @@
         </div>
         <div class="gl">Link</div>
       </div>
-      <div class="grp" role="group" aria-label="Wrap text">
+      <div class="grp" role="group" aria-label="Wrap text" data-fold="5">
         <div class="gb">
           <div class="menu"><button id="wrapbtn" class="big" title="How the text in text boxes flows around this object" aria-haspopup="true" aria-expanded="false" aria-controls="wrappop"><svg class="i"><use href="#i-wrap"/></svg>Wrap text ▾</button>
             <div class="pop" id="wrappop" hidden>
@@ -451,7 +451,7 @@
         </div>
         <div class="gl">Wrap</div>
       </div>
-      <div class="grp" role="group" aria-label="Picture border">
+      <div class="grp" role="group" aria-label="Picture border" data-fold="1">
         <div class="gb col">
           <div class="r">
             <select id="borderart" title="A border made of small pictures around the shape or text box" aria-label="Picture border">
@@ -470,7 +470,7 @@
         </div>
         <div class="gl">Picture border</div>
       </div>
-      <div class="grp" role="group" aria-label="Outline">
+      <div class="grp" role="group" aria-label="Outline" data-fold="9">
         <div class="gb col">
           <div class="r">
             <label class="swatch" title="Outline colour">Line<input id="linecolor" type="color" value="#000000" aria-label="Outline colour"></label>
@@ -507,7 +507,7 @@
         </div>
         <div class="gl">Outline</div>
       </div>
-      <div class="grp" role="group" aria-label="Size and position in centimetres">
+      <div class="grp" role="group" aria-label="Size and position in centimetres" data-fold="8">
         <div class="gb col">
           <div class="r">
             <label class="fld" title="Distance from the left edge of the page (cm)">X<input id="gx" type="text" inputmode="decimal" aria-label="Horizontal position in centimetres"></label>
@@ -520,7 +520,7 @@
         </div>
         <div class="gl">Size &amp; position (cm)</div>
       </div>
-      <div class="grp" role="group" aria-label="Align and flip">
+      <div class="grp" role="group" aria-label="Align and flip" data-fold="6">
         <div class="gb col">
           <div class="r">
             <button id="alnl" title="Align left edges (one object: to the page)" aria-label="Align left"><svg class="i"><use href="#i-alnl"/></svg></button>
@@ -537,7 +537,7 @@
         </div>
         <div class="gl">Align and flip</div>
       </div>
-      <div class="grp" role="group" aria-label="Rotate">
+      <div class="grp" role="group" aria-label="Rotate" data-fold="4">
         <div class="gb col">
           <div class="r"><label class="fld" title="Rotation in degrees, clockwise">Angle<input id="grot" type="text" inputmode="decimal" aria-label="Rotation in degrees">°</label></div>
           <div class="r">
