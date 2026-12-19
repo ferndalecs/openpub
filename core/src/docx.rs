@@ -58,7 +58,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     };
     // The areas each frame's text keeps clear of, worked out afresh: a document edited in the
     // app may carry stale ones. (A copy without the pictures, which aren't needed for this.)
-    let mut laid = Document { width: doc.width, height: doc.height, default_tab: doc.default_tab, pages: doc.pages.clone(), fonts: doc.fonts.clone(), images: Vec::new(), notes: Vec::new() };
+    let mut laid = Document { width: doc.width, height: doc.height, default_tab: doc.default_tab, pages: doc.pages.clone(), fonts: doc.fonts.clone(), ..Default::default() };
     crate::pubfile::compute_wraps(&mut laid);
     // Publisher mirrors a flipped line after turning it, which turns it the other way;
     // DrawingML flips first, then turns

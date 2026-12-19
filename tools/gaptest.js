@@ -2,7 +2,8 @@
 // turned boxes, links kept in PDFs, a picture shown in a shape exported to Word. Run inside a
 // debug build:
 //   openpub.exe <file.pub> --eval=tools/gaptest.js
-// Writes out/gap-links.pdf and out/gap-picshape.docx (checked by the runner). Prints OK / FAIL
+// Writes out/gap-links.pdf and out/gap-picshape.docx (tools/suites.ps1 checks the Word document
+// with tools/docx-inside.py). Prints OK / FAIL
 // lines and a SUMMARY line.
 const T = OpenPubApp.test;
 const log = (t) => window.ipc.postMessage(JSON.stringify({ cmd: 'log', text: String(t) }));

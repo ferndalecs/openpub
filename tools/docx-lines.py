@@ -1,7 +1,9 @@
 """Prints the y positions (pt) of long horizontal rules on a page: truth vs the Word PDF.
 Usage: python docx-lines.py <word.pdf> <truth-dir> <page> [min-fraction]"""
 import sys, os
-import numpy as np, pymupdf
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pdfpages  # noqa: E402
 from PIL import Image
 
 pdf, truth, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -10,8 +12,7 @@ t = Image.open(os.path.join(truth, "page-%03d.png" % n))
 if t.width > t.height:
     half = t.width // 2
     t = t.crop((0, 0, half, t.height)) if n % 2 == 0 else t.crop((half, 0, t.width, t.height))
-pix = pymupdf.open(pdf)[n - 1].get_pixmap(dpi=300)
-w = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+w = pdfpages.picture(pdfpages.open_pdf(pdf), n - 1, 300)
 for name, im in (("truth", t), ("word ", w)):
     a = np.asarray(im.convert("L")) < 140
     sc = a.shape[0] / 841.89

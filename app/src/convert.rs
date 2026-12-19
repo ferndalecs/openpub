@@ -156,7 +156,7 @@ pub fn plan(o: &Options) -> Result<Plan, String> {
 
 /// The Publisher files in a folder and its subfolders, in name order. Hidden working files
 /// ("~$...") and links to other places are left out.
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, unreadable: &mut Vec<(PathBuf, String)>) {
+pub fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, unreadable: &mut Vec<(PathBuf, String)>) {
     if depth > 32 {
         return;
     }

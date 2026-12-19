@@ -86,6 +86,24 @@ const key = (k, more) => window.dispatchEvent(new KeyboardEvent('keydown', Objec
     check('New offers the new designs', ['Folded leaflet', 'Greeting card', 'Project cover'].every((n) => names.includes(n)), names.concat(designs).slice(0, 10));
     const sizes = [...document.querySelectorAll('#newcards .card b')].map((b) => b.textContent);
     check('...and the new page sizes', ['A2 poster', 'A6 postcard', 'DL leaflet', 'Business card'].every((n) => sizes.includes(n)), sizes);
+
+    // ---- File > Options: which OpenPub this is, and the licences (0.3.47)
+    [...document.querySelectorAll('#filenav button')].find((b) => /Options/.test(b.textContent)).click();
+    await wait(400);
+    const about = document.getElementById('about').textContent;
+    check('Options says which OpenPub this is, and that it is free under the MIT licence', /^OpenPub \d+\.\d+\.\d+ /.test(about) && /MIT licence/.test(about), about);
+    const lic = document.getElementById('licencetext');
+    check('...the licences are out of the way until asked for', lic.hidden && document.getElementById('licences').getAttribute('aria-expanded') === 'false');
+    document.getElementById('licences').click();
+    for (let i = 0; i < 30 && lic.hidden; i++) await wait(100);
+    const text = lic.textContent;
+    check('Licences shows OpenPub\'s own licence', !lic.hidden && /MIT License/.test(text.slice(0, 600)) && /OpenPub contributors/.test(text.slice(0, 600)), text.slice(0, 200));
+    check('...those of the hyphenation parts (Hypher, the British English patterns)', /Hypher 0\.2\.5 \(BSD-3-Clause\)/.test(text) && /Copyright \(c\) 2011, Bram Stein/.test(text) && /Dominik Wujastyk, Graham Toal/.test(text));
+    check('...and those of the crates built in (the window, pictures, zip files)', ['wry ', 'tao ', 'image ', 'zip ', 'serde '].every((n) => new RegExp('^' + n + '\\d', 'm').test(text)) && /Apache License/.test(text), text.length);
+    check('...none of them a copyleft licence', !/GNU (LESSER |AFFERO )?GENERAL PUBLIC LICENSE|Mozilla Public License/i.test(text));
+    document.getElementById('licences').click();
+    await wait(100);
+    check('clicking again hides them', lic.hidden && document.getElementById('licences').getAttribute('aria-expanded') === 'false');
   } catch (e) {
     check('no error', false, String(e) + ' ' + e.stack);
   }

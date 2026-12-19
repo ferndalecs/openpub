@@ -39,6 +39,17 @@ const check = (name, cond, detail) => {
     check('white sides are lit, so they show on white paper (WordArt 24)', side24 && side24.getAttribute('fill') !== '#ffffff', side24 && side24.getAttribute('fill'));
     check('flat WordArt stays flat', wa.filter((s) => !s.wordart.extrude).length >= 10);
 
+    // ---- what isn't drawn as in Publisher is counted and said (0.3.47): this file's WordArt
+    // has three shadows of Publisher's slanted kind
+    check('the differences from Publisher are counted when the file is read', T.doc().losses && T.doc().losses.shadow_kind === 3 && Object.keys(T.doc().losses).length === 1, T.doc().losses);
+    $('filebtn').click();
+    await wait(300);
+    [...document.querySelectorAll('#filenav button')].find((b) => /Info/.test(b.textContent)).click();
+    await wait(300);
+    check('...and listed in words under File > Info', !$('infonotes').hidden && /3 shadows are drawn as a plain shadow/.test($('infonotelist').textContent), $('infonotelist').textContent);
+    $('fileback').click();
+    await wait(200);
+
     // ---- WordArt fills (0.3.14): several colours, from the middle out, textures
     const byText = (t) => wa.find((s) => s.wordart.text === t);
     const w15 = byText('WordArt 15');

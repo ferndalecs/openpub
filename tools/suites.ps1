@@ -35,7 +35,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'painttest', 150),
   @('samples\Worksheet_8.pub', 'checktest', 150),
   @('samples\Worksheet_8.pub', 'clicktest', 120),
-  @('samples\year7-booklet.pub', 'smalltest', 150)
+  @('samples\year7-booklet.pub', 'smalltest', 150),
+  @('app\fixtures\0.3.47.opub', 'oldfilestest', 150)
 )
 # (not $want: a suite may use that name)
 $only = @($args)
@@ -43,9 +44,14 @@ foreach ($t in $tests) {
   if ($only.Count -and $only -notcontains $t[1]) { continue }
   "== $($t[1])"
   if ($t[1] -eq 'sectest' -and -not (Test-Path out\hostile.opub)) { python tools\make-hostile-opub.py out\hostile.opub | Out-Null }
+  if ($t[1] -eq 'oldfilestest') {
+    Remove-Item out\newer-copy.opub -ErrorAction SilentlyContinue
+    python tools\make-newer-opub.py app\fixtures\0.3.47.opub out\newer.opub | Out-Null
+  }
   if ($t[1] -eq 'pdftest') { Remove-Item out\pdf-y7.pdf, out\pdfbook-y7.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'splittest') { Remove-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'converttest') {
     Remove-Item -Recurse -Force out\conv -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force 'out\conv\src\Year 7', out\conv\empty | Out-Null
@@ -66,6 +72,9 @@ foreach ($t in $tests) {
       python tools\bookpdf.py out\pdfbook-y7.pdf out\pdf-y7.pdf | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[bookpdf] ' + $_.Line }
     } else { '[runner] FAIL the PDF booklet is missing' }
   }
+  # (what the Word documents these two wrote hold)
+  if ($t[1] -eq 'gaptest') { python tools\docx-inside.py picshape out\gap-picshape.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
+  if ($t[1] -eq 'wrapuitest') { python tools\docx-inside.py wrap out\wrap-square.docx out\wrap-front.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   if ($t[1] -eq 'splittest') {
     $f = Get-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue
     if ($f -and $f.Length -lt 14MB) { '[runner] OK   the Cymru PDF is ' + [math]::Round($f.Length / 1MB, 1) + ' MB (16.5 before)' } else { '[runner] FAIL the Cymru PDF is missing or too big' }

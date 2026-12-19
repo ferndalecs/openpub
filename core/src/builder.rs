@@ -601,6 +601,9 @@ struct Conv<'a> {
     border_tiles: HashMap<u32, Option<Vec<usize>>>,
     /// keyed_image results: (picture, colour) -> picture with that colour see-through
     keyed: HashMap<(usize, u32), usize>,
+    /// `Document::losses`, and the shapes already counted (a master page's are met on every page)
+    losses: std::collections::BTreeMap<String, u32>,
+    counted: std::collections::HashSet<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -1218,7 +1221,50 @@ impl<'a> Conv<'a> {
         if is_text_box && sh.text.is_none() && sh.fill.is_none() && sh.line.is_none() {
             return; // an empty, invisible frame
         }
+        if seq == 0 || self.counted.insert(seq) {
+            self.count_losses(s, &sh);
+        }
         out.push(sh);
+    }
+
+    /// Notes what this shape has in Publisher that OpenPub doesn't draw the same way
+    /// (`Document::losses`).
+    fn count_losses(&mut self, s: &EShape, sh: &Shape) {
+        let on = |id: u16, bit: u32| s.props.get(&id).is_some_and(|v| v & (1 << bit) != 0 && v & (1 << (bit + 16)) != 0);
+        let mut lost = Vec::new();
+        if s.props.get(&0x104).is_some_and(|pib| *pib != 0) && sh.image.is_none() {
+            lost.push("picture");
+        }
+        // contrast (1.0 = as it is) or brightness. (Not the "grey" and "black and white" flags of
+        // 0x13f: the Year 7 booklet's photos have the grey one set and Publisher shows them in colour.)
+        if sh.image.is_some() && (s.props.get(&0x108).is_some_and(|v| *v != 0x1_0000) || s.props.get(&0x109).is_some_and(|v| *v != 0)) {
+            lost.push("picture_look");
+        }
+        if sh.text.as_ref().is_some_and(|t| t.rotate != 0.0) {
+            lost.push("text_turned");
+        }
+        if sh.wordart.is_some() {
+            match s.shape_type {
+                137 | 140..=143 | 166 | 167 => lost.push("wordart_plain"),
+                146..=151 => lost.push("wordart_near"),
+                _ => {}
+            }
+        } else if on(0x2bf, 3) {
+            lost.push("shape_3d");
+        }
+        // (shadow type 0 is the plain offset shadow OpenPub draws)
+        if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0) {
+            lost.push("shadow_kind");
+        }
+        if s.flags & 0x10 != 0 {
+            lost.push("object");
+        }
+        if s.complex.contains_key(&0x382) {
+            lost.push("link");
+        }
+        for what in lost {
+            *self.losses.entry(what.into()).or_default() += 1;
+        }
     }
 }
 
@@ -1345,7 +1391,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
             stories.insert(*id, (k, *a, *b));
         }
     }
-    let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), border_tiles: HashMap::new(), keyed: HashMap::new() };
+    let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), border_tiles: HashMap::new(), keyed: HashMap::new(), losses: Default::default(), counted: Default::default() };
     let masters: HashMap<u32, &PageInfo> = info.pages.iter().filter(|p| p.is_master).map(|p| (p.seq, p)).collect();
     for p in info.pages.iter().filter(|p| !p.is_master && p.visible) {
         let number = doc.pages.len() as u32 + 1;
@@ -1384,6 +1430,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         doc.pages.push(Page { name: "Page 1".into(), number: 1, shapes: Vec::new(), ..Default::default() });
     }
     doc.images = cv.images;
+    doc.losses = cv.losses;
     compute_wraps(&mut doc);
     crate::fonts::attach(&mut doc);
     Ok(doc)

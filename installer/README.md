@@ -159,6 +159,27 @@ $p.ExitCode   # 0 all converted, 1 some couldn't be, 2 the command was wrong
   when the user is logged on", or by hand), not as SYSTEM - that hasn't been tested.
 - Teachers can do the same from File > Open > Convert a whole folder.
 
+## Surveying a share of Publisher files
+
+Before converting, OpenPub can report on every `.pub` file under a folder (it opens each one and
+changes nothing):
+
+```powershell
+$p = Start-Process "C:\Program Files\OpenPub\openpub.exe" -ArgumentList '--survey "S:\Staff" --out "C:\Temp\openpub-survey.csv"' -Wait -PassThru
+$p.ExitCode   # 0 the survey was made, 1 the report couldn't be written, 2 the command was wrong
+```
+
+- `openpub-survey.csv` has a line per file: whether it opened, its pages and objects, the fonts
+  it uses that the PC running the survey doesn't have, and counts of what OpenPub doesn't draw as
+  Publisher does. Open it in Excel and sort by any column.
+- `openpub-survey-summary.txt` beside it has the totals, with no file names: how many files
+  opened, and the missing fonts in order of how many files use them. Installing the fonts at the
+  top of that list on the school's PCs fixes the most files at once.
+- Run it on a PC with the school's usual fonts (the "fonts not installed" column is about the PC
+  it runs on), as a user who can read the share. It needs no window and works as SYSTEM for
+  shares the computer account can read.
+- Nothing of what the publications say is written to either file.
+
 ## Recovery copies (what OpenPub writes on its own)
 
 While a publication has unsaved changes, OpenPub writes a recovery copy every 30 seconds so work

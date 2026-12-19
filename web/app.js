@@ -4919,6 +4919,45 @@
   // ---- document ----------------------------------------------------------------------------
 
   let noteTimer = 0;
+  /** What to tell the user about how this publication opened: what couldn't be read, and whether
+   * it comes from a newer OpenPub (its file format is one this version doesn't know). */
+  /** What a Publisher file holds that OpenPub doesn't draw as Publisher does (doc.losses, counted
+   * when the file was read), in words. */
+  const LOSSES = {
+    picture: (n) => `${n} picture${n > 1 ? 's are' : ' is'} of a kind OpenPub can't draw, and ${n > 1 ? 'are' : 'is'} missing.`,
+    picture_look: (n) => `${n} picture${n > 1 ? 's were' : ' was'} made lighter, darker or stronger in Publisher: ${n > 1 ? 'they are' : 'it is'} shown as the original picture.`,
+    text_turned: (n) => `Text turned on its side in ${n} box${n > 1 ? 'es' : ''} is shown the right way up.`,
+    wordart_plain: (n) => `${n} WordArt heading${n > 1 ? 's have' : ' has'} a shape OpenPub doesn't draw yet, and ${n > 1 ? 'are' : 'is'} drawn straight.`,
+    wordart_near: (n) => `${n} WordArt heading${n > 1 ? 's are' : ' is'} drawn in a similar shape, not Publisher's exact one (circle, button and pour styles).`,
+    shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
+    shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
+    object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
+    link: (n) => `${n} link${n > 1 ? 's' : ''} on objects ${n > 1 ? "aren't" : "isn't"} kept.`,
+  };
+  function lossNotes() {
+    const out = [];
+    for (const [what, n] of Object.entries((doc && doc.losses) || {})) {
+      if (!(n > 0)) continue;
+      out.push(LOSSES[what] ? LOSSES[what](n) : `${n} thing${n > 1 ? 's' : ''} OpenPub doesn't draw as Publisher does (${String(what).replace(/[^a-z_]/gi, '')}).`);
+    }
+    return out;
+  }
+  /** For the bar shown when a publication opens: the differences from Publisher as one line
+   * (the list is under File > Info), anything else in full. */
+  function shortOpenNotes() {
+    const notes = openNotes(), losses = lossNotes();
+    if (!losses.length) return notes;
+    const rest = notes.filter((t) => !losses.includes(t));
+    const n = losses.length;
+    return rest.concat([`${n} thing${n > 1 ? 's look' : ' looks'} different here from Publisher: see File > Info.`]);
+  }
+  function openNotes() {
+    const notes = [...((doc && doc.notes) || []), ...lossNotes()];
+    if (doc && doc.newer != null) {
+      notes.push(`This publication was saved by a newer OpenPub${doc.newer ? ' (' + doc.newer + ')' : ''} than this one. Parts of it may be missing or look different here. Save will ask for a new name, so the original stays as it is.`);
+    }
+    return notes;
+  }
   function showNotes(list, ms) {
     const n = $('notes');
     clearTimeout(noteTimer);
@@ -5341,7 +5380,7 @@
       fonts.appendChild(mk('span', '', n));
       fonts.appendChild(mk('span', ok ? 'ok' : 'bad', ok ? 'Installed on this computer' : 'Not installed · shown with a similar font'));
     }
-    const notes = doc.notes || [];
+    const notes = openNotes();
     $('infonotes').hidden = !notes.length;
     const ul = $('infonotelist');
     ul.textContent = '';
@@ -5568,8 +5607,8 @@
       delete doc.recovered;
       dirty = false;
       setDirty(true);
-      showNotes([`Your unsaved changes to ${data.name} were recovered. Save them to keep them.`].concat(doc.notes || []), 10000);
-    } else showNotes(doc.notes);
+      showNotes([`Your unsaved changes to ${data.name} were recovered. Save them to keep them.`].concat(shortOpenNotes()), doc.newer != null ? 30000 : 10000);
+    } else showNotes(shortOpenNotes(), doc.newer != null ? 30000 : 0);
     updateButtons();
     syncToolbar();
     view.focus();
@@ -5917,6 +5956,16 @@
   on('printbook', () => { hideFile(); printBooklet(); });
   on('pdfbook', () => { hideFile(); exportBookletPdf(); });
   on('assoc', () => send({ cmd: 'associate' }));
+  // File > Options: which OpenPub this is, and the licences (asked for only when wanted: long)
+  fetch('about.json').then((r) => r.json()).then((a) => {
+    $('about').textContent = `OpenPub ${a.version} opens Microsoft Publisher files and makes publications of its own. It is free software under the MIT licence: anyone may use it, copy it and change it.`;
+  }).catch(() => {});
+  on('licences', async () => {
+    const box = $('licencetext');
+    if (!box.textContent) box.textContent = await fetch('licences.txt').then((r) => r.text()).catch(() => 'The licences couldn\'t be shown.');
+    box.hidden = !box.hidden;
+    $('licences').setAttribute('aria-expanded', String(!box.hidden));
+  });
   // (the folder is chosen in a Windows folder window; the files are made by another OpenPub in the background)
   for (const to of ['pdf', 'docx', 'opub']) on('conv' + to, () => send({ cmd: 'convertFolder', to }));
   on('filebtn', () => showFile(doc ? 'info' : 'open'));
@@ -6352,7 +6401,7 @@
     error: (msg) => showNotes([msg]),
     note: (msg, ms) => showNotes([msg], ms || 6000),
     saved: (name, path) => {
-      if (doc) { doc.name = name; if (path) doc.path = path; }
+      if (doc) { doc.name = name; if (path) doc.path = path; delete doc.newer; }
       dirty = true; // force the title refresh below
       setDirty(false);
       showNotes(['Saved ' + name], 3000);

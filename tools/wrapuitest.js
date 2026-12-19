@@ -72,8 +72,9 @@ const check = (name, cond, detail) => { if (cond) okN++; else failN++; log((cond
     T.setWrap('bogus');
     check('an unknown way is ignored', list().find((s) => s.seq === oval.seq).wrap === 'topbottom');
 
-    // Word documents: the runner compares one with the object wrapped (square) and one with it
-    // in front of the text (out/wrap-square.docx, out/wrap-front.docx)
+    // Word documents: one with the object wrapped (square) and one with it in front of the text
+    // (out/wrap-square.docx, out/wrap-front.docx), which tools/suites.ps1 compares with
+    // tools/docx-inside.py
     T.select(0, list().find((s) => s.seq === oval.seq));
     T.setWrap('square');
     await wait(200);

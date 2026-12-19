@@ -11,6 +11,7 @@ mod opub;
 mod pdf;
 mod recent;
 mod recovery;
+mod survey;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,9 @@ use wry::{DragDropEvent, WebViewBuilder, WebViewBuilderExtWindows};
 const APP_HTML: &str = include_str!("../../web/app.html");
 const APP_CSS: &str = include_str!("../../web/app.css");
 const APP_JS: &str = include_str!("../../web/app.js");
+/// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
+/// under File > Options: they ask to be passed on with the program.
+const LICENCES: &str = include_str!("../../THIRD-PARTY-LICENSES.txt");
 const ICON_PNG: &[u8] = include_bytes!("../assets/openpub.png");
 
 #[derive(Default)]
@@ -208,6 +212,8 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
             let ask = !state.lock().unwrap().testing && !recent::assoc_asked() && !assoc::pub_is_ours();
             respond("application/json; charset=utf-8", format!("{{\"askAssoc\":{ask}}}").into_bytes().into(), false)
         }
+        "about.json" => respond("application/json; charset=utf-8", format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")).into_bytes().into(), false),
+        "licences.txt" => respond("text/plain; charset=utf-8", LICENCES.as_bytes().into(), false),
         "recent.json" => respond("application/json; charset=utf-8", recent::json().into_bytes().into(), false),
         // the fonts installed on this computer, for the font list
         "fonts.json" => respond("application/json; charset=utf-8", serde_json::to_string(openpub_core::fonts::families()).unwrap_or_else(|_| "[]".into()).into_bytes().into(), false),
@@ -390,6 +396,12 @@ fn main() -> wry::Result<()> {
     let mut initial: Option<PathBuf> = None;
     let mut test_script: Option<String> = None;
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // a survey of a folder of Publisher files (no window)
+    match survey::parse(&args) {
+        None => {}
+        Some(Err(e)) => std::process::exit(convert::bad_command(&format!("{e}\n  Use: {}", survey::USAGE))),
+        Some(Ok(o)) => std::process::exit(survey::run(&o)),
+    }
     // converting many files at once (no window, or a hidden one for PDFs)
     let mut job: Option<PdfJob> = match convert::parse(&args) {
         None => None,
@@ -724,16 +736,25 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Save { doc, ask, then, forced }) => {
                 let current = state.lock().unwrap().path.clone();
+                // A publication saved by a newer OpenPub may hold things this one can't read:
+                // saving over it would lose them, so Save asks for a name, offering a new one.
+                #[derive(serde::Deserialize)]
+                struct Newer {
+                    #[serde(default)]
+                    newer: Option<String>,
+                }
+                let newer = serde_json::from_str::<Newer>(&doc).ok().and_then(|n| n.newer).is_some();
                 let target = match &current {
                     _ if forced.is_some() => forced.clone(),
-                    Some(p) if is_opub(p) && !ask => Some(p.clone()),
+                    Some(p) if is_opub(p) && !ask && !newer => Some(p.clone()),
                     _ => {
                         let mut dlg = rfd::FileDialog::new().set_title("Save as an OpenPub document").add_filter("OpenPub documents", &["opub"]).set_parent(&window);
                         if let Some(p) = &current {
                             if let Some(dir) = p.parent() {
                                 dlg = dlg.set_directory(dir);
                             }
-                            dlg = dlg.set_file_name(format!("{}.opub", p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())));
+                            let named = if newer && is_opub(p) { copy_name(p).unwrap_or_else(|| p.clone()) } else { p.clone() };
+                            dlg = dlg.set_file_name(format!("{}.opub", named.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())));
                         } else {
                             dlg = dlg.set_file_name("Publication.opub");
                         }
@@ -777,7 +798,10 @@ fn main() -> wry::Result<()> {
                 let keep = forced.is_none() && !testing;
                 let result = {
                     let st = state.lock().unwrap();
-                    document_from(&doc, &st.images).and_then(|d| opub::write(&d, &target))
+                    document_from(&doc, &st.images).and_then(|mut d| {
+                        d.newer = None;
+                        opub::write(&d, &target)
+                    })
                 };
                 match result {
                     Ok(()) => {

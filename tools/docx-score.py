@@ -4,7 +4,9 @@
 python docx-score.py <slug> <a.pdf> [<b.pdf> ...]
 """
 import json, pathlib, sys
-import numpy as np, pymupdf
+import numpy as np
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import pdfpages  # noqa: E402
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
@@ -13,7 +15,7 @@ slug, pdfs = sys.argv[1], sys.argv[2:]
 truth = ROOT / 'truth' / slug
 info = json.loads((truth / 'truth.json').read_text(encoding='utf-8-sig'))
 aspect = info['pageWidth'] / info['pageHeight']
-docs = [pymupdf.open(p) for p in pdfs]
+docs = [pdfpages.open_pdf(p) for p in pdfs]
 DPI = 36
 tot = [0.0] * len(docs)
 n = min(len(d) for d in docs)
@@ -27,8 +29,7 @@ for k in range(1, n + 1):
         t = t.crop((0, 0, half, t.height)) if k % 2 == 0 else t.crop((half, 0, t.width, t.height))
     row = []
     for i, d in enumerate(docs):
-        pix = d[k - 1].get_pixmap(dpi=DPI, colorspace=pymupdf.csGRAY)
-        w = Image.frombytes('L', (pix.width, pix.height), pix.samples)
+        w = pdfpages.picture(d, k - 1, DPI, grey=True)
         tt = t.resize(w.size, Image.BOX)
         s = float(np.abs(np.asarray(w, float) - np.asarray(tt, float)).mean())
         tot[i] += s

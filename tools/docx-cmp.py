@@ -6,7 +6,8 @@ Writes <out-dir>/cmp-<slug>-NNN.png: Publisher (truth/<slug>/page-NNN.png, cropp
 page when it is a two-page spread) on the left, Word's PDF page on the right, both at 100 dpi.
 """
 import json, os, pathlib, sys
-import pymupdf
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import pdfpages  # noqa: E402
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
@@ -17,15 +18,14 @@ truth = ROOT / 'truth' / slug
 info = json.loads((truth / 'truth.json').read_text(encoding='utf-8-sig'))
 aspect = info['pageWidth'] / info['pageHeight']
 os.makedirs(out, exist_ok=True)
-doc = pymupdf.open(pdf)
+doc = pdfpages.open_pdf(pdf)
 print('pdf pages:', len(doc), ' publisher pages:', info.get('pageCount'))
 DPI = 100
 for n in pages or range(1, len(doc) + 1):
     if n > len(doc):
         print('no page', n)
         continue
-    pix = doc[n - 1].get_pixmap(dpi=DPI)
-    w = Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
+    w = pdfpages.picture(doc, n - 1, DPI)
     tp = truth / f'page-{n:03d}.png'
     if tp.exists():
         t = Image.open(tp).convert('RGB')

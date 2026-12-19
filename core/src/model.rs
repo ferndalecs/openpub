@@ -17,7 +17,29 @@ pub struct Document {
     /// Pictures, referenced by index from shapes.
     pub images: Vec<Image>,
     pub notes: Vec<String>,
+    /// What the Publisher file holds that OpenPub doesn't draw as Publisher does, and on how
+    /// many objects: "picture" (a kind of picture it can't draw), "picture_look" (made
+    /// lighter, darker or more contrasty in Publisher), "text_turned" (text on its side), "wordart_plain" and
+    /// "wordart_near" (WordArt shapes drawn straight, or as a similar shape), "shape_3d",
+    /// "shadow_kind" (drawn as a plain offset shadow), "object" (an embedded chart, sheet...: shown as its picture),
+    /// "link". Listed under File > Info, and counted by `--survey`.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub losses: std::collections::BTreeMap<String, u32>,
+    /// The `.opub` format this document was saved in (`OPUB_FORMAT`; 0: saved before 0.3.47,
+    /// or not from a `.opub` file).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub format: u32,
+    /// Set when the file was saved by a newer OpenPub in a format this one doesn't know: that
+    /// OpenPub's version. Saving here could lose what this version can't read, so Save asks for
+    /// a new name. Never written to a saved publication (only to its recovery copy).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<String>,
 }
+
+/// The `.opub` format this OpenPub writes. Raise it when a change means an older OpenPub would
+/// draw a publication wrongly, or lose part of it when saving: that OpenPub then warns, and
+/// saves under a new name. (New fields an older version can simply leave out don't need it.)
+pub const OPUB_FORMAT: u32 = 1;
 
 /// A font's ascent, descent and line gap, as fractions of the font size.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]

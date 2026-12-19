@@ -156,6 +156,24 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   `Start-Process openpub.exe -ArgumentList … -Wait -PassThru` in PowerShell. Word and `.opub`
   conversion needs no window; PDFs are drawn by OpenPub in a hidden window (about 8 seconds for
   an 83-page textbook), so run PDF conversions as a logged-on user rather than as SYSTEM.
+* **Survey a folder of Publisher files** (0.3.47), to see what moving off Publisher will take:
+
+  ```
+  openpub.exe --survey <folder or .pub file> [--out <report.csv>]
+  ```
+
+  Every `.pub` file under the folder is opened (never changed) and gets a line in the report
+  (`openpub-survey.csv` unless `--out` names another): whether it opened and how long that took,
+  its pages, text boxes, pictures, tables and WordArt, the fonts it uses that this computer
+  doesn't have, and how many of its objects OpenPub doesn't draw as Publisher does (pictures it
+  can't draw or that were lightened in Publisher, text turned on its side, WordArt shapes drawn
+  straight or as a similar shape, 3-D shapes, soft or slanted shadows, objects from other
+  programs, links on objects). Beside it, `<report>-summary.txt` has the totals with no file
+  names - which fonts are missing from the most files, for one - so it can be passed on.
+  Nothing of what the publications say is written. Exit code 0 when the survey was made.
+  The survey can't yet see tab leaders, links inside text or underline styles: the reader
+  doesn't read those. The same counts are listed for an open publication under File > Info
+  ("Opened with some differences").
 * **File association**: the installers register OpenPub for `.pub` and `.opub`; File > Options
   does the same for the current user. `openpub.exe --register` / `--unregister` do it from a
   script.
@@ -259,7 +277,7 @@ setup, `tools/extratest.js` for WordArt, effects, links, table styles, picture a
 the page picture and the designs, `tools/wraptest.js` for editing text that flows round a
 shape, `tools/safetytest.js` for not losing unsaved work, `tools/linktest.js` for linked text boxes
 and text positions, `tools/texttest.js` for the font and size lists, WordArt typed on the page and
-text that doesn't fit). `tools/booktest.js` covers pattern fills and booklets; `tools/bordertest.js` picture borders and 3-D WordArt; `tools/gaptest.js` the marker on turned boxes, PDF links and pictures in shapes in Word; `tools/holetest.js` (on the Cymru textbook) text carried on past boxes in the middle of a line, freeform shapes and unhyphenated Welsh text; `tools/a11ytest.js` accessibility: names for screen readers, WCAG AA contrast and focus styles on every ribbon tab, the File screen and Help, and working the page with the keyboard (Tab / Shift+Tab step through the objects, Esc then Tab leaves the page); `tools/pdftest.js` (Year 7 booklet) pictures asked for at the size they are shown while a PDF is made (the PDF must come out under 5 MB), and a PDF booklet that `tools/bookpdf.py` checks half by half against the plain PDF (every page where it belongs and drawn the same, only the padding pages blank); `tools/sharetest.js` saving over a publication someone else has saved since (keep both / replace). `tools/smalltest.js` (run in a 1024x700 window: debug builds take OPENPUB_TEST_SIZE=w,h) every ribbon tab on one row inside the window, and folded groups opening, staying open while their lists and menus are used, and closing. `tools/helptest.js` covers the help page, the table grid, the designs (all their text must
+text that doesn't fit). `tools/booktest.js` covers pattern fills and booklets; `tools/bordertest.js` picture borders and 3-D WordArt; `tools/gaptest.js` the marker on turned boxes, PDF links and pictures in shapes in Word; `tools/holetest.js` (on the Cymru textbook) text carried on past boxes in the middle of a line, freeform shapes and unhyphenated Welsh text; `tools/a11ytest.js` accessibility: names for screen readers, WCAG AA contrast and focus styles on every ribbon tab, the File screen and Help, and working the page with the keyboard (Tab / Shift+Tab step through the objects, Esc then Tab leaves the page); `tools/pdftest.js` (Year 7 booklet) pictures asked for at the size they are shown while a PDF is made (the PDF must come out under 5 MB), and a PDF booklet that `tools/bookpdf.py` checks half by half against the plain PDF (every page where it belongs and drawn the same, only the padding pages blank); `tools/sharetest.js` saving over a publication someone else has saved since (keep both / replace). `tools/oldfilestest.js` opens the publications in `app/fixtures/` - saved by OpenPub 0.2.3, 0.3.14, 0.3.43 and 0.3.47 with `tools/fixture.js`, from OpenPub's own designs and one of each thing the editor adds - and checks that every page and object is still drawn, and that a publication made to look as if a newer OpenPub saved it opens with the warning and is saved under a new name; `cargo test -p openpub` compares what is read from each fixture with a stored copy of its model (`app/fixtures/<release>.json`). `python tools/modelsnap.py` does the same for the model read from each sample `.pub` (copies in `out/modelsnap/`, stored with `--bless`), so a change to the reader that alters what a Publisher file opens as is seen at once. `tools/docx-inside.py` checks what is inside the Word documents `gaptest` and `wrapuitest` export. `python tools/licences.py` checks that every crate built in has a permissive licence and, with `--notices`, gathers their licence texts into `THIRD-PARTY-LICENSES.txt` (shown under File > Options > Licences); the PDF checks read PDFs with pypdfium2 (`tools/pdfpages.py`). `tools/smalltest.js` (run in a 1024x700 window: debug builds take OPENPUB_TEST_SIZE=w,h) every ribbon tab on one row inside the window, and folded groups opening, staying open while their lists and menus are used, and closing. `tools/helptest.js` covers the help page, the table grid, the designs (all their text must
 fit), the page sizes and the tooltips. `tools/drawtest.js` covers drawing with the mouse, snapping,
 the right-click menu, colour swatches, arrowheads and pictures by paste and drop.
 `tools/rectest.ps1` checks recovery copies: a window is killed mid-work
@@ -352,6 +370,16 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     (`tools/celltext.py`, on the pictures check.py makes) agrees to about half a point on most
     tables; on one (Cymru textbook p43: bold Comic Sans, 2.25pt borders, no cell margins)
     Publisher's text is a point higher, for a reason not found.
+  * Not drawn as in Publisher, and counted for each file (File > Info, `--survey`): text
+    turned on its side in a text box is shown the right way up (the Word export does turn it);
+    soft, slanted and double shadows are drawn as a plain offset shadow; 3-D effects on shapes
+    other than WordArt aren't drawn; WordArt in the stop, chevron, ring and deflate-inflate
+    shapes is drawn straight, and circle, button and pour as arches; pictures lightened,
+    darkened or given more contrast in Publisher are shown unchanged; objects from other
+    programs (an Excel chart) are shown as their picture; links on objects aren't kept.
+    Not read at all yet, so not counted either: tab leaders (dotted lines up to a tab stop),
+    links inside text, and underline styles (double, dotted and wavy come out as a plain
+    underline). System colours (Windows' own "window text" and the like) come out black.
 * Editing: undo while typing is per editing session. When a shape that text flows around is
   moved in a document saved by Publisher, the text follows Publisher's saved list of what it
   flows around (shapes added in OpenPub always count). Editing a text box removes any optional
@@ -361,6 +389,12 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
 * Word export: Word lays text out itself, so line breaks can differ from Publisher's; wrapping
   around shapes is approximated per paragraph, on one side of a shape (Word can't make text in a
   text box flow round another object). Links on objects are clickable in exported PDFs.
+* The `.opub` format has a number (`format` in `document.json`, 1 since 0.3.47; `OPUB_FORMAT`
+  in `core/src/model.rs`), raised when a change means an older OpenPub would draw a publication
+  wrongly or lose part of it. A publication with a higher number than this OpenPub knows opens
+  with a warning, and Save asks for a new name, offering one, so the original isn't saved over.
+  OpenPub 0.3.46 and older can't give that warning: they open such a file and drop what they
+  don't know when saving.
 * Saving back to `.pub` is not supported.
 
 ## Contributing

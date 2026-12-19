@@ -1,17 +1,17 @@
 """Side-by-side comparison sheets: Publisher's truth image (left) and the Word PDF page (right).
 Usage: python docx-pages.py <word.pdf> <truth-dir> <out-dir> [pages...]"""
 import sys, os
-import pymupdf
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pdfpages  # noqa: E402
 from PIL import Image
 
 pdf, truth, out = sys.argv[1:4]
 pages = [int(p) for p in sys.argv[4:]]
 os.makedirs(out, exist_ok=True)
-doc = pymupdf.open(pdf)
+doc = pdfpages.open_pdf(pdf)
 print("pdf pages:", len(doc))
 for n in pages or range(1, len(doc) + 1):
-    pix = doc[n - 1].get_pixmap(dpi=110)
-    w = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    w = pdfpages.picture(doc, n - 1, 110)
     t = Image.open(os.path.join(truth, "page-%03d.png" % n)).convert("RGB")
     if t.width > t.height:  # a spread: even pages on the left
         half = t.width // 2

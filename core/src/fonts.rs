@@ -153,8 +153,8 @@ pub fn metrics(family: &str) -> Option<FontMetrics> {
     m
 }
 
-/// Fills `doc.fonts` with the metrics of every font the document uses.
-pub fn attach(doc: &mut crate::model::Document) {
+/// The names of every font the document uses.
+pub fn used(doc: &crate::model::Document) -> std::collections::BTreeSet<String> {
     fn walk(s: &crate::model::Shape, out: &mut std::collections::BTreeSet<String>) {
         let mut paras = |ps: &[crate::model::Para], out: &mut std::collections::BTreeSet<String>| {
             for p in ps {
@@ -190,7 +190,13 @@ pub fn attach(doc: &mut crate::model::Document) {
             walk(s, &mut names);
         }
     }
-    for n in names {
+    names.retain(|n| !n.trim().is_empty());
+    names
+}
+
+/// Fills `doc.fonts` with the metrics of every font the document uses.
+pub fn attach(doc: &mut crate::model::Document) {
+    for n in used(doc) {
         if doc.fonts.contains_key(&n) {
             continue;
         }

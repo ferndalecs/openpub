@@ -394,6 +394,8 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 .card span { color: var(--muted); font-size: 12px; }
 .rows { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
 .rowbtn { text-align: left; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; padding: 12px 16px; display: flex; flex-direction: column; gap: 3px; }
+#licencetext { margin: 12px 0 0; max-width: 760px; max-height: 50vh; overflow: auto; white-space: pre-wrap; font: 12px/1.45 Consolas, monospace; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; padding: 12px 14px; user-select: text; }
+#licencetext[hidden] { display: none; }
 .rowbtn:hover { background: var(--hover); border-color: var(--accent); }
 .rowbtn span { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 #recent { display: flex; flex-direction: column; max-width: 760px; }
