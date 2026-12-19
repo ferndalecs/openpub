@@ -392,6 +392,17 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   hyphens the author put in it (OpenPub hyphenates by itself). Copying a linked text box gives a
   box of its own holding the text the original shows; deleting the page with the first box of a
   linked story empties the rest of the story (Undo brings it back).
+* Word export, measured against OpenPub's own page (`python tools/docx-vs-openpub.py`: OpenPub
+  exports each publication as a PDF and as a Word document, Word turns the document into a PDF,
+  and the two are compared word by word): in 0.3.48, of the 22,994 words of the samples and
+  OpenPub's own designs, 2% are within 1.5 pt of where OpenPub has them, 44% within 6 pt (half
+  a line), 50% further off and 4% not found (hidden, or hyphenated differently); every
+  document opens in Word without repair. What the numbers show: where the lines break alike,
+  words are in the right place across the page but 3 to 6 pt lower (Word starts the first line
+  of a text box lower); a font the computer doesn't have is drawn in Calibri by OpenPub and in
+  another stand-in by Word (Worksheets 5, 7, 8), so every line breaks differently; and lines
+  break differently wherever Word's hyphenation and spacing differ from OpenPub's. Run it
+  before and after any change to the export (`--save NAME`, then `--against NAME`).
 * Word export: Word lays text out itself, so line breaks can differ from Publisher's; wrapping
   around shapes is approximated per paragraph, on one side of a shape (Word can't make text in a
   text box flow round another object). Links on objects are clickable in exported PDFs.
