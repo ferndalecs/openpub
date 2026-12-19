@@ -36,7 +36,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'checktest', 150),
   @('samples\Worksheet_8.pub', 'clicktest', 120),
   @('samples\year7-booklet.pub', 'smalltest', 150),
-  @('app\fixtures\0.3.47.opub', 'oldfilestest', 150)
+  @('app\fixtures\0.3.47.opub', 'oldfilestest', 150),
+  @('samples\year7-booklet.pub', 'screentest', 240)
 )
 # (not $want: a suite may use that name)
 $only = @($args)

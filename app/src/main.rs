@@ -12,6 +12,7 @@ mod pdf;
 mod recent;
 mod recovery;
 mod survey;
+mod testaid;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -118,6 +119,8 @@ enum UserEvent {
     ExportDocx { doc: String, forced: Option<PathBuf> },
     ExportPdf { width: f64, height: f64, forced: Option<PathBuf> },
     Quit,
+    /// A test asks for something only the program can do (debug builds; see testaid.rs).
+    TestAid(serde_json::Value),
     PdfDone { target: PathBuf, result: Result<(), String> },
     /// Convert a folder of Publisher files in another OpenPub (File > Open > Convert a folder).
     /// (`forced`: a test's folder and output folder, instead of asking.)
@@ -217,6 +220,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "recent.json" => respond("application/json; charset=utf-8", recent::json().into_bytes().into(), false),
         // the fonts installed on this computer, for the font list
         "fonts.json" => respond("application/json; charset=utf-8", serde_json::to_string(openpub_core::fonts::families()).unwrap_or_else(|_| "[]".into()).into_bytes().into(), false),
+        "windows.json" if cfg!(debug_assertions) => respond("application/json; charset=utf-8", testaid::windows_json().into_bytes().into(), false),
         "state.json" if cfg!(debug_assertions) => {
             let st = state.lock().unwrap();
             let rec = st.recovery.as_ref().map(|a| a.file.to_string_lossy().to_string());
@@ -701,6 +705,8 @@ fn main() -> wry::Result<()> {
                         // test scripts write their results to out/ under the current directory
                         let out = std::env::current_dir().map(|d| d.join("out").to_string_lossy().replace('\\', "/") + "/").unwrap_or_else(|_| "out/".into());
                         let _ = webview.evaluate_script(&format!("window.OPENPUB_OUT = {};", js_string(&out)));
+                        // (tools/screentest.js: the places on the screens to move the window to)
+                        let _ = webview.evaluate_script(&format!("window.OPENPUB_SCREENS = {};", js_string(&std::env::var("OPENPUB_TEST_SCREENS").unwrap_or_default())));
                         let _ = webview.evaluate_script(&format!("setTimeout(async () => {{ try {{ {js} }} catch (e) {{ window.ipc.postMessage(JSON.stringify({{cmd:'log', text:'ERROR ' + e + ' ' + (e.stack || '')}})) }} }}, 1500)"));
                     }
                 }
@@ -829,6 +835,18 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Quit) => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(UserEvent::TestAid(msg)) => match msg["cmd"].as_str() {
+                // the window put somewhere on the screens (screen pixels), as if dragged there
+                Some("moveWindow") => {
+                    if let (Some(x), Some(y)) = (msg["x"].as_i64(), msg["y"].as_i64()) {
+                        window.set_outer_position(PhysicalPosition::new(x as i32, y as i32));
+                    }
+                }
+                Some("maximize") => window.set_maximized(msg["on"].as_bool().unwrap_or(true)),
+                // a real click or key press in the page
+                Some("cdp") => testaid::cdp(&webview, msg["method"].as_str().unwrap_or(""), &msg["params"].to_string()),
+                _ => {}
+            },
             Event::UserEvent(UserEvent::Autosave { doc }) => {
                 let job = {
                     let mut st = state.lock().unwrap();
@@ -1353,6 +1371,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             return;
         }
         Some("quit") if cfg!(debug_assertions) => UserEvent::Quit,
+        Some("moveWindow") | Some("maximize") | Some("cdp") if cfg!(debug_assertions) => UserEvent::TestAid(msg.clone()),
         // the folder is always chosen in the program's own window (a test names it instead)
         Some("convertFolder") => {
             let Some(to) = msg["to"].as_str().and_then(convert::Format::parse) else { return };

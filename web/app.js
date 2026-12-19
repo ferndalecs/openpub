@@ -2377,6 +2377,126 @@
 
 
 
+  // ---- drop-down lists ---------------------------------------------------------------------------
+  // Every <select> opens a list OpenPub draws in its own page, not the one Windows draws: that
+  // one is a window of its own, which the web view puts in the wrong place - 512 pixels to the
+  // left on the PC it was found on - when OpenPub's window lies across two screens set to
+  // different sizes of text (tools/screentest.js). The <select> stays the real control: what it
+  // holds, its change event and what screen readers are told are as before.
+  const listEl = document.createElement('div');
+  listEl.className = 'pickpop listpop';
+  listEl.id = 'listpop';
+  listEl.setAttribute('role', 'listbox');
+  listEl.hidden = true;
+  document.body.appendChild(listEl);
+  const dropList = { sel: null, rows: [], start: -1 };
+  function openList(sel) {
+    if (sel.disabled || sel.multiple || sel.size > 1) return;
+    closeList(false);
+    dropList.sel = sel;
+    dropList.start = sel.selectedIndex;
+    dropList.rows = [];
+    listEl.textContent = '';
+    listEl.setAttribute('aria-label', sel.getAttribute('aria-label') || sel.title || '');
+    const add = (o) => {
+      const d = mk('div', 'pr', o.label || o.textContent);
+      d.setAttribute('role', 'option');
+      d.opIndex = o.index;
+      if (o.disabled) d.classList.add('off');
+      else {
+        // (mousedown: the list mustn't take the focus from the box it belongs to)
+        d.addEventListener('mousedown', (e) => e.preventDefault());
+        d.addEventListener('click', (e) => { e.stopPropagation(); sel.selectedIndex = o.index; closeList(true); });
+        d.addEventListener('mousemove', () => markList(o.index, false));
+      }
+      listEl.appendChild(d);
+      dropList.rows.push(d);
+    };
+    for (const c of sel.children) {
+      if (c.tagName === 'OPTGROUP') {
+        listEl.appendChild(mk('div', 'ph', c.label));
+        for (const o of c.children) if (!o.hidden) add(o);
+      } else if (c.tagName === 'OPTION' && !c.hidden) add(c);
+    }
+    listEl.hidden = false;
+    const r = sel.getBoundingClientRect();
+    listEl.style.minWidth = r.width + 'px';
+    listEl.style.maxHeight = '';
+    const h = listEl.offsetHeight, w = listEl.offsetWidth;
+    // under its box; over it where there is more room (the zoom list at the bottom of the window)
+    const below = window.innerHeight - r.bottom - 6, above = r.top - 6;
+    const up = h > below && above > below;
+    listEl.style.maxHeight = Math.max(80, Math.min(h, up ? above : below)) + 'px';
+    listEl.style.top = (up ? Math.max(4, r.top - 2 - Math.min(h, above)) : r.bottom + 2) + 'px';
+    listEl.style.left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4)) + 'px';
+    sel.setAttribute('aria-expanded', 'true');
+    if (document.activeElement !== sel) sel.focus({ preventScroll: true });
+    markList(sel.selectedIndex, true);
+  }
+  /** Shows which row is the chosen one (and, with the keyboard, chooses it as Windows' list does). */
+  function markList(index, scroll) {
+    for (const d of dropList.rows) {
+      const on = d.opIndex === index;
+      d.classList.toggle('at', on);
+      d.setAttribute('aria-selected', String(on));
+      if (on && scroll) d.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  /** `keep`: the row chosen stays chosen (and the box says it has changed); else as it was. */
+  function closeList(keep) {
+    const sel = dropList.sel;
+    if (!sel) return;
+    dropList.sel = null;
+    listEl.hidden = true;
+    sel.setAttribute('aria-expanded', 'false');
+    if (!keep) sel.selectedIndex = dropList.start;
+    else if (sel.selectedIndex !== dropList.start) sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  document.addEventListener('mousedown', (e) => {
+    const sel = e.target.closest && e.target.closest('select');
+    if (sel && e.button === 0 && !sel.multiple && !(sel.size > 1)) {
+      // (no list of Windows' own)
+      e.preventDefault();
+      if (dropList.sel === sel) closeList(false);
+      else openList(sel);
+    } else if (dropList.sel && !listEl.contains(e.target)) closeList(false);
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    const sel = dropList.sel;
+    if (!sel) {
+      // the keys that open Windows' list open this one
+      const t = e.target;
+      if (t && t.tagName === 'SELECT' && !t.multiple && !(t.size > 1) && (e.key === ' ' || e.key === 'F4' || (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')))) {
+        e.preventDefault();
+        e.stopPropagation();
+        openList(t);
+      }
+      return;
+    }
+    const live = dropList.rows.filter((d) => !d.classList.contains('off')).map((d) => d.opIndex);
+    const at = live.indexOf(sel.selectedIndex);
+    const go = (i) => { sel.selectedIndex = live[Math.max(0, Math.min(live.length - 1, i))]; markList(sel.selectedIndex, true); };
+    if (e.key === 'Escape') closeList(false);
+    else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Tab' || e.key === 'F4' || (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp'))) closeList(true);
+    else if (e.key === 'ArrowDown') go(at + 1);
+    else if (e.key === 'ArrowUp') go(at - 1);
+    else if (e.key === 'Home' || e.key === 'PageUp') go(0);
+    else if (e.key === 'End' || e.key === 'PageDown') go(live.length - 1);
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+      // a letter: the next row that starts with it
+      const k = e.key.toLowerCase();
+      const starts = (i) => (sel.options[i].label || sel.options[i].textContent).trim().toLowerCase().startsWith(k);
+      const next = live.slice(at + 1).concat(live.slice(0, at + 1)).find(starts);
+      if (next != null) { sel.selectedIndex = next; markList(next, true); }
+    } else return;
+    // (Tab goes on to the next control as usual)
+    if (e.key !== 'Tab') e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  window.addEventListener('blur', () => closeList(false));
+  window.addEventListener('resize', () => closeList(false));
+  document.addEventListener('wheel', (e) => { if (dropList.sel && !listEl.contains(e.target)) closeList(false); }, { capture: true, passive: true });
+
   // ---- the font and size lists ---------------------------------------------------------------------
   // A box to type in, with a list underneath: fonts each shown in their own lettering, sizes.
   const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48, 54, 60, 72, 96];

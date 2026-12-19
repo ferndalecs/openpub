@@ -87,6 +87,11 @@ kbd { font: inherit; color: var(--muted); }
 .pickpop .pr { padding: 0 10px; height: 28px; line-height: 28px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; font-size: 15px; }
 .pickpop .pr:hover { background: var(--accent-soft); }
 .pickpop .pr.at { background: var(--accent); color: #fff; }
+/* (the list of a drop-down box: rows the height of Windows' own, at the size of the box's text) */
+.listpop { z-index: 80; }
+.listpop .pr { font-size: 13px; height: 26px; line-height: 26px; }
+.listpop .pr.off { color: var(--muted); opacity: .6; }
+.listpop .pr.off:hover { background: none; }
 .pickpop .pe { padding: 8px 10px; color: var(--muted); white-space: normal; max-width: 260px; }
 /* WordArt words typed on the page */
 .waedit { position: absolute; z-index: 25; transform-origin: 0 0; box-sizing: border-box; min-height: 44px; resize: none; border: 2px solid var(--accent); border-radius: 6px; padding: 6px 8px; background: #fff; color: #111; box-shadow: 0 4px 14px rgba(0,0,0,.2); outline: none; overflow: hidden; line-height: 1.2; }
