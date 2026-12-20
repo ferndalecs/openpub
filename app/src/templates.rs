@@ -1,0 +1,129 @@
+//! The school's template folder (0.3.67): a folder of publications, set by IT, that File > New
+//! lists under "From your school". Opening one gives an untitled copy, so the template itself
+//! is never saved over.
+//!
+//! Where the folder is, the first that is set:
+//!   1. policy:   HKLM\Software\Policies\OpenPub  TemplateFolder   (Group Policy, Intune)
+//!   2. install:  HKLM\Software\OpenPub           TemplateFolder   (msiexec ... TEMPLATEFOLDER="...")
+//! The value may use environment variables (%USERPROFILE%, %LOGONSERVER%...). Only files
+//! directly in the folder are listed (.opub and .pub), at most 200, by name.
+
+use std::path::{Path, PathBuf};
+
+/// `%NAME%` in `s` replaced with the environment variable's value (left as it is if not set).
+fn expand(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(a) = rest.find('%') {
+        out.push_str(&rest[..a]);
+        let after = &rest[a + 1..];
+        match after.find('%') {
+            Some(b) if b > 0 => {
+                match std::env::var(&after[..b]) {
+                    Ok(v) => out.push_str(&v),
+                    Err(_) => out.push_str(&rest[a..a + b + 2]),
+                }
+                rest = &after[b + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(windows)]
+fn from_registry() -> Option<String> {
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    [r"Software\Policies\OpenPub", r"Software\OpenPub"]
+        .iter()
+        .filter_map(|key| hklm.open_subkey(key).ok().and_then(|k| k.get_value::<String, _>("TemplateFolder").ok()))
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty())
+}
+#[cfg(not(windows))]
+fn from_registry() -> Option<String> {
+    None
+}
+
+/// The folder, if one is set and is there. (A debug build takes OPENPUB_TEMPLATES instead, for the tests.)
+pub fn folder() -> Option<PathBuf> {
+    let set = if cfg!(debug_assertions) { std::env::var("OPENPUB_TEMPLATES").ok().filter(|v| !v.is_empty()).or_else(from_registry) } else { from_registry() };
+    let dir = PathBuf::from(expand(&set?));
+    (dir.is_absolute() && dir.is_dir()).then_some(dir)
+}
+
+fn is_publication(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("opub") || e.eq_ignore_ascii_case("pub"))
+}
+
+/// The publications in `dir`, by name.
+fn list_in(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && is_publication(p)).collect())
+        .unwrap_or_default();
+    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    files.truncate(200);
+    files
+}
+
+/// For the page: [{ path, name }], names without their ending.
+pub fn json() -> String {
+    let items: Vec<serde_json::Value> = folder()
+        .map(|d| list_in(&d))
+        .unwrap_or_default()
+        .iter()
+        .map(|p| serde_json::json!({ "path": p.to_string_lossy(), "name": name(p) }))
+        .collect();
+    serde_json::Value::Array(items).to_string()
+}
+
+/// A template's name: its file name without the ending.
+pub fn name(p: &Path) -> String {
+    p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())
+}
+
+/// Whether `p` is a publication directly in the template folder.
+pub fn contains(p: &Path) -> bool {
+    let Some(dir) = folder() else { return false };
+    contains_in(&dir, p)
+}
+fn contains_in(dir: &Path, p: &Path) -> bool {
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    is_publication(p) && p.is_file() && p.parent().is_some_and(|parent| same(parent, dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_of_templates() {
+        let dir = std::env::temp_dir().join(format!("opub-templates-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Old")).unwrap();
+        for f in ["Newsletter.opub", "certificate.PUB", "notes.txt", "Old/Last year.opub"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let names: Vec<String> = list_in(&dir).iter().map(|p| name(p)).collect();
+        assert_eq!(names, ["certificate", "Newsletter"], "publications only, by name, not from folders inside");
+        assert!(contains_in(&dir, &dir.join("Newsletter.opub")));
+        assert!(contains_in(&dir, &dir.join("Old").join("..").join("certificate.PUB")));
+        assert!(!contains_in(&dir, &dir.join("Old").join("Last year.opub")), "not from a folder inside");
+        assert!(!contains_in(&dir, &dir.join("notes.txt")) && !contains_in(&dir, &dir.join("missing.opub")));
+        assert!(!contains_in(&dir, &std::env::temp_dir().join("elsewhere.opub")));
+        let _ = std::fs::remove_dir_all(&dir);
+        // environment variables in the setting
+        let temp = std::env::var("TEMP").unwrap();
+        assert_eq!(expand(r"%TEMP%\Templates"), format!(r"{temp}\Templates"));
+        assert_eq!(expand(r"\\server\share\100% done\%NOT_SET_ANYWHERE%"), r"\\server\share\100% done\%NOT_SET_ANYWHERE%");
+        assert_eq!(expand("50%"), "50%");
+    }
+}

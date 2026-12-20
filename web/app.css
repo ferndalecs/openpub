@@ -450,6 +450,10 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #filebody button.big { height: 38px; padding: 0 22px; border-radius: 6px; border: 1px solid var(--accent); font-size: 14px; }
 #filebody button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cards { display: flex; flex-wrap: wrap; gap: 18px; }
+/* the school's templates: a named card each (no preview: they are files that haven't been opened) */
+#schoolcards .card .mini { width: 84px; height: 118px; display: flex; align-items: center; justify-content: center; font-size: 30px; color: var(--accent); }
+#schoolcards .card b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#schoolbox { margin-bottom: 8px; }
 .card { width: 168px; background: none; border: 1px solid transparent; border-radius: 8px; padding: 12px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .card:hover { background: var(--hover); border-color: var(--bar-line); }
 .card .sheetbox { height: 124px; display: flex; align-items: flex-end; justify-content: center; }

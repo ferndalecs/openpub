@@ -5,7 +5,7 @@
     -d Version=<x.y.z>  -d MsiPath=<dist\OpenPub.msi>  -d IconPath=<openpub.ico>
 
   Interactive run : shows the MSI's own wizard (install folder, .pub association, desktop shortcut).
-  Silent run      : OpenPubSetup.exe /quiet [ASSOCIATEPUB=0|1] [DESKTOPSHORTCUT=0|1] [INSTALLFOLDER="path"]
+  Silent run      : OpenPubSetup.exe /quiet [ASSOCIATEPUB=0|1] [DESKTOPSHORTCUT=0|1] [INSTALLFOLDER="path"] [TEMPLATEFOLDER="path"]
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
@@ -43,6 +43,7 @@
     <Variable Name="ASSOCIATEPUB" Type="string" Value="1" bal:Overridable="yes" />
     <Variable Name="DESKTOPSHORTCUT" Type="string" Value="0" bal:Overridable="yes" />
     <Variable Name="INSTALLFOLDER" Type="string" Value="" bal:Overridable="yes" />
+    <Variable Name="TEMPLATEFOLDER" Type="string" Value="" bal:Overridable="yes" />
 
     <Chain>
       <!-- Full-UI runs (UI level 4) show the MSI's own dialogs; /passive and /quiet do not. -->
@@ -54,6 +55,7 @@
         <MsiProperty Name="ASSOCIATEPUB" Value="[ASSOCIATEPUB]" />
         <MsiProperty Name="DESKTOPSHORTCUT" Value="[DESKTOPSHORTCUT]" />
         <MsiProperty Name="INSTALLFOLDER" Value="[INSTALLFOLDER]" Condition="INSTALLFOLDER" />
+        <MsiProperty Name="TEMPLATEFOLDER" Value="[TEMPLATEFOLDER]" Condition="TEMPLATEFOLDER" />
       </MsiPackage>
     </Chain>
   </Bundle>

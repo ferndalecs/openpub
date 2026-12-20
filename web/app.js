@@ -6298,9 +6298,31 @@
     ['DL leaflet', 'portrait · 9.9 × 21 cm', 99 * MM, 210 * MM],
     ['Business card', 'landscape · 8.5 × 5.5 cm', 85 * MM, 55 * MM],
   ];
+  /** The school's template folder (set by IT: app/src/templates.rs) as cards on File > New. */
+  async function fillSchool() {
+    let list = [];
+    try { list = await (await fetch('templates.json?v=' + Date.now())).json(); } catch (e) { list = []; }
+    const box = $('schoolcards');
+    box.textContent = '';
+    $('schoolbox').hidden = !list.length;
+    for (const f of list) {
+      if (!f || typeof f.path !== 'string' || typeof f.name !== 'string') continue;
+      const card = mk('button', 'card');
+      const sheet = mk('div', 'sheetbox');
+      sheet.appendChild(mk('div', 'mini', '\u270e'));
+      card.appendChild(sheet);
+      card.appendChild(mk('b', '', f.name));
+      card.appendChild(mk('span', '', /\.pub$/i.test(f.path) ? 'Publisher file' : 'Template'));
+      card.title = `Start from "${f.name}" (a copy: the template stays as it is)`;
+      card.addEventListener('click', () => send({ cmd: 'openTemplate', path: f.path }));
+      box.appendChild(card);
+    }
+    return list.length;
+  }
   function fillNew() {
     const box = $('newcards');
     fillTemplates();
+    fillSchool();
     if (box.children.length) return;
     for (const [name, what, w, h] of NEW_SIZES) {
       const card = mk('button', 'card');
@@ -8159,6 +8181,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      fillSchool,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,

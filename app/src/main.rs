@@ -13,6 +13,7 @@ mod pdf;
 mod recent;
 mod recovery;
 mod survey;
+mod templates;
 mod testaid;
 mod wordpics;
 
@@ -289,6 +290,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         }
         "about.json" => respond("application/json; charset=utf-8", format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")).into_bytes().into(), false),
         "licences.txt" => respond("text/plain; charset=utf-8", LICENCES.as_bytes().into(), false),
+        "templates.json" => respond("application/json; charset=utf-8", templates::json().into_bytes().into(), false),
         "recent.json" => respond("application/json; charset=utf-8", recent::json().into_bytes().into(), false),
         // the fonts installed on this computer, for the font list
         "fonts.json" => respond("application/json; charset=utf-8", serde_json::to_string(openpub_core::fonts::families()).unwrap_or_else(|_| "[]".into()).into_bytes().into(), false),
@@ -391,6 +393,10 @@ fn is_opub(path: &Path) -> bool {
 /// Reads a `.pub` or `.opub` file: the document as JSON for the page, and its pictures.
 fn load(path: &Path) -> Result<(String, Vec<Image>), String> {
     let doc = if is_opub(path) { opub::read(path)? } else { openpub_core::pubfile::load(path)? };
+    // (one of the school's templates is an untitled copy: its name, and no path)
+    if templates::contains(path) {
+        return page_json(doc, &templates::name(path), None, false);
+    }
     page_json(doc, &file_name(path), Some(path), false)
 }
 
@@ -753,6 +759,7 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Loaded { path, result }) => match result {
                 Ok((json, images)) => {
+                    let template = templates::contains(&path);
                     drop_recovery(&state);
                     {
                         let mut st = state.lock().unwrap();
@@ -764,9 +771,16 @@ fn main() -> wry::Result<()> {
                         st.stamp = file_stamp(&path);
                         st.path = Some(path.clone());
                         st.dirty = false;
+                        // one of the school's templates opens as an untitled copy: Save asks for
+                        // a name and a place, and the template is never saved over
+                        if template {
+                            st.name = templates::name(&path);
+                            st.path = None;
+                            st.stamp = None;
+                        }
                     }
-                    window.set_title(&format!("{} – OpenPub", file_name(&path)));
-                    if !testing {
+                    window.set_title(&format!("{} – OpenPub", if template { templates::name(&path) } else { file_name(&path) }));
+                    if !testing && !template {
                         recent::add(&path);
                     }
                     let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.reload()");
@@ -1576,6 +1590,11 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         // only files from the recent list: the page can't name arbitrary paths
         Some("openRecent") => match msg["path"].as_str().map(PathBuf::from) {
             Some(p) if recent::contains(&p) => UserEvent::Open { path: p, asked: false },
+            _ => return,
+        },
+        // only publications of the school's template folder: the page can't name arbitrary paths
+        Some("openTemplate") => match msg["path"].as_str().map(PathBuf::from) {
+            Some(p) if templates::contains(&p) => UserEvent::Open { path: p, asked: false },
             _ => return,
         },
         Some("forgetRecent") => {

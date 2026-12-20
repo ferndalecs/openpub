@@ -9,6 +9,7 @@
                          0: only register OpenPub as an available "Open with" handler for .pub
     DESKTOPSHORTCUT=0|1  1: all-users desktop shortcut (default 0)
     INSTALLFOLDER=path   install directory (default %ProgramFiles%\OpenPub)
+    TEMPLATEFOLDER=path  the school's template folder, listed on File > New (default: none)
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
@@ -52,6 +53,8 @@
     <!-- Options. Secure = passed from the UI/client side to the elevated install. -->
     <Property Id="ASSOCIATEPUB" Value="1" Secure="yes" />
     <Property Id="DESKTOPSHORTCUT" Value="0" Secure="yes" />
+    <!-- (0.3.67) the school's template folder: written to the registry only when given -->
+    <Property Id="TEMPLATEFOLDER" Secure="yes" />
     <Property Id="INSTALLFOLDER" Secure="yes" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
@@ -64,6 +67,7 @@
              ConfigurableDirectory="INSTALLFOLDER">
       <ComponentRef Id="OpenPubExe" />
       <ComponentRef Id="AppRegistration" />
+      <ComponentRef Id="TemplateFolder" />
       <ComponentRef Id="FileTypes" />
       <ComponentRef Id="DefaultPrograms" />
       <ComponentRef Id="PubDefault" />
@@ -98,6 +102,13 @@
         <RegistryValue Key="SupportedTypes" Name=".pub" Value="" />
         <RegistryValue Key="SupportedTypes" Name=".opub" Value="" />
       </RegistryKey>
+    </Component>
+
+    <!-- ===== The school's template folder (only with TEMPLATEFOLDER="...") =====
+         File > New lists the publications in it under "From your school". A policy value of the
+         same name under HKLM\Software\Policies\OpenPub takes its place where one is set. -->
+    <Component Id="TemplateFolder" Directory="INSTALLFOLDER" Condition="TEMPLATEFOLDER">
+      <RegistryValue Root="HKLM" Key="Software\OpenPub" Name="TemplateFolder" Value="[TEMPLATEFOLDER]" Type="string" KeyPath="yes" />
     </Component>
 
     <!-- ===== ProgIDs and extensions (always written) ===== -->

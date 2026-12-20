@@ -122,6 +122,12 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
+  * **The school's template folder** (0.3.67): IT names a folder - `TEMPLATEFOLDER="..."` when
+    installing, or the policy value `TemplateFolder` under `HKLM\Software\Policies\OpenPub`,
+    which wins - and File > New lists the publications in it (`.opub` and `.pub`) under "From
+    your school". One opens as an untitled copy under the template's name: Save asks for a name
+    and a place, and the template is never saved over, however it was opened. Staff add a
+    template by saving a publication into the folder. See `installer/README.md`.
   * **Guides** (0.3.66): the margins objects snap to (1.27 cm) are drawn on every page, and a
     guide can be dragged out of a ruler - the top one gives a line across, the left one a line
     down - that objects snap to. A guide is on every page of the publication, is moved by
