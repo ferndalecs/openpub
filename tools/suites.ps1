@@ -39,7 +39,10 @@ $tests = @(
   @('app\fixtures\0.3.47.opub', 'oldfilestest', 150),
   @('samples\year7-booklet.pub', 'screentest', 240),
   @('samples\Worksheet_8.pub', 'easetest', 240),
-  @('samples\Worksheet_8.pub', 'pastetest', 300)
+  @('samples\Worksheet_8.pub', 'pastetest', 300),
+  # (cliptest2 pastes, in another window, what cliptest copied: keep them together, in this order)
+  @('samples\Worksheet_8.pub', 'cliptest', 240),
+  @('samples\year7-booklet.pub', 'cliptest2', 240)
 )
 # (not $want: a suite may use that name)
 $only = @($args)

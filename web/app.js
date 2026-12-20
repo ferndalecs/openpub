@@ -5510,10 +5510,85 @@
     if (!sel) return false;
     commitEdit();
     const list = selOrdered();
-    clip = { shapes: clone(list), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now() };
+    clip = { shapes: clone(list), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId() };
     unlinkCopies(list, clip.shapes, sel.page);
+    shareClip();
     if (cut) removeSelected();
     return true;
+  }
+
+  // ---- copying between OpenPub windows ----------------------------------------------------------
+  // What is copied stays in this window's memory, which is all a paste in the same window needs.
+  // Another window is another program running, and a publication's pictures live in its program:
+  // so the program also keeps the copy, with its pictures, in a file of its own (app/src/clip.rs),
+  // and the window that pastes asks its program whether the clipboard still holds a copy of
+  // objects from an OpenPub window (askClip) - its own, which it has, or another's, which the
+  // program reads and hands over.
+  const SHAPE_CLIP = 'application/x-openpub-shapes';
+  const newClipId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  function shareClip() {
+    if (!clip || !doc) return;
+    try {
+      send({ cmd: 'clipCopy', id: clip.id, doc: JSON.stringify({ width: doc.width, height: doc.height, pages: [{ shapes: clip.shapes }] }) });
+    } catch (e) { /* the copy still works in this window */ }
+  }
+  /** Tells the program that the copy is on the clipboard now (a moment after the copy event,
+   * when Windows has it). */
+  function markClip() {
+    const id = clip && clip.id;
+    if (id) setTimeout(() => send({ cmd: 'clipMark', id }), 150);
+  }
+  const clipAsk = { n: 0, pending: null };
+  /** Pastes the objects copied in an OpenPub window if that is what the clipboard holds - else
+   * does `otherwise`. `mark`: the id a paste brought with it, if any. */
+  function askClip(mark, otherwise) {
+    if (!doc) { otherwise(); return; }
+    if (mark && clip && clip.id === mark) { pasteClip(); return; } // (this window's own copy)
+    if (clipAsk.pending) { clearTimeout(clipAsk.pending.timer); clipAsk.pending = null; }
+    const token = ++clipAsk.n;
+    // (the program answers at once; if it never does, the paste goes ahead without it)
+    clipAsk.pending = { token, otherwise, timer: setTimeout(() => clipAnswer(token, null), 4000) };
+    send({ cmd: 'clipPaste', token, have: clip ? clip.id : '', mark: mark || '' });
+  }
+  function clipAnswer(token, res) {
+    const p = clipAsk.pending;
+    if (!p || p.token !== token) return;
+    clearTimeout(p.timer);
+    clipAsk.pending = null;
+    if (editing || !doc) return;
+    if (res && res.local && clip) pasteClip();
+    else if (res && Array.isArray(res.shapes) && res.shapes.length) pasteShapes(res);
+    else p.otherwise();
+  }
+  /** Pastes objects copied in another OpenPub window: where they were on their own page, as far
+   * as this page has room for them there (each further paste a little down and to the right). */
+  let foreign = { id: '', n: 0 };
+  function pasteShapes(res) {
+    commitEdit();
+    const page = current;
+    // (the line heights of fonts this publication hasn't met yet)
+    if (res.fonts && typeof res.fonts === 'object' && doc.fonts) for (const k in res.fonts) if (!(k in doc.fonts)) doc.fonts[k] = res.fonts[k];
+    pushUndo(page);
+    if (foreign.id !== res.id) foreign = { id: res.id, n: 0 };
+    const copies = res.shapes.map((s) => {
+      const c = clone(s);
+      reseq(c);
+      return c;
+    });
+    const b = union(copies.map(aabb));
+    const fit = (lo, size, room, by) => Math.max(0, Math.min(lo + by, room - size)) - lo;
+    const dx = fit(b.x, b.w, doc.width, 12 * foreign.n), dy = fit(b.y, b.h, doc.height, 12 * foreign.n);
+    if (dx || dy) for (const c of copies) shift(c, dx, dy);
+    foreign.n++;
+    restory(copies);
+    insertShapes(page, copies);
+    sel = { page, shape: copies[copies.length - 1], shapes: copies };
+    textSel = null;
+    cellSel = null;
+    cropMode = false;
+    rerender(page);
+    updateButtons();
+    syncToolbar();
   }
   /** Pastes the copied shapes onto the current page; they get new ids. */
   function pasteClip() {
@@ -5567,9 +5642,11 @@
     const t = e.target;
     if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT'))) { extClipTime = Date.now(); return; }
     if (clip && Date.now() - clip.time < 1000) {
-      // other programs get the text of the copied shapes
+      // other programs get the text of the copied shapes; OpenPub's windows, which copy it is
       e.clipboardData.setData('text/plain', clip.text);
+      e.clipboardData.setData(SHAPE_CLIP, clip.id);
       e.preventDefault();
+      markClip();
     }
   });
   window.addEventListener('cut', (e) => {
@@ -5577,7 +5654,9 @@
     if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT'))) { extClipTime = Date.now(); return; }
     if (clip && Date.now() - clip.time < 1000) {
       e.clipboardData.setData('text/plain', clip.text);
+      e.clipboardData.setData(SHAPE_CLIP, clip.id);
       e.preventDefault();
+      markClip();
     }
   });
   window.addEventListener('paste', (e) => {
@@ -5590,26 +5669,38 @@
     const text = cd.getData('text/plain');
     // a picture (a screenshot, a picture copied from a web page): when there's no text with it
     const pic = !text.trim() && doc && !(clip && clip.time > extClipTime) && [...(cd.files || [])].find((f) => /^image\//.test(f.type));
-    if (pic) { pastePicture(pic); return; }
     let look = null;
-    try { look = pastedLook(cd); } catch (err) { look = null; }
-    handlePaste(text || (look && look.plain) || '', look && look.styled ? look : null);
+    if (!pic) try { look = pastedLook(cd); } catch (err) { look = null; }
+    // objects copied in an OpenPub window (this one or another) come first
+    askClip(cd.getData(SHAPE_CLIP), () => {
+      if (pic) pastePicture(pic);
+      else handlePaste(text || (look && look.plain) || '', look && look.styled ? look : null);
+    });
   });
   window.addEventListener('blur', () => { extClipTime = Date.now(); });
   function pasteButton() {
     const fallback = () => handlePaste('');
-    // shapes copied here since the clipboard last changed elsewhere: no need to read it
-    if (clip && clip.time > extClipTime) { pasteClip(); return; }
-    try {
-      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(handlePaste, fallback);
-      else fallback();
-    } catch (_) {
-      fallback();
-    }
+    // objects copied in an OpenPub window come first (the program can tell: askClip)
+    askClip('', () => {
+      // shapes copied here since the clipboard last changed elsewhere: no need to read it
+      if (clip && clip.time > extClipTime) { pasteClip(); return; }
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(handlePaste, fallback);
+        else fallback();
+      } catch (_) {
+        fallback();
+      }
+    });
   }
   function copyButton(cut) {
     if (!copySel(cut)) return;
-    try { if (navigator.clipboard && clip.text) navigator.clipboard.writeText(clip.text).catch(() => {}); } catch (_) { /* not allowed */ }
+    // (a test must not change what the person at the computer has on the clipboard)
+    if (window.OPENPUB_OUT != null) return;
+    // as Ctrl+C does it: the copy event puts the words, and which copy it is, on the clipboard
+    let done = false;
+    try { done = document.execCommand('copy'); } catch (_) { done = false; }
+    if (done) return;
+    try { if (navigator.clipboard && clip.text) navigator.clipboard.writeText(clip.text).then(markClip, () => {}); } catch (_) { /* not allowed */ }
   }
 
   // ---- pages -------------------------------------------------------------------------------
@@ -7271,6 +7362,7 @@
     picturesAdded,
     imagesAdded,
     error: (msg) => showNotes([msg], 0, true),
+    clipAnswer,
     askUnsaved,
     note: (msg, ms) => showNotes([msg], ms || 6000),
     saved: (name, path) => {
@@ -7323,6 +7415,7 @@
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
+      forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,

@@ -291,7 +291,9 @@ await section('clipboard', async () => {
   const copy = S().sel.shape;
   check('copy + paste on the same page', own(P).length === n0 + 1 && copy !== A && copy.seq !== A.seq && near(copy.x, A.x + 12) && textOf(copy.text) === textOf(A.text), { seq: copy.seq, x: copy.x });
   $('paste').click();
-  check('the Paste button pastes again, offset again', near(S().sel.shape.x, A.x + 24));
+  // (since 0.3.52 the button first asks the program whether another window's copy is waiting)
+  for (let i = 0; i < 40 && own(P).length === n0 + 1; i++) await wait(50);
+  check('the Paste button pastes again, offset again', own(P).length === n0 + 2 && near(S().sel.shape.x, A.x + 24));
   // other page
   T.goTo(0);
   await wait(300);

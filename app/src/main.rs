@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assoc;
+mod clip;
 mod convert;
 mod opub;
 mod pdf;
@@ -173,6 +174,17 @@ enum UserEvent {
     /// Pictures the page made itself (the tiles of a picture border): stored, then their numbers
     /// handed back with `token`.
     AddImages { token: String, list: Vec<Vec<u8>> },
+    /// Objects were copied in the page (`doc`: a publication of one page holding them): they
+    /// are also kept for other OpenPub windows (see clip.rs).
+    ClipCopy { id: String, doc: String },
+    /// The page has put that copy on the clipboard: note the clipboard's state next to it
+    /// (`seq`, tests only: a state to note instead of the real one).
+    ClipMark { id: String, seq: Option<u32> },
+    /// The page is about to paste: is the clipboard a copy of objects from an OpenPub window?
+    /// `have`: the copy the page has itself; `mark`: the id the paste brought with it, if any.
+    ClipPaste { token: u64, have: String, mark: String },
+    /// A copy from another window has been read (or couldn't be).
+    ClipRead { token: u64, id: String, result: Result<Box<Document>, String> },
 }
 
 /// Picture files OpenPub can add.
@@ -458,6 +470,10 @@ fn main() -> wry::Result<()> {
         let mut st = state.lock().unwrap();
         st.testing = testing;
         st.test_answer = true;
+        // (objects copied for other windows more than a day ago are thrown away)
+        if let Some(d) = clip::dir(testing) {
+            clip::tidy(&d);
+        }
     }
     // Once the program's page has loaded, the window never navigates again: no reloading (F5, the
     // context menu's Refresh), which would throw away unsaved changes.
@@ -1157,6 +1173,78 @@ fn main() -> wry::Result<()> {
                 let list: Vec<serde_json::Value> = out.iter().map(|i| if *i == usize::MAX { serde_json::Value::Null } else { (*i).into() }).collect();
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.imagesAdded({}, {})", js_string(&token), serde_json::Value::Array(list)));
             }
+            Event::UserEvent(UserEvent::ClipCopy { id, doc }) => {
+                let testing = state.lock().unwrap().testing;
+                let Some(dir) = clip::dir(testing) else { return };
+                // (which copy is the current one is noted at once; its file follows)
+                clip::set_current(&dir, &id, 0);
+                let state = state.clone();
+                std::thread::spawn(move || {
+                    // only the pictures the copied objects use are taken (and only those are held while the lock is)
+                    let packed = clip::pack(&doc, &|i| state.lock().unwrap().images.get(i).cloned());
+                    if let Ok(d) = packed {
+                        let _ = clip::write(&dir, &id, &d);
+                    }
+                });
+            }
+            Event::UserEvent(UserEvent::ClipMark { id, seq }) => {
+                let testing = state.lock().unwrap().testing;
+                if let Some(dir) = clip::dir(testing) {
+                    if clip::current(&dir).is_some_and(|m| m.id == id) {
+                        clip::set_current(&dir, &id, seq.filter(|_| testing).unwrap_or_else(clip::clipboard_seq));
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::ClipPaste { token, have, mark }) => {
+                let none = |webview: &wry::WebView| {
+                    let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.clipAnswer({token}, null)"));
+                };
+                let (testing, open) = {
+                    let st = state.lock().unwrap();
+                    (st.testing, st.json.is_some())
+                };
+                let Some(dir) = clip::dir(testing).filter(|_| open) else { return none(&webview) };
+                let Some(meta) = clip::current(&dir) else { return none(&webview) };
+                // the clipboard still holds that copy: nothing has been copied anywhere since
+                // (or the paste itself carried the copy's id)
+                let still = (meta.seq != 0 && meta.seq == clip::clipboard_seq()) || (!mark.is_empty() && mark == meta.id);
+                if !still {
+                    return none(&webview);
+                }
+                if have == meta.id {
+                    // (this window's own copy: the page has it)
+                    let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.clipAnswer({token}, {{\"local\":true}})"));
+                    return;
+                }
+                let proxy = proxy.clone();
+                std::thread::spawn(move || {
+                    let result = std::panic::catch_unwind(|| clip::read(&dir, &meta.id)).unwrap_or_else(|_| Err("the copy is damaged".into())).map(Box::new);
+                    let _ = proxy.send_event(UserEvent::ClipRead { token, id: meta.id, result });
+                });
+            }
+            Event::UserEvent(UserEvent::ClipRead { token, id, result }) => {
+                let answer = match result {
+                    Ok(mut d) => {
+                        let mut st = state.lock().unwrap();
+                        if st.json.is_none() {
+                            serde_json::Value::Null
+                        } else {
+                            // the copy's pictures join this publication's, after the ones it has
+                            let offset = st.images.len();
+                            let shapes = clip::shapes_json(&d, offset);
+                            st.images.append(&mut d.images);
+                            // (how tall the lines of its fonts are, for fonts this publication hasn't met)
+                            let fonts: serde_json::Map<String, serde_json::Value> = openpub_core::fonts::used(&d)
+                                .into_iter()
+                                .filter_map(|f| openpub_core::fonts::metrics(&f).and_then(|m| serde_json::to_value(m).ok()).map(|m| (f, m)))
+                                .collect();
+                            serde_json::json!({ "id": id, "shapes": shapes, "fonts": fonts, "width": d.width, "height": d.height })
+                        }
+                    }
+                    Err(_) => serde_json::Value::Null,
+                };
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.clipAnswer({token}, {answer})"));
+            }
             Event::UserEvent(UserEvent::PastePicture(bytes)) => {
                 if state.lock().unwrap().json.is_none() {
                     return;
@@ -1386,6 +1474,20 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             }
             return;
         }
+        // objects copied in the page, for other OpenPub windows (clip.rs)
+        Some("clipCopy") => match (msg["id"].as_str().filter(|i| clip::good_id(i)), msg["doc"].as_str()) {
+            (Some(id), Some(doc)) => UserEvent::ClipCopy { id: id.to_string(), doc: doc.to_string() },
+            _ => return,
+        },
+        Some("clipMark") => match msg["id"].as_str().filter(|i| clip::good_id(i)) {
+            Some(id) => UserEvent::ClipMark { id: id.to_string(), seq: if cfg!(debug_assertions) { msg["seq"].as_u64().map(|s| s as u32) } else { None } },
+            None => return,
+        },
+        Some("clipPaste") => UserEvent::ClipPaste {
+            token: msg["token"].as_u64().unwrap_or(0),
+            have: msg["have"].as_str().filter(|i| clip::good_id(i)).unwrap_or("").to_string(),
+            mark: msg["mark"].as_str().filter(|i| clip::good_id(i)).unwrap_or("").to_string(),
+        },
         // test aids: answer "lose the changes?", open any file, report the program's state
         Some("testAnswer") if cfg!(debug_assertions) => {
             state.lock().unwrap().test_answer = msg["value"].as_bool().unwrap_or(true);
