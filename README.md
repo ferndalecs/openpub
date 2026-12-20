@@ -122,6 +122,17 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
+  * **Text styles** (0.3.65): Home > Styles lists Title, Heading, Subheading, Body and Caption,
+    each in its look. Picking one gives the paragraph the cursor is in (or every paragraph of a
+    selected box) the style's size, weight and spacing, and its name; the font and colour stay
+    the text's own unless the style has been given one. *Update the style to match this text*
+    makes the style look like the paragraph the cursor is in, and every paragraph of that style
+    in the publication follows; *No style* takes the name off and leaves the look. In a Word
+    document, Title, Heading and Subheading are Word's Title, Heading 1 and Heading 2, so
+    Word's navigation pane, contents list and screen readers see them. A publication stores
+    the styles it has changed (`styles` in `document.json`); an older OpenPub keeps the look
+    and drops the names. Not yet: styles read from Publisher files, and styles of your own
+    name.
   * From Publisher files (0.3.57): **links** on words and on objects to web and e-mail
     addresses are kept (Ctrl+click opens one, after asking; they are real links in exported
     PDFs and Word documents); **tab stops** work as in Publisher - text after a tab to a right,

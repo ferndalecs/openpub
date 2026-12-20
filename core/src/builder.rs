@@ -567,6 +567,7 @@ fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
         leader: char::from_u32(*leader).filter(|c| *c > ' ' && !c.is_control()),
     };
     Para {
+        style: None,
         align: match p.align.unwrap_or(0) {
             1 => "right",
             2 => "center",

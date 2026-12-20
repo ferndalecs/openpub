@@ -121,6 +121,18 @@ elif what == 'same':
     check('...and so is the shape filled with a pattern (two pictures in the file)', len(pngs) >= 2 and len(re.findall(r'<pic:pic\b', xml)) >= 2, pngs)
     spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
     check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
+elif what == 'styles':
+    # (tools/styletest.js) paragraphs in a style are in Word's own style of that kind
+    xml = body(files[0])
+    with zipfile.ZipFile(files[0]) as z:
+        styles = z.read('word/styles.xml').decode('utf-8')
+    paras = re.findall(r'<w:p>.*?</w:p>', xml, re.S)
+    words = lambda p: ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p))
+    by = {words(p): (re.search(r'<w:pStyle w:val="(\w+)"/>', p) or [None, None])[1] for p in paras if words(p).strip()}
+    check('a Heading is a "heading 1" paragraph in Word', by.get('Second line here') == 'Heading1', by)
+    check('...a Title a Title, and text in no style has none', by.get('Another box more') == 'Title' and by.get('First line') is None, by)
+    check('...and the styles are defined, headings with their level', all(f'w:styleId="{s}"' in styles for s in ('Title', 'Heading1', 'Heading2', 'Caption')) and '<w:outlineLvl w:val="0"/>' in styles)
+    check('...the style comes first in the paragraph\'s settings, as Word requires', all('<w:pPr><w:pStyle' in p for p in paras if '<w:pStyle' in p))
 elif what == 'compat':
     # (tools/compattest.js) what was read from a Publisher file: links, kinds of underline, leaders
     xml, same = body(files[0]), body(files[1])

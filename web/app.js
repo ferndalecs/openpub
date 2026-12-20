@@ -525,7 +525,8 @@
   }
 
   function snapshot(page) {
-    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height } : { page, json: JSON.stringify(doc.pages[page]) };
+    // (with every page go the publication's text styles: changing a style changes pages and style)
+    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}) } : { page, json: JSON.stringify(doc.pages[page]) };
   }
   /** Call before changing a page (or, with no argument, the list of pages). */
   function pushUndo(page) {
@@ -557,6 +558,7 @@
     if (e.all) {
       doc.pages = JSON.parse(e.all);
       if (e.w && e.h) { doc.width = e.w; doc.height = e.h; }
+      if (e.styles) { const st = JSON.parse(e.styles); if (Object.keys(st).length) doc.styles = st; else delete doc.styles; }
       renumberLabels();
       buildThumbs();
       relayout(true);
@@ -2440,7 +2442,8 @@
     const target = textSel || (sel && { page: sel.page });
     if (!target) return;
     const paraFn = change.para || ('align' in change ? (p) => { p.align = change.align; } : null);
-    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align');
+    const whole = !!change.wholeParas;
+    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas');
     const many = storyPagesOf(textSel ? [textSel.shape] : sel.shapes);
     if (many) pushUndo(); else pushUndo(target.page);
     const touched = [];
@@ -2455,7 +2458,7 @@
       const last = Math.min(textSel.b.p, ps.length - 1);
       for (let p = textSel.a.p; p <= last; p++) {
         if (paraFn) paraFn(ps[p], p, ps, p === textSel.a.p);
-        if (runKeys.length) applyRuns(ps[p], p === textSel.a.p ? textSel.a.o : 0, p === textSel.b.p ? textSel.b.o : 1e9, apply);
+        if (runKeys.length) applyRuns(ps[p], whole || p !== textSel.a.p ? 0 : textSel.a.o, whole || p !== textSel.b.p ? 1e9 : textSel.b.o, apply);
       }
     } else {
       const list = textSel ? [textSel.owner] : targetOwners();
@@ -4498,6 +4501,115 @@
     format({ para: (p) => { p[key] = v; } });
   }
 
+  // ---- text styles (0.3.65) ----------------------------------------------------------------
+  // A paragraph can carry a style's name (Para.style). The look itself is on its runs, as
+  // always: picking a style gives the paragraph the style's look, and changing the style
+  // ("Update the style to match this text") gives every paragraph of that name the new look.
+  // A publication stores only the styles it has changed (doc.styles); these are the rest. What
+  // a style leaves out (the font, the colour) stays as the text has it.
+  const STYLES = [
+    ['Title', { size: 28, bold: true, italic: false, after: 6 }],
+    ['Heading', { size: 18, bold: true, italic: false, after: 4 }],
+    ['Subheading', { size: 14, bold: true, italic: false, after: 2 }],
+    ['Body', { size: 11, bold: false, italic: false, after: 6 }],
+    ['Caption', { size: 9, bold: false, italic: true, after: 2 }],
+  ];
+  const styleNames = () => STYLES.map(([n]) => n);
+  /** A style's look: OpenPub's own, with what the publication changed - known things only. */
+  function styleLook(name) {
+    const own = STYLES.find(([n]) => n === name);
+    if (!own) return null;
+    const o = Object.assign({}, own[1]);
+    const d = doc && doc.styles && typeof doc.styles === 'object' ? doc.styles[name] : null;
+    if (d && typeof d === 'object') {
+      if (typeof d.font === 'string' && d.font.trim() && d.font.length <= 64) o.font = d.font;
+      if (typeof d.size === 'number' && d.size >= 1 && d.size <= 999) o.size = d.size;
+      if (typeof d.bold === 'boolean') o.bold = d.bold;
+      if (typeof d.italic === 'boolean') o.italic = d.italic;
+      if (isHex(d.color)) o.color = d.color;
+      if (['left', 'center', 'right', 'justify'].includes(d.align)) o.align = d.align;
+      if (typeof d.after === 'number' && d.after >= 0 && d.after <= 1600) o.after = d.after;
+    }
+    return o;
+  }
+  const styleRunLook = (look) => { const o = {}; for (const k of ['font', 'size', 'bold', 'italic', 'color']) if (look[k] != null) o[k] = look[k]; return o; };
+  const styleParaLook = (p, look, name) => { p.style = name; if (look.align) p.align = look.align; if (look.after != null) p.after = look.after; };
+  /** Gives the paragraphs of the selection (the one the cursor is in; all of a selected box) a style. */
+  function applyStyle(name) {
+    const look = styleLook(name);
+    if (!look || !doc || !(textSel || sel)) return false;
+    format(Object.assign(styleRunLook(look), { wholeParas: true, para: (p) => styleParaLook(p, look, name) }));
+    return true;
+  }
+  /** Takes the style's name off the selection's paragraphs (they keep their look). */
+  function clearStyle() {
+    if (!doc || !(textSel || sel)) return;
+    format({ para: (p) => { delete p.style; } });
+  }
+  /** Every body of text in the publication (text boxes, table cells, text inside groups and in lines of text). */
+  function allOwners() {
+    const out = [];
+    const inRuns = (o) => { for (const p of o.paras || []) for (const r of p.runs || []) if (r.object) for (const x of owners(r.object)) { out.push(x); inRuns(x); } };
+    for (const pg of doc.pages) for (const s of pg.shapes) for (const o of owners(s)) { out.push(o); inRuns(o); }
+    return out;
+  }
+  /**
+   * Makes the style of the paragraph the cursor is in look like that paragraph, and gives every
+   * paragraph of that style in the publication the new look. Says how many paragraphs changed
+   * (-1: there is no style to update).
+   */
+  function updateStyle() {
+    const st = currentStyle();
+    const name = st && st.para && st.para.style;
+    if (!name || !styleNames().includes(name)) return -1;
+    const look = { font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0 };
+    commitEdit();
+    pushUndo();
+    if (!doc.styles || typeof doc.styles !== 'object') doc.styles = {};
+    doc.styles[name] = look;
+    const run = styleRunLook(look);
+    let n = 0;
+    for (const o of allOwners()) {
+      for (const p of o.paras || []) {
+        if (p.style !== name) continue;
+        n++;
+        styleParaLook(p, look, name);
+        for (const r of p.runs) if (!r.object) Object.assign(r, run);
+      }
+    }
+    setDirty(true);
+    for (let i = 0; i < doc.pages.length; i++) rerender(i);
+    syncToolbar();
+    showNotes([`${name} updated: ${n} paragraph${n === 1 ? '' : 's'} in this publication now look${n === 1 ? 's' : ''} like this.`], 5000);
+    return n;
+  }
+  /** The Styles menu: each style's name in its look, the current paragraph's style marked. */
+  function fillStyles() {
+    const list = $('stylelist');
+    list.textContent = '';
+    const st = currentStyle();
+    const cur = st && st.para ? st.para.style : null;
+    for (const name of styleNames()) {
+      const look = styleLook(name);
+      const b = document.createElement('button');
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(cur === name));
+      b.dataset.style = name;
+      b.textContent = name;
+      b.title = `${name}: ${look.font ? look.font + ', ' : ''}${look.size} pt${look.bold ? ', bold' : ''}${look.italic ? ', italic' : ''}`;
+      b.style.fontSize = Math.max(11, Math.min(24, look.size * 0.9)) + 'px';
+      b.style.fontWeight = look.bold ? '700' : '400';
+      b.style.fontStyle = look.italic ? 'italic' : 'normal';
+      if (look.font) b.style.fontFamily = `"${look.font.replace(/["\\]/g, '')}", "Segoe UI", sans-serif`;
+      if (look.color) b.style.color = look.color;
+      b.addEventListener('click', () => { closeMenus(); applyStyle(name); });
+      list.appendChild(b);
+    }
+    $('styleupdate').disabled = !(cur && styleNames().includes(cur));
+    $('styleupdate').textContent = cur && styleNames().includes(cur) ? `Update ${cur} to match this text` : 'Update the style to match this text';
+    $('styleclear').disabled = !cur;
+  }
+
   /** Formatting at the start of the selection (for showing in the toolbar). */
   function currentStyle() {
     let para = null, run = null;
@@ -4698,7 +4810,7 @@
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
     const text = s || !!textSel;
-    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn'], text);
+    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
     en(['shadowbtn', 'shadowcolor', 'linkbtn', 'wrapbtn'], s);
@@ -7452,6 +7564,9 @@
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
+  $('stylebtn').addEventListener('click', fillStyles, true);
+  on('styleupdate', () => { closeMenus(); updateStyle(); });
+  on('styleclear', () => { closeMenus(); clearStyle(); });
   on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, gray: false, transparency: 0, shape_type: 75 }));
   onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
   on('picmark', toggleWatermark);
@@ -7678,7 +7793,7 @@
   on('addpagenum', insertPageNumber);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -7929,6 +8044,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,

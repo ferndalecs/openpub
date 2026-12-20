@@ -53,6 +53,11 @@ body:not(.has-doc) .ribbon { display: none; }
 #bar .pop.grid button { justify-content: center; font-size: 18px; height: 36px; padding: 0; border: 1px solid transparent; }
 #bar .pop.grid button.wide { grid-column: 1 / -1; font-size: 13px; height: 28px; }
 .pop hr { border: 0; border-top: 1px solid var(--bar-line); margin: 4px 2px; width: auto; }
+/* the Styles menu: each style's name in its own look */
+#stylelist { display: flex; flex-direction: column; min-width: 230px; max-height: 300px; overflow: auto; }
+#bar .pop #stylelist button { height: auto; min-height: 30px; padding: 4px 10px; white-space: nowrap; overflow: hidden; justify-content: flex-start; line-height: 1.15; }
+#bar .pop #stylelist button[aria-selected=true] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+#stylepop > button { border-top: 1px solid var(--bar-line) !important; border-radius: 0 !important; }
 .popfield { display: flex; align-items: center; gap: 6px; padding: 3px 8px; color: var(--ink); white-space: nowrap; }
 #bar .popfield input { width: 64px; height: 26px; margin-left: auto; padding: 0 6px; }
 kbd { font: inherit; color: var(--muted); }

@@ -9,6 +9,10 @@ pub struct Document {
     pub width: f64,
     pub height: f64,
     pub pages: Vec<Page>,
+    /// The publication's text styles where they differ from OpenPub's own (0.3.65): name ->
+    /// the look. Kept as the page wrote it (web/app.js STYLES).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub styles: std::collections::BTreeMap<String, TextStyle>,
     /// Distance between default tab stops.
     pub default_tab: f64,
     /// Vertical metrics of the fonts used (Publisher spaces lines with them).
@@ -57,6 +61,26 @@ pub fn web_address(u: &str) -> Option<&str> {
     let l = u.to_ascii_lowercase();
     let known = l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:");
     (known && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace() || "\"<>^`|\\".contains(c))).then_some(u)
+}
+
+/// The look of a text style (`Document::styles`): what is `None` is left as the text has it.
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct TextStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<f64>,
 }
 
 /// A font's ascent, descent and line gap, as fractions of the font size.
@@ -499,6 +523,11 @@ pub struct VisPiece {
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 pub struct Para {
+    /// The paragraph's style (0.3.65): one of `Document::styles` by name. The look itself is
+    /// on the paragraph's runs as always; the name says which text follows when the style is
+    /// changed, and makes headings real headings in a Word document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
     /// "left", "center", "right", "justify"
     pub align: String,
     pub left: f64,
