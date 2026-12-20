@@ -15,6 +15,7 @@
 .op-text { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
 .op-flow { flex: none; width: 100%; }
 .op-text.op-whole { overflow: visible; overflow-x: clip; }
+.op-turn { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .op-flow.op-cut { height: var(--op-cut); overflow: visible; overflow-y: clip; }
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .op-para span { font-kerning: normal; }
@@ -1681,9 +1682,23 @@
     }
   }
 
+  /**
+   * Text turned on its side (0.3.60; Publisher's "text direction", TextBody.rotate 90 or 270):
+   * the text is set out in a box as wide as the frame is tall and as tall as it is wide, and
+   * that box is turned a quarter turn in the frame - to the right, the lines run down the frame
+   * and follow each other from right to left (measured with tools/makeprobe10.ps1). The turn is
+   * only put on once the text is laid out (turnText: tab stops and the lines that fit are
+   * measured on the box upright).
+   */
+  const turnOf = (body, frame) => (frame && body && (body.rotate === 90 || body.rotate === 270) ? body.rotate : 0);
+  function turnText(root) {
+    for (const t of root.querySelectorAll('.op-turn')) if (t.opTurn) t.style.transform = t.opTurn;
+  }
+
   function renderTextBody(body, ctx, frame, area) {
     const box = el('div', 'op-text');
     const owner = body;
+    const turned = turnOf(body, frame);
     let m = body.margins;
     // text keeps clear of the outline: all of it when it's drawn inside the edge, half otherwise
     const lw = frame && frame.line ? (frame.line.inset && insetShape(frame) ? frame.line.width : frame.line.width / 2) : 0;
@@ -1693,6 +1708,13 @@
     if (lw || inner.some((v) => v)) {
       m = m.map((v, i) => v + lw + Math.max(0, inner[i]));
       body = Object.assign({}, body, { margins: m });
+    }
+    // (the margins stay with the frame's sides: turned to the right, the text's left is the
+    // frame's top, its top the frame's right...)
+    if (turned) {
+      m = turned === 90 ? [m[1], m[2], m[3], m[0]] : [m[3], m[0], m[1], m[2]];
+      body = Object.assign({}, body, { margins: m });
+      frame = Object.assign(Object.create(Object.getPrototypeOf(frame)), frame, { w: frame.h, h: frame.w, opTurnedFrom: frame });
     }
     box.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
     box.style.justifyContent = body.valign === 'middle' ? 'center' : body.valign === 'bottom' ? 'flex-end' : 'flex-start';
@@ -1724,7 +1746,8 @@
       flow.opCols = cols; // { n, w, gap, h }
       box.style.justifyContent = 'flex-start';
     }
-    const wraps = frame && ctx.wraps ? ctx.wraps.get(frame) : null;
+    // (turned text doesn't make way for other objects)
+    const wraps = frame && ctx.wraps && !turned ? ctx.wraps.get(frame) : null;
     if (wraps && wraps.length) addWrap(flow, Object.assign({}, body, { wrap: wraps }), frame);
     if (flow.opWrap && ctx.wrapFlows) {
       ctx.wrapFlows.push(flow);
@@ -1734,6 +1757,15 @@
       }
     }
     box.appendChild(flow);
+    if (turned) {
+      // (frame.w and frame.h are the turned box's here: the frame's height and width)
+      const turn = el('div', 'op-turn');
+      turn.style.width = pt(frame.w);
+      turn.style.height = pt(frame.h);
+      turn.opTurn = turned === 90 ? `translateX(${pt(frame.h)}) rotate(90deg)` : `translateY(${pt(frame.w)}) rotate(-90deg)`;
+      turn.appendChild(box);
+      return turn;
+    }
     return box;
   }
 
@@ -2112,6 +2144,22 @@
       if (shape.brightness) fl.push(`brightness(${Math.max(0, 1 + shape.brightness / 100)})`);
       if (shape.contrast) fl.push(`contrast(${Math.max(0, 1 + shape.contrast / 100)})`);
       if (shape.gray) fl.push('grayscale(1)');
+      // ...and in Publisher (0.3.60, model.rs Shape::lum_contrast): one straight line for every
+      // colour value, which CSS's own brightness() isn't - an SVG filter, in the picture's own
+      // colour space
+      const lc = shape.lum_contrast > 0 ? Math.min(100, shape.lum_contrast) : 1, lb = Math.max(-0.5, Math.min(0.5, +shape.lum_bright || 0));
+      if (Math.abs(lc - 1) > 0.0005 || Math.abs(lb) > 0.0005) {
+        const id = 'opl' + (++gradId);
+        const defs = svgEl('svg', { class: 'op-svg', width: 0, height: 0 });
+        const f = svgEl('filter', { id, 'color-interpolation-filters': 'sRGB', x: 0, y: 0, width: 1, height: 1 });
+        const ct = svgEl('feComponentTransfer', {});
+        const lin = { type: 'linear', slope: lc.toFixed(4), intercept: ((1 - lc) / 2 + (1 + lc) * lb).toFixed(4) };
+        for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) ct.appendChild(svgEl(ch, lin));
+        f.appendChild(ct);
+        defs.appendChild(f);
+        d.appendChild(defs);
+        fl.unshift(`url(#${id})`);
+      }
       if (fl.length) img.style.filter = fl.join(' ');
       // a see-through picture (a watermark behind text)
       if (shape.transparency > 0) img.style.opacity = String(1 - Math.min(0.95, shape.transparency));
@@ -2747,6 +2795,9 @@
       const shapeEl = box.closest('.op-shape');
       const turn = shapeEl && shapeEl.style.transform;
       if (turn) shapeEl.style.transform = 'none';
+      // (and so is turned text in a box)
+      const holder = box.parentElement && box.parentElement.classList.contains('op-turn') ? box.parentElement : null;
+      if (holder) holder.style.transform = 'none';
       // the first line always shows; later ones must fit (lineFits)
       flow.classList.remove('op-cut');
       const fc = fitContext(box, flow);
@@ -2763,6 +2814,7 @@
       const cut = cutLines(box, flow, fc);
       box.opOverflow = cut || textCutOff(box, flow, fc);
       if (turn) shapeEl.style.transform = turn;
+      if (holder && holder.opTurn) holder.style.transform = holder.opTurn;
     }
   }
 
@@ -3073,8 +3125,9 @@
           const frame = el('div');
           frame.style.cssText = `position:absolute;left:0;top:0;width:${pt(shape.w)};height:${pt(shape.h)}`;
           const geo = geometryOf(shape);
-          const box = renderTextBody(body, tctx, shape, geo.text);
-          frame.appendChild(box);
+          const made = renderTextBody(body, tctx, shape, geo.text);
+          const box = made.classList.contains('op-turn') ? made.firstElementChild : made;
+          frame.appendChild(made);
           host.appendChild(frame);
           layoutTabs(tctx);
           snapWraps(tctx.wrapFlows, 96 / 72);
@@ -3259,6 +3312,7 @@
       snapWraps(ctx.wrapFlows, ctx.pxPerPt());
       ctx.wrapFlows.length = 0;
       hideOverflow(pg);
+      turnText(pg);
       for (const f of ctx.after) f();
       ctx.after.length = 0;
     };

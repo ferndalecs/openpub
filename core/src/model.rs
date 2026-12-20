@@ -18,8 +18,7 @@ pub struct Document {
     pub images: Vec<Image>,
     pub notes: Vec<String>,
     /// What the Publisher file holds that OpenPub doesn't draw as Publisher does, and on how
-    /// many objects: "picture" (a kind of picture it can't draw), "picture_look" (made
-    /// lighter, darker or more contrasty in Publisher), "text_turned" (text on its side), "wordart_plain" and
+    /// many objects: "picture" (a kind of picture it can't draw), "wordart_plain" and
     /// "wordart_near" (WordArt shapes drawn straight, or as a similar shape), "shape_3d",
     /// "shadow_kind" (drawn as a plain offset shadow), "object" (an embedded chart, sheet...: shown as its picture),
     /// "link" (a link to another page or to a file: web and e-mail addresses are kept). Listed
@@ -46,7 +45,9 @@ pub struct Document {
 ///   2  (0.3.51) highlighting and links on words (`Run::highlight`, `Run::link`)
 ///   3  (0.3.53) see-through pictures (`Shape::transparency`)
 ///   4  (0.3.57) kinds of underline (`Run::underline_style`)
-pub const OPUB_FORMAT: u32 = 4;
+///   5  (0.3.60) pictures made lighter, darker or stronger in Publisher (`Shape::lum_contrast`,
+///      `Shape::lum_bright`)
+pub const OPUB_FORMAT: u32 = 5;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -123,6 +124,14 @@ pub struct Shape {
     pub contrast: f64,
     #[serde(skip_serializing_if = "is_false")]
     pub gray: bool,
+    /// A picture's contrast and brightness as set in Publisher (0.3.60): every colour value v
+    /// (0 to 1) is drawn as `c * v + (1 - c) / 2 + (1 + c) * b`, with c = `lum_contrast` (0: not
+    /// set, that is 1) and b = `lum_bright` (-0.5 to 0.5). A watermark ("washout") is c 0.3,
+    /// b 0.35. Measured on Publisher's own picture of tools/makeprobe10.ps1's page 4.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lum_contrast: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lum_bright: f64,
     /// How see-through a picture is: 0 (solid) to 0.95; 0.8 makes a watermark (0.3.53).
     #[serde(skip_serializing_if = "is_zero")]
     pub transparency: f64,

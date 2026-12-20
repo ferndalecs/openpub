@@ -2854,7 +2854,7 @@
   function setPicture(change) {
     editShapes((s) => {
       if (s.image == null) return;
-      for (const k of ['brightness', 'contrast']) if (k in change) { if (change[k]) s[k] = change[k]; else delete s[k]; }
+      for (const k of ['brightness', 'contrast', 'lum_contrast', 'lum_bright']) if (k in change) { if (change[k]) s[k] = change[k]; else delete s[k]; }
       if ('gray' in change) { if (change.gray) s.gray = true; else delete s.gray; }
       if ('transparency' in change) {
         const t = Math.max(0, Math.min(0.95, +change.transparency || 0));
@@ -3491,6 +3491,8 @@
     const el = shapeEl(page, sh);
     const flow = el && el.querySelector('.op-flow');
     if (!flow) return null;
+    // (text turned on its side has no bottom to grow the box to)
+    if (el.querySelector(':scope > .op-turn')) return null;
     // (measured unturned)
     const turn = el.style.transform;
     if (turn) el.style.transform = 'none';
@@ -7431,7 +7433,7 @@
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
-  on('picreset', () => setPicture({ brightness: 0, contrast: 0, gray: false, transparency: 0, shape_type: 75 }));
+  on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, gray: false, transparency: 0, shape_type: 75 }));
   onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
   on('picmark', toggleWatermark);
   on('picfit', () => fitPicture('fit'));

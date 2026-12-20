@@ -6,7 +6,9 @@
 //   - text after a tab is right-aligned, centred or lined up on its decimal point at the stop,
 //     and the stop's leader - dots, dashes, a line - fills the gap (page 2);
 //   - links on words and on objects are read, and nothing is listed as lost for them (page 4);
-//   - editing text keeps a leader and a kind of underline.
+//   - editing text keeps a leader and a kind of underline;
+//   - text turned on its side in a box is drawn turned, and can be typed in (page 3, 0.3.60);
+//   - pictures made lighter, darker or stronger in Publisher are drawn so (page 4, 0.3.60).
 // Saves out/compat.docx, out/compat-same.docx and out/compat.pdf, which the runner looks into
 // (tools/docx-inside.py compat, tools/pdflinks.py). Prints OK / FAIL lines and a SUMMARY line.
 const T = OpenPubApp.test;
@@ -119,9 +121,67 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     T.undo();
     await wait(300);
 
-    // ---- page 4: links
+    // ---- page 3: text turned on its side
+    T.goTo(2);
+    await wait(600);
+    const turnedBox = find(2, 'Orientation 2'), upright = find(2, 'Orientation 1');
+    check('text turned on its side is read as turned', turnedBox.text.rotate === 90 && !upright.text.rotate, [turnedBox.text.rotate, upright.text.rotate]);
+    const wordBox = (page, s, word) => {
+      const flow = flowOf(page, s);
+      // (the text may hold optional hyphens: the word is looked for without them)
+      const bare = (t) => t.replace(/\u00ad/g, '');
+      const sp = [...flow.querySelectorAll('span')].find((x) => x.firstChild && x.firstChild.nodeType === 3 && bare(x.textContent).includes(word));
+      const data = sp.firstChild.data, at = bare(data).indexOf(word);
+      const pos = (n) => { let i = 0; for (let seen = 0; i < data.length && seen < n; i++) if (data[i] !== '\u00ad') seen++; return i; };
+      const range = document.createRange();
+      range.setStart(sp.firstChild, pos(at)); range.setEnd(sp.firstChild, pos(at + word.length));
+      const rc = range.getBoundingClientRect(), fr = T.shapeEl(page, s).getBoundingClientRect();
+      return { x0: (rc.left - fr.left) / k(), x1: (rc.right - fr.left) / k(), y0: (rc.top - fr.top) / k(), y1: (rc.bottom - fr.top) / k() };
+    };
+    const w1 = wordBox(2, turnedBox, 'Orientation'), w2 = wordBox(2, turnedBox, 'than');
+    check('...and drawn running down its box, from the top', w1.y1 - w1.y0 > 3 * (w1.x1 - w1.x0) && w1.y0 < 12 && w1.y0 >= 0, w1);
+    check('...its first line on the right, the next to its left', w1.x1 > turnedBox.w - 8 && w1.x1 <= turnedBox.w && w2.x1 < w1.x0 + 1 && w2.y0 < 12, [w1, w2, turnedBox.w]);
+    const up = wordBox(2, upright, 'Orientation');
+    check('...while a box that isn\'t turned is as before', up.x1 - up.x0 > 3 * (up.y1 - up.y0) && up.y0 < 12, up);
+    const side = find(2, 'SIDE TITLE'), sw = wordBox(2, side, 'SIDE TITLE');
+    check('a turned heading fits on one line down its shape', sw.y1 - sw.y0 > 100 && sw.x1 - sw.x0 < 40 && sw.x0 >= 0 && sw.x1 <= side.w + 0.5, sw);
+    const mid = find(2, 'Turned and centred'), mw = wordBox(2, mid, 'Turned');
+    check('turned text in the middle of its box is in the middle across it', Math.abs((mw.x0 + wordBox(2, mid, 'middle').x1) / 2 - mid.w / 2) < 6, [mw, mid.w]);
+    check('no text is listed as shown the wrong way up, and no picture as unchanged', !(doc.losses && (doc.losses.text_turned || doc.losses.picture_look)), doc.losses);
+    // typing in a turned box
+    T.startEdit(2, side, flowOf(2, side), null, { a: { p: 0, o: 1e9 }, b: { p: 0, o: 1e9 } });
+    await wait(300);
+    document.execCommand('insertText', false, 'S');
+    await wait(200);
+    T.commitEdit();
+    await wait(400);
+    const side2 = T.doc().pages[2].shapes.find((s) => textOf(s).startsWith('SIDE TITLE'));
+    const sw2 = wordBox(2, side2, 'SIDE TITLES');
+    check('typing in a turned box adds to its text, which stays turned', textOf(side2).startsWith('SIDE TITLES') && side2.text.rotate === 90 && sw2.y1 - sw2.y0 > sw.y1 - sw.y0 + 5 && sw2.x1 - sw2.x0 < 40, [textOf(side2), sw2]);
+    T.undo();
+    await wait(300);
+
+    // ---- page 4: pictures made lighter, darker or stronger in Publisher
     T.goTo(3);
-    await wait(500);
+    await wait(700);
+    const pics = doc.pages[3].shapes.filter((s) => s.kind === 'picture').sort((a, b) => a.y - b.y || a.x - b.x).slice(1); // (the first is the linked one)
+    const looks = pics.map((s) => [Math.round((s.lum_contrast || 0) * 100) / 100, Math.round((s.lum_bright || 0) * 100) / 100]);
+    check('a picture\'s contrast and brightness are read from the Publisher file', JSON.stringify(looks) === JSON.stringify([[0, 0], [0.3, 0.35], [0, 0], [0, 0], [0, 0.2], [0, -0.2], [2.5, 0], [0.4, 0], [0.3, 0.35], [0, 0], [0, 0]]), looks);
+    // what is drawn: the picture's colours through the filter, read back from a canvas
+    const drawn = async (s) => {
+      const img = T.shapeEl(3, s).querySelector('img');
+      const f = (getComputedStyle(img).filter.match(/url\("?#([^")]+)"?\)/) || [])[1];
+      const fe = f && document.getElementById(f).querySelector('feFuncR');
+      return fe ? [parseFloat(fe.getAttribute('slope')), parseFloat(fe.getAttribute('intercept'))] : null;
+    };
+    const wm = await drawn(pics[1]), dark = await drawn(pics[5]), strong = await drawn(pics[6]), plain = await drawn(pics[0]);
+    // (Publisher's own picture of this page: black becomes 205 of 255 in the watermark, white 153 in the darker one)
+    check('a watermark is drawn as Publisher draws it (black comes out light grey)', !!wm && near(wm[0], 0.3, 0.001) && near(wm[1] * 255, 205, 1.5), wm);
+    check('...a darker picture darker, a stronger one stronger', !!dark && near(dark[0], 1, 0.001) && near((dark[0] + dark[1]) * 255, 153, 1.5) && !!strong && near(strong[0], 2.5, 0.001) && near(strong[0] * 140 / 255 + strong[1], 158 / 255, 0.01), [dark, strong]);
+    check('...and a picture left alone has no filter', plain === null);
+
+    // ---- page 4: links
+    await wait(100);
     const runs = (start) => find(3, start).text.paras[0].runs;
     const linked = runs('Some words').filter((r) => r.link);
     check('a link on words is read from the Publisher file', linked.length === 1 && linked[0].text === 'a link' && linked[0].link === 'https://www.example.org/words', runs('Some words').map((r) => [r.text, r.link]));

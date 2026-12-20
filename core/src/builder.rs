@@ -1227,6 +1227,18 @@ impl<'a> Conv<'a> {
         if is_text_box && sh.text.is_none() && sh.fill.is_none() && sh.line.is_none() {
             return; // an empty, invisible frame
         }
+        // a picture's contrast (1.0 = as it is) and brightness (-0.5 to 0.5), both in 65536ths.
+        // (Not the "grey" and "black and white" flags of 0x13f: the Year 7 booklet's photos have
+        // the grey one set and Publisher shows them in colour, as it does tools/makeprobe10.ps1's.)
+        if sh.image.is_some() {
+            let c = s.props.get(&0x108).map(|v| *v as f64 / 65536.0).filter(|c| (0.0..=100.0).contains(c) && (*c - 1.0).abs() > 0.001);
+            let b = s.props.get(&0x109).map(|v| *v as i32 as f64 / 65536.0).filter(|b| b.abs() <= 0.5 && b.abs() > 0.001);
+            if c.is_some() || b.is_some() {
+                // (a contrast of exactly 0 can't be told from "not set": the least there is)
+                sh.lum_contrast = c.map(|c| c.max(0.001)).unwrap_or(0.0);
+                sh.lum_bright = b.unwrap_or(0.0);
+            }
+        }
         // a web or e-mail address the object links to
         if sh.link.is_none() {
             sh.link = s.complex.get(&0x382).and_then(|b| hlink_address(b));
@@ -1244,14 +1256,6 @@ impl<'a> Conv<'a> {
         let mut lost = Vec::new();
         if s.props.get(&0x104).is_some_and(|pib| *pib != 0) && sh.image.is_none() {
             lost.push("picture");
-        }
-        // contrast (1.0 = as it is) or brightness. (Not the "grey" and "black and white" flags of
-        // 0x13f: the Year 7 booklet's photos have the grey one set and Publisher shows them in colour.)
-        if sh.image.is_some() && (s.props.get(&0x108).is_some_and(|v| *v != 0x1_0000) || s.props.get(&0x109).is_some_and(|v| *v != 0)) {
-            lost.push("picture_look");
-        }
-        if sh.text.as_ref().is_some_and(|t| t.rotate != 0.0) {
-            lost.push("text_turned");
         }
         if sh.wordart.is_some() {
             match s.shape_type {

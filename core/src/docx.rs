@@ -1022,6 +1022,9 @@ impl<'a> Exporter<'a> {
                 if s.brightness != 0.0 || s.contrast != 0.0 {
                     let k = |v: f64| (v.clamp(-100.0, 100.0) * 1000.0).round() as i32;
                     let _ = write!(fx, "<a:lum bright=\"{}\" contrast=\"{}\"/>", k(s.brightness), k(s.contrast));
+                } else if s.lum_contrast > 0.0 || s.lum_bright != 0.0 {
+                    let (bright, contrast) = lum_percent(s.lum_contrast, s.lum_bright);
+                    let _ = write!(fx, "<a:lum bright=\"{bright}\" contrast=\"{contrast}\"/>");
                 }
                 fx.insert_str(0, &alpha_xml(s.transparency));
                 fx
@@ -2279,6 +2282,18 @@ fn alpha_xml(transparency: f64) -> String {
 }
 
 /// A link's address if it is a web or e-mail address that can go in a document (else None).
+/// A picture's contrast and brightness as Publisher stores them (`Shape::lum_contrast`,
+/// `Shape::lum_bright`) in Word's terms, thousandths of a per cent from -100% to 100%: Office's
+/// own two scales for the same settings (a watermark is contrast 0.3 and brightness 0.35 in a
+/// Publisher file, and -70% and 70% in a Word one).
+fn lum_percent(c: f64, b: f64) -> (i32, i32) {
+    let c = if c > 0.0 { c } else { 1.0 };
+    let contrast = if c <= 1.0 { c - 1.0 } else { 1.0 - 1.0 / c };
+    // (to a tenth of a per cent: the file's numbers are 65536ths, 0.35 is stored as 0.350006)
+    let k = |v: f64| (v.clamp(-1.0, 1.0) * 1000.0).round() as i32 * 100;
+    (k(2.0 * b), k(contrast))
+}
+
 fn web_link(u: &str) -> Option<&str> {
     let u = u.trim();
     let l = u.to_ascii_lowercase();
@@ -3031,7 +3046,7 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, over_white, rpr, rpr_spaced, web_link};
+    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, lum_percent, over_white, rpr, rpr_spaced, web_link};
     use crate::model::{AsPicture, Document, ExactText, Image, Page, Para, Shape, TextBody, VisLine, VisPiece};
     use std::io::Read as _;
 
@@ -3166,6 +3181,16 @@ mod tests {
         assert_eq!(alpha_xml(f64::NAN), "");
     }
     use crate::model::Run;
+
+    #[test]
+    fn publisher_picture_looks_in_words_terms() {
+        // a watermark: Publisher's 0.3 and 0.35 are Word's -70% and 70%
+        assert_eq!(lum_percent(0.3, 0.35), (70_000, -70_000));
+        // brighter only; more contrast (2.5 is 60%); nothing wild from wild numbers
+        assert_eq!(lum_percent(0.0, 0.2), (40_000, 0));
+        assert_eq!(lum_percent(2.5, 0.0), (0, 60_000));
+        assert_eq!(lum_percent(1e9, -9.0), (-100_000, 100_000));
+    }
 
     #[test]
     fn links_and_highlight() {

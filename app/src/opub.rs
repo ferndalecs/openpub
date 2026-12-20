@@ -38,7 +38,17 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
-    let needed = if underlines(doc) {
+    // (format 5) a picture's look from Publisher: `lum_contrast` or `lum_bright` on an object
+    fn lum(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(lum),
+            serde_json::Value::Object(o) => ["lum_contrast", "lum_bright"].iter().any(|k| o.get(*k).and_then(|t| t.as_f64()).is_some_and(|t| t != 0.0)) || o.values().any(lum),
+            _ => false,
+        }
+    }
+    let needed = if lum(doc) {
+        5
+    } else if underlines(doc) {
         4
     } else if see_through(doc) {
         3
@@ -288,6 +298,13 @@ mod tests {
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.newer.clone()), (4, None));
         assert_eq!(back.pages[0].shapes[0].text.as_ref().unwrap().paras[0].runs[0].underline_style.as_deref(), Some("wave"));
+        // a picture made lighter in Publisher is format 5
+        let mut washed = doc_with_wordart(136);
+        washed.pages[0].shapes[0].lum_contrast = 0.3;
+        washed.pages[0].shapes[0].lum_bright = 0.35;
+        write(&washed, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.newer.clone(), back.pages[0].shapes[0].lum_contrast, back.pages[0].shapes[0].lum_bright), (5, None, 0.3, 0.35));
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

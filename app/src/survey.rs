@@ -77,10 +77,8 @@ pub struct Row {
 }
 
 /// The kinds of `Document::losses`, in the order of the report's columns, with their headings.
-const LOSSES: [(&str, &str, &str); 9] = [
+const LOSSES: [(&str, &str, &str); 7] = [
     ("picture", "pictures not drawn", "Pictures of a kind OpenPub can't draw"),
-    ("picture_look", "pictures lighter/darker in Publisher", "Pictures made lighter, darker or stronger in Publisher"),
-    ("text_turned", "text on its side", "Text turned on its side"),
     ("wordart_plain", "WordArt drawn straight", "WordArt in a shape OpenPub draws straight"),
     ("wordart_near", "WordArt in a similar shape", "WordArt drawn in a similar shape"),
     ("shape_3d", "3-D shapes", "3-D effects on shapes"),
@@ -331,12 +329,12 @@ mod tests {
     #[test]
     fn totals() {
         let mut a = Row { file: "a.pub".into(), pages: 2, missing_fonts: vec!["Gecko".into(), "Aharoni".into()], ..Default::default() };
-        a.losses.insert("text_turned".into(), 3);
+        a.losses.insert("wordart_plain".into(), 3);
         let b = Row { file: "b.pub".into(), pages: 5, missing_fonts: vec!["Aharoni".into()], ..Default::default() };
         let c = Row { file: "c.pub".into(), problem: Some("the file is damaged".into()), ..Default::default() };
         let s = summary(&[a, b, c], 0);
         assert!(s.contains("Pages in all:              7"), "{s}");
-        let turned = s.lines().find(|l| l.contains("Text turned on its side")).unwrap();
+        let turned = s.lines().find(|l| l.contains("WordArt in a shape OpenPub draws straight")).unwrap();
         assert!(turned.trim_end().ends_with("1         3"), "{turned}");
         let (aharoni, gecko) = (s.find("  Aharoni").unwrap(), s.find("  Gecko").unwrap());
         assert!(aharoni < gecko, "the font missing from most files comes first");

@@ -143,6 +143,8 @@ elif what == 'compat':
         check('...and so are the linked shape and picture', 'https://www.example.org/shape' in rels and 'https://www.example.org/picture' in rels, re.findall(r'Target="((?:https?|mailto):[^"]*)"', rels))
         kinds = set(re.findall(r'<w:u w:val="(\w+)"/>', doc))
         check('...the kinds of underline are Word\'s own', {'single', 'words', 'double', 'dotted', 'thick', 'dash', 'dotDash', 'dotDotDash', 'wave', 'wavyHeavy', 'dottedHeavy', 'dashedHeavy', 'dashDotHeavy', 'dashDotDotHeavy', 'dashLong', 'dashLongHeavy', 'wavyDouble'} <= kinds, sorted(kinds))
+        lums = re.findall(r'<a:lum bright="(-?\d+)" contrast="(-?\d+)"/>', doc)
+        check('...and a watermark made in Publisher is one in Word (70% brighter, 70% less contrast)', ('70000', '-70000') in lums and ('40000', '0') in lums and ('0', '60000') in lums, lums)
     leaders = re.findall(r'<w:tab w:val="(\w+)" w:leader="(\w+)" w:pos="(\d+)"/>', xml)
     check('the document to edit: tab stops have their leaders (dots, dashes, a line)', {('right', 'dot', '9200'), ('right', 'hyphen', '9200'), ('right', 'underscore', '9200'), ('center', 'dot', '6000'), ('decimal', 'dot', '6000'), ('left', 'dot', '6000')} <= set(leaders), sorted(set(leaders)))
     paras = re.findall(r'<w:p>.*?</w:p>', same, re.S)
