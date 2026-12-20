@@ -440,8 +440,10 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     button and pour as arches, and the deflate-inflate shapes (made for two or three lines) as
     one small line where Publisher puts it (stop and the chevrons are drawn since 0.3.62,
     `tools/makeprobe11.ps1`); objects from other
-    programs (an Excel chart) are shown as their picture; links to another page of the
-    publication or to a file aren't kept (links to web and e-mail addresses are, 0.3.57).
+    programs (an Excel chart) are shown as their picture; links to a file aren't kept (links
+    to web and e-mail addresses are, 0.3.57; links on words to another page of the publication
+    since 0.3.64 - Ctrl+click goes to the page, and in a PDF they are links inside it; the Word
+    exports leave them out; such a link on an object is still not kept).
     System colours (Windows' own "window text" and the like) come out black.
   * Text turned on its side in a text box or shape (0.3.60, Publisher's "text direction") is
     drawn turned, as in Publisher (`tools/makeprobe10.ps1`, page 3), and can be typed in. Such

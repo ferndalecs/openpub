@@ -238,7 +238,7 @@
     }
     // linked words (0.3.51): Ctrl+click opens the address; printing makes them real links (app.js)
     const link = runLink(run);
-    if (link) { span.opLink = link; span.title = 'Ctrl+click to open ' + link; }
+    if (link) { span.opLink = link; span.title = /^page:/.test(link) ? 'Ctrl+click to go to the page this links to' : 'Ctrl+click to open ' + link; }
     const em = lineEm(run.font, run.bold, run.italic);
     const lh = para.spacing_exact ? para.spacing : para.spacing * em * run.size;
     s.lineHeight = pt(lh);
@@ -364,7 +364,8 @@
     return list.some((l) => String(l || '').toLowerCase().split('-')[0] === p);
   }
   /** A run's link when it is a web or e-mail address (the only kinds that are followed). */
-  const runLink = (run) => (typeof run.link === 'string' && /^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) && run.link.length <= 2000 ? run.link : null);
+  // (a web or e-mail address - or "page:<id>", another page of the publication: 0.3.64)
+  const runLink = (run) => (typeof run.link === 'string' && (/^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) || /^page:\d{1,9}$/.test(run.link)) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
     return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
   }

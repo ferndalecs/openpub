@@ -1026,11 +1026,17 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             if !matches!(t.kind, 1 | 3 | 4) {
                 continue;
             }
+            // (to another page: the string is one character, the page's number in the file -
+            // whether there is such a page is seen when the pages are built)
+            let page = t.text.as_deref().filter(|_| t.kind == 3).and_then(|a| {
+                let mut c = a.chars();
+                c.next().filter(|_| c.next().is_none()).map(|c| format!("page:{}", c as u32))
+            });
             let address = t.text.as_deref().filter(|_| t.kind != 3).map(|a| match crate::model::web_address(a) {
                 None if t.kind == 4 => format!("mailto:{}", a.trim()),
                 _ => a.to_string(),
             });
-            let Some(address) = address.as_deref().and_then(crate::model::web_address) else {
+            let Some(address) = page.as_deref().or_else(|| address.as_deref().and_then(crate::model::web_address)) else {
                 other_links += 1;
                 continue;
             };

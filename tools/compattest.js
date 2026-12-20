@@ -193,6 +193,34 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     const sp = [...flowOf(3, find(3, 'Some words')).querySelectorAll('span')].find((x) => x.textContent === 'a link');
     check('the linked words say where they go', !!sp && /example\.org\/words/.test(sp.title), sp && sp.title);
 
+    // ---- a link to another page of the publication (0.3.64): Ctrl+click goes there, and in a
+    // printout (a PDF) it is a link to that page
+    const ids = doc.pages.map((p) => p.id);
+    check('the pages keep their numbers from the Publisher file', ids.every((id) => id > 0) && new Set(ids).size === 4, ids);
+    T.goTo(1);
+    await wait(400);
+    const from = find(1, 'Leader 0');
+    T.select(1, from);
+    T.format({ link: 'page:' + ids[3] });
+    await wait(400);
+    const linkSpan = [...flowOf(1, T.doc().pages[1].shapes.find((s) => textOf(s).startsWith('Leader 0'))).querySelectorAll('span')].find((x) => x.opLink);
+    check('words can link to another page', !!linkSpan && linkSpan.opLink === 'page:' + ids[3] && /go to the page/.test(linkSpan.title), linkSpan && [linkSpan.opLink, linkSpan.title]);
+    if (linkSpan) {
+      const rc = linkSpan.getBoundingClientRect();
+      linkSpan.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, ctrlKey: true, button: 0, pointerId: 3, clientX: rc.left + 3, clientY: rc.top + 3 }));
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, ctrlKey: true, button: 0, pointerId: 3 }));
+      await wait(500);
+      check('...Ctrl+click goes to that page', T.state().current === 3, T.state().current);
+      await T.preparePrintPictures();
+      await wait(300);
+      const a = [...document.querySelectorAll('.op-flow a.op-printlink')].find((x) => /^#op-sheet-/.test(x.getAttribute('href')));
+      check('...and in a printout it is a link to the page', !!a && a.getAttribute('href') === '#op-sheet-' + ids[3] && !!document.getElementById('op-sheet-' + ids[3]), a && a.getAttribute('href'));
+      T.printRestore();
+      await wait(400);
+    }
+    T.undo();
+    await wait(300);
+
     // ---- two pages side by side (0.3.61): as Publisher pairs them - 1 | 2 3 | 4 - a page on
     // its own in the middle, a pair as one spread with one shadow
     const spread = $('spread');

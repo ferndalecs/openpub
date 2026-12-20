@@ -1062,7 +1062,15 @@
     const hd = e.target.classList.contains('h') && e.target.dataset.h;
     if (hd && sel) { e.preventDefault(); startHandle(e, hd); return; }
     const wordLink = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.button === 0 ? linkAt(e.target) : null;
-    if (wordLink) { e.preventDefault(); send({ cmd: 'openLink', url: wordLink }); return; }
+    if (wordLink) {
+      e.preventDefault();
+      // (a link to another page of the publication goes there; an address is the program's to open)
+      const to = pageOfLink(wordLink);
+      if (to >= 0) goTo(to);
+      else if (!/^page:/.test(wordLink)) send({ cmd: 'openLink', url: wordLink });
+      else showNotes(['The page this links to is no longer in the publication.'], 5000);
+      return;
+    }
     if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
     const shape = topShape(e.target, sheetEl);
     if (current !== page) setCurrent(page, true);
@@ -2590,6 +2598,11 @@
       const at = stops.indexOf(document.activeElement);
       stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
     } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+  /** The page a link "page:<id>" goes to (its place among the pages now), or -1. */
+  function pageOfLink(link) {
+    const m = /^page:(\d{1,9})$/.exec(link || '');
+    return m && doc ? doc.pages.findIndex((p) => p.id === +m[1]) : -1;
   }
   /** The address of the linked words under a point of the page, if any. */
   function linkAt(t) {
@@ -7147,8 +7160,12 @@
     // linked words: each run's letters go inside a link of their own (the look doesn't change)
     for (const sp of root.querySelectorAll('.op-flow span')) {
       if (!sp.opLink || sp.querySelector('a')) continue;
+      // (a link to another page is one inside the PDF: to the page's sheet, which is given a name)
+      const to = pageOfLink(sp.opLink);
+      if (/^page:/.test(sp.opLink) && to < 0) continue;
+      if (to >= 0 && sheets[to] && sheets[to].el && !sheets[to].el.id) sheets[to].el.id = 'op-sheet-' + doc.pages[to].id;
       const a = document.createElement('a');
-      a.href = sp.opLink;
+      a.href = to >= 0 ? '#op-sheet-' + doc.pages[to].id : sp.opLink;
       a.className = 'op-printlink';
       a.style.cssText = 'color:inherit;text-decoration:inherit';
       a.addEventListener('click', (e) => e.preventDefault());

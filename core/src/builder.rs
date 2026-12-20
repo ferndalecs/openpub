@@ -1423,7 +1423,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     let masters: HashMap<u32, &PageInfo> = info.pages.iter().filter(|p| p.is_master).map(|p| (p.seq, p)).collect();
     for p in info.pages.iter().filter(|p| !p.is_master && p.visible) {
         let number = doc.pages.len() as u32 + 1;
-        let mut page = Page { name: format!("Page {number}"), number, shapes: Vec::new(), ..Default::default() };
+        let mut page = Page { name: format!("Page {number}"), number, id: p.seq, shapes: Vec::new(), ..Default::default() };
         // the page's own background, or else its master page's
         let master = p.master.and_then(|m| masters.get(&m));
         let back = p.background.or(master.and_then(|m| m.background)).and_then(|seq| by_seq.get(&seq));
@@ -1459,6 +1459,43 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     }
     doc.images = cv.images;
     doc.losses = cv.losses;
+    // links on words to another page: kept where the page is one of the publication's
+    {
+        fn walk(s: &mut Shape, ids: &HashSet<u32>, lost: &mut u32) {
+            let mut paras = |ps: &mut [Para], lost: &mut u32| {
+                for r in ps.iter_mut().flat_map(|p| p.runs.iter_mut()) {
+                    if let Some(id) = r.link.as_deref().and_then(|l| l.strip_prefix("page:")) {
+                        if !id.parse::<u32>().is_ok_and(|id| ids.contains(&id)) {
+                            r.link = None;
+                            *lost += 1;
+                        }
+                    }
+                    if let Some(o) = r.object.as_deref_mut() {
+                        walk(o, ids, lost);
+                    }
+                }
+            };
+            if let Some(t) = s.text.as_mut() {
+                paras(&mut t.paras, lost);
+            }
+            if let Some(t) = s.table.as_mut() {
+                for c in &mut t.cells {
+                    paras(&mut c.paras, lost);
+                }
+            }
+            for c in &mut s.children {
+                walk(c, ids, lost);
+            }
+        }
+        let ids: HashSet<u32> = doc.pages.iter().map(|p| p.id).filter(|id| *id != 0).collect();
+        let mut lost = 0;
+        for s in doc.pages.iter_mut().flat_map(|p| p.shapes.iter_mut()) {
+            walk(s, &ids, &mut lost);
+        }
+        if lost > 0 {
+            *doc.losses.entry("link".into()).or_default() += lost;
+        }
+    }
     if let Some(n) = quill.as_ref().map(|q| q.other_links).filter(|n| *n > 0) {
         *doc.losses.entry("link".into()).or_default() += n;
     }

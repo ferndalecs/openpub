@@ -85,6 +85,10 @@ pub struct Image {
 pub struct Page {
     pub name: String,
     pub number: u32,
+    /// The page's number in the Publisher file it came from (0: none), which stays with the
+    /// page when pages are moved: a link "page:<id>" on words goes to it (0.3.64).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub id: u32,
     pub shapes: Vec<Shape>,
     /// Colour behind everything on the page (set in OpenPub).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -588,7 +592,8 @@ pub struct Run {
     /// Highlighting behind the text, "#rrggbb" (0.3.51).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,
-    /// A web or e-mail address the text links to (0.3.51).
+    /// A web or e-mail address the text links to (0.3.51) - or, read from a Publisher file,
+    /// "page:<id>": another page of the publication (`Page::id`, 0.3.64).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// The kind of underline, where it isn't a single line (0.3.57; only used while
