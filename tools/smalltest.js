@@ -165,6 +165,22 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(100);
     }
+    // a tab that was folded and then gets room again (a wider window, a bigger screen): the groups
+    // that open again show their controls only - not the fold button as well (0.3.57: it stayed,
+    // so every such group was there twice and its controls hung below the ribbon)
+    panel.style.maxWidth = '420px';
+    window.dispatchEvent(new Event('resize'));
+    await wait(500);
+    const allFolded = groups('shape').filter((g) => g.classList.contains('folded')).length;
+    panel.style.maxWidth = '';
+    window.dispatchEvent(new Event('resize'));
+    await wait(500);
+    const again = groups('shape').filter((g) => !g.classList.contains('folded'));
+    const stray = again.filter((g) => { const b = g.querySelector(':scope > .gfold'); return b && b.offsetParent; }).map(label);
+    check('groups folded in a narrow window and open again in a wider one have no fold button left', allFolded > again.length && again.length >= 2 && again.every((g) => g.querySelector(':scope > .gfold')) && !stray.length, [allFolded, again.map(label), stray]);
+    const pr2 = panel.getBoundingClientRect();
+    const low = again.filter((g) => [...g.querySelectorAll(':scope > .gb *')].some((el) => el.offsetParent && el.getBoundingClientRect().bottom > pr2.bottom + 1)).map(label);
+    check('...and none of their controls hangs below the ribbon', !low.length, low);
     check('every group of the tab can still be reached', groups('shape').every((g) => g.classList.contains('folded') ? g.querySelector(':scope > .gfold').offsetParent : g.querySelector(':scope > .gb').offsetParent));
   } catch (err) {
     check('no error', false, String(err) + ' ' + err.stack);

@@ -63,7 +63,9 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   Publisher's Objects group - Draw Text Box, Picture, Table, Shapes - and in a narrow window the
   groups on the right shrink to their icons rather than wrapping onto a second row; if that
   isn't enough - Shape Format, or a 1024x768 school screen - the least used groups fold into one
-  button each that opens the group below it, as in Office):
+  button each that opens the group below it, as in Office - and open again when the window is
+  made wider, 0.3.58: until then the button stayed beside the opened group, so the group was
+  there twice and its controls hung below the ribbon):
   * Shapes: select (click, Shift+click or drag a box for several, Ctrl+A for all), move, resize,
     rotate (handle, exact angle, ±90°), nudge with the arrow keys, duplicate, delete, cut/copy/
     paste, group/ungroup, bring to front/send to back, forward/backward one step (past the next

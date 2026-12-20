@@ -231,8 +231,10 @@ body:not(.has-doc) #status { visibility: hidden; }
 #bar .ribbon .grp.compact .ib:has(> svg.i) { font-size: 0; gap: 0; padding: 0 5px; min-width: 28px; justify-content: center; }
 /* and if that isn't enough, a group folds into one button that opens its controls below it */
 .grp { position: relative; }
-.grp > .gfold { display: none; }
-.grp.folded > .gfold { display: flex; }
+/* (with the ribbon's own id: "#bar .ribbon .big" shows big buttons, and showed this one too once
+   a group had been folded and then had room again - a wider window, another screen) */
+#bar .ribbon .grp > .gfold { display: none; }
+#bar .ribbon .grp.folded > .gfold { display: flex; }
 .grp.folded > .gl, .grp.folded:not(.open) > .gb { display: none; }
 .grp.folded { padding: 0 3px; }
 #bar .ribbon .gfold { max-width: 78px; min-width: 52px; white-space: normal; height: 72px; justify-content: center; padding: 0 5px; }
