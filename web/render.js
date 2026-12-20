@@ -390,6 +390,7 @@
       // (not lined up with `ref`: a bullet is a box of its own, and its lines were right as they
       // were - Year 7 booklet p4's table rows grew 0.2pt a paragraph when it was)
       styleRun(b, brun, p);
+      b.opRun = brun; // (the look it is drawn in: app.js flowLines)
       b.textContent = numbered ? numberLabel(p.bullet.number, ctx.listNo || 1, p.bullet.separator) : symbolText(p.bullet.text, brun.font);
       b.contentEditable = 'false';
       if (indent1 < 0) b.style.minWidth = pt(-indent1);
@@ -451,6 +452,7 @@
         }
         const span = el('span', part === '\t' ? 'op-tab' : '');
         span.opOff = off;
+        span.opRun = run; // (the run it shows: app.js flowLines)
         off += part.length;
         styleRun(span, run, p, ref);
         if (wordSize && run.size > wordSize && !run.script && /^[ \u00a0]+$/.test(part)) {
@@ -508,6 +510,7 @@
     tn.data = tn.data.slice(0, m.index);
     sp.style.textDecoration = /line-through/.test(tail.style.textDecoration) ? 'line-through' : 'none';
     sp.opLine = tail.opLine;
+    sp.opRun = tail.opRun;
     sp.opBelow = tail.opBelow;
     if (tail.opOff != null) sp.opOff = tail.opOff + tn.data.replace(/[­\u200B]/g, '').length;
     d.appendChild(sp);
@@ -955,6 +958,7 @@
       const s = span.cloneNode(false);
       s.appendChild(node);
       s.opLine = span.opLine;
+      s.opRun = span.opRun;
       s.opTail = true;
       s.opBelow = span.opBelow;
       if (span.opOff != null) s.opOff = span.opOff + off;
@@ -1039,6 +1043,7 @@
           const tail = span.cloneNode(false);
           tail.appendChild(rest);
           tail.opLine = span.opLine;
+          tail.opRun = span.opRun;
           tail.opTail = true;
           tail.opBelow = span.opBelow;
           if (span.opOff != null) tail.opOff = span.opOff + tn.data.replace(/\u00AD/g, '').length;
@@ -1069,6 +1074,7 @@
       const rest = tn.splitText(at);
       tail.appendChild(rest);
       tail.opLine = span.opLine;
+      tail.opRun = span.opRun;
       tail.opTail = true;
       tail.opBelow = span.opBelow;
       if (span.opOff != null) tail.opOff = span.opOff + tn.data.replace(/\u00AD/g, '').length;
@@ -1101,6 +1107,7 @@
     const tail = span.cloneNode(false);
     tail.appendChild(tn.splitText(at));
     tail.opLine = span.opLine;
+    tail.opRun = span.opRun;
     tail.opTail = true;
     tail.opBelow = span.opBelow;
     if (span.opOff != null) tail.opOff = span.opOff + tn.data.replace(/\u00AD/g, '').length;

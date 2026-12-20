@@ -9,8 +9,10 @@ does), Word turns the document into a PDF, and the two PDFs are compared page by
           or are not there at all ("lost": hidden, or hyphenated differently).
   picture the mean difference of the two pages as grey pictures at 36 dpi (0 = the same).
 
-python tools/docx-vs-openpub.py [slug ...] [--pictures] [--probes] [--reuse] [--save NAME] [--against NAME]
+python tools/docx-vs-openpub.py [slug ...] [--same] [--pictures] [--probes] [--reuse] [--save NAME] [--against NAME]
 
+  --same          the Word document that looks the same (File > Export) instead of the one to
+                  edit. Its files go in out/dvo/same/<slug>/.
   --pictures      the Word document of pages as pictures (File > Export) instead of the one to
                   edit: only the "picture" column means anything then (a picture has no words
                   to find). Its files go in out/dvo/pictures/<slug>/.
@@ -36,7 +38,8 @@ from samples import samples  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / 'out' / 'dvo'
 IN_PLACE, NEAR = 1.5, 6.0
-SKIP = ''.join(['\u00ad', '\u200b', '\u2060', '\ufffe', '\ufeff', '\x02'])  # optional hyphens and the like
+SKIP = ''.join(['\u00ad', '\u200b', '\u2060', '\ufffe', '\ufeff'])  # optional hyphens and the like
+BULLETS = '\u00b7\u2022\u25cf\u2219\uf0b7\uf0a7\u25aa'  # (the same bullet comes out of the two PDFs as different characters)
 
 
 def run_ps(script, *args, timeout=600):
@@ -71,7 +74,11 @@ def export(pub, folder, script='dvo-export.js'):
 
 
 def words(doc, i):
-    """The words of a page: (text, left, baseline box top) in points from the top left."""
+    """The words of a page: (text, left, bottom) of each word's first letter - the letter's own
+    outline, in points from the top left. (Not the box a PDF gives the letter's font: the PDFs
+    of OpenPub and of Word describe the same font with different heights, which put every word
+    of Word's 3 to 6 pt "lower" than OpenPub's when the two were in the same place - how the
+    first results, of 0.3.48, were measured.)"""
     page = doc[i]
     height = page.get_height()
     text = page.get_textpage()
@@ -81,6 +88,17 @@ def words(doc, i):
         chars = ''.join((text.get_text_range(k, 1) or ' ')[:1] for k in range(n))
     out, word, box = [], '', None
     for k, c in enumerate(chars + ' '):
+        if c == '\x02':
+            # a word broken at the end of a line: its two parts are two words, the first ending in
+            # a hyphen (a PDF that holds the hyphen as a letter of its own already reads that way)
+            if word:
+                out.append((word + '\u2010', box[0], height - box[1]))
+            word, box = '', None
+            continue
+        if c in BULLETS:
+            c = '\u2022'
+        elif c == '-':
+            c = '\u2010'
         if c.isspace() or k >= n:
             if word:
                 out.append((word, box[0], height - box[1]))
@@ -89,13 +107,29 @@ def words(doc, i):
         if c in SKIP:
             continue
         if box is None:
-            left, bottom, right, top = text.get_charbox(k, loose=True)
-            box = (left, top)
+            left, bottom, right, top = text.get_charbox(k)
+            box = (left, bottom)
         word += c
     return out
 
 
+def join_broken(ws):
+    """A word broken at the end of a line ("mes-" / "sage") as one word where its first part is:
+    the two PDFs keep such a word differently (Word's as one word, OpenPub's as two)."""
+    out, k = [], 0
+    while k < len(ws):
+        t, x, y = ws[k]
+        if t.endswith('\u2010') and len(t) > 1 and k + 1 < len(ws) and ws[k + 1][2] - y > 2 and ws[k + 1][0][:1].islower():
+            out.append((t[:-1] + ws[k + 1][0], x, y))
+            k += 2
+        else:
+            out.append(ws[k])
+            k += 1
+    return out
+
+
 def compare_words(a, b):
+    a, b = join_broken(a), join_broken(b)
     by = {}
     for k, w in enumerate(b):
         by.setdefault(w[0], []).append(k)
@@ -188,7 +222,7 @@ def main():
         i = args.index('--against')
         against = args[i + 1]
         del args[i:i + 2]
-    probes, reuse, pictures = '--probes' in args, '--reuse' in args, '--pictures' in args
+    probes, reuse, pictures, same = '--probes' in args, '--reuse' in args, '--pictures' in args, '--same' in args
     want = [a for a in args if not a.startswith('--')]
     docs = [(s, p) for s, p in samples() if probes or s in want or p.parent.name != 'probe']
     docs.append(('designs', ROOT / 'app' / 'fixtures' / '0.3.47.opub'))
@@ -197,8 +231,8 @@ def main():
     results = {}
     print(f"{'publication':40} {'words':>7} {'in place':>9} {'near':>7} {'moved':>7} {'lost':>7} {'picture':>8}")
     for slug, pub in docs:
-        folder = OUT / 'pictures' / slug if pictures else OUT / slug
-        problem = None if reuse and (folder / 'word.pdf').exists() else export(pub, folder, 'dvo-export-pictures.js' if pictures else 'dvo-export.js')
+        folder = OUT / 'pictures' / slug if pictures else OUT / 'same' / slug if same else OUT / slug
+        problem = None if reuse and (folder / 'word.pdf').exists() else export(pub, folder, 'dvo-export-pictures.js' if pictures else 'dvo-export-same.js' if same else 'dvo-export.js')
         if problem:
             print(f'{slug:40.40} FAILED: {problem}')
             results[slug] = {'problem': problem}

@@ -42,6 +42,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'pastetest', 300),
   # (cliptest2 pastes, in another window, what cliptest copied: keep them together, in this order)
   @('samples\Worksheet_8.pub', 'pictest', 300),
+  @('samples\Worksheet_8.pub', 'sametest', 300),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
 )
@@ -60,6 +61,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx, out\gap-links.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pastetest') { Remove-Item out\paste-look.docx, out\paste-look.pdf -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'sametest') { Remove-Item out\same-look.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pictest') { Remove-Item out\pic-look.docx, out\pic-pages.docx -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force out\pagepics -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'converttest') {
     Remove-Item -Recurse -Force out\conv -ErrorAction SilentlyContinue
@@ -86,6 +88,8 @@ foreach ($t in $tests) {
     python tools\docx-inside.py picshape out\gap-picshape.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
     python tools\pdflinks.py out\gap-links.pdf https://example.org/openpub-test | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pdflinks] ' + $_.Line }
   }
+  # (the Word document that looks the same, which sametest wrote: every line a paragraph of its own)
+  if ($t[1] -eq 'sametest') { python tools\docx-inside.py same out\same-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   # (the see-through picture in the Word document, and the pictures of the pages, that pictest wrote)
   if ($t[1] -eq 'pictest') {
     python tools\docx-inside.py piclook out\pic-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }

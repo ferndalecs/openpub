@@ -7,7 +7,7 @@
 //! shape's fill, outline and shadow as Word 2010 text effects. Office shape types map to
 //! DrawingML presets (adjust values converted), shadows to hard outer shadows.
 
-use crate::model::{Cell, Document, Fill, Line, Para, Run, Shadow, Shape, Table, TextBody, BorderArt, Image};
+use crate::model::{Cell, Document, ExactText, Fill, Line, Para, Run, Shadow, Shape, Table, TextBody, BorderArt, Image, VisPiece};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -1035,8 +1035,12 @@ impl<'a> Exporter<'a> {
         } else if let (Some(i), Some(fl)) = (s.image, &mut fill) {
             fl.image = Some(i);
         }
+        // text measured on the page (the export that has to look the same) is placed line by
+        // line in a frame of its own over the shape: `exact_text`
+        let exact = s.text.as_ref().and_then(|t| t.exact.as_ref()).filter(|_| s.text.as_ref().is_some_and(|t| t.rotate == 0.0));
+        let own_text = if exact.is_some() { None } else { s.text.as_ref() };
         let mut g = String::from("<wps:wsp>");
-        g.push_str(if s.text.is_some() { "<wps:cNvSpPr txBox=\"1\"/>" } else { "<wps:cNvSpPr/>" });
+        g.push_str(if own_text.is_some() { "<wps:cNvSpPr txBox=\"1\"/>" } else { "<wps:cNvSpPr/>" });
         let _ = write!(
             g,
             "<wps:spPr>{}{}{}{}{}</wps:spPr>",
@@ -1046,7 +1050,7 @@ impl<'a> Exporter<'a> {
             ln_xml(s.line.as_ref(), inset_shape(s)),
             shadow_xml(s.shadow.as_ref())
         );
-        if let Some(t) = &s.text {
+        if let Some(t) = own_text {
             let linked = self.chains.get(&t.story).cloned();
             match linked {
                 Some((id, frames)) if t.chain > 0 => {
@@ -1069,7 +1073,300 @@ impl<'a> Exporter<'a> {
         }
         g.push_str("</wps:wsp>");
         let name = if is_tb { "Text Box" } else { "Shape" };
-        out.push(self.anchor(&f, &format!("{name} {}", s.seq), NS_WPS, &g));
+        // (a text box with nothing drawn - no fill, outline or shadow - is only its text)
+        let drawn = fill.is_some() || s.line.is_some() || s.shadow.is_some() || self.link.is_some();
+        if exact.is_none() || drawn {
+            out.push(self.anchor(&f, &format!("{name} {}", s.seq), NS_WPS, &g));
+        }
+        if let Some(ex) = exact {
+            self.exact_text(s, ex, page, out);
+        }
+    }
+
+    /// Text as OpenPub laid it out, for the export that has to look the same: every line of
+    /// the page becomes a paragraph of one line, in a frame with no outline over the shape.
+    ///
+    /// Word lays text out itself, and no two layout engines break lines alike - so nothing is
+    /// left for it to decide. Each line starts where OpenPub starts it (a left indent), is as
+    /// wide as OpenPub made it (its spaces are stretched or squeezed by the difference from
+    /// what Word would make of the same words; `segment`), and stands on OpenPub's baseline:
+    /// with "exactly" line spacing Word puts the baseline 80% of the way down the line whatever
+    /// the font (measured: tools/wordprobe.py), so a line height and a space before each line
+    /// put every baseline where it was. The frame is wider than the shape, so that a line that
+    /// comes out a hair wider in Word is still one line.
+    fn exact_text(&mut self, s: &Shape, ex: &ExactText, page: u32, out: &mut Vec<String>) {
+        /// How much wider than the shape the text's frame is.
+        const SLACK: f64 = 36.0;
+        let f = Frame::of(s);
+        let mut cols: std::collections::BTreeMap<u32, Vec<(f64, Vec<&VisPiece>)>> = std::collections::BTreeMap::new();
+        for line in &ex.lines {
+            let mut pieces: Vec<&VisPiece> = line.pieces.iter().filter(|p| p.x.is_finite() && p.w.is_finite() && p.s < ex.styles.len() && !p.t.is_empty()).collect();
+            if !line.y.is_finite() || pieces.is_empty() {
+                continue;
+            }
+            pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
+            cols.entry(line.col).or_default().push((line.y, pieces));
+        }
+        for (_, mut lines) in cols {
+            lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // (two stretches that were given the same baseline are one line)
+            let mut merged: Vec<(f64, Vec<&VisPiece>)> = Vec::new();
+            for (y, pieces) in lines {
+                match merged.last_mut() {
+                    Some(last) if y - last.0 < 0.75 => {
+                        last.1.extend(pieces);
+                        last.1.sort_by(|a, b| a.x.total_cmp(&b.x));
+                    }
+                    _ => merged.push((y, pieces)),
+                }
+            }
+            let content = self.exact_paras(ex, &merged, 0.0);
+            // room below the last line, and to the right (see above); growing the frame moves
+            // the centre it is turned about
+            let below = (merged.last().map(|l| l.0).unwrap_or(0.0) - f.h).max(0.0) + 24.0;
+            let (w2, h2) = (f.w + SLACK, f.h + below);
+            let a = f.rotation.to_radians();
+            let (cx, cy) = (f.x + f.w / 2.0 + a.cos() * SLACK / 2.0 - a.sin() * below / 2.0, f.y + f.h / 2.0 + a.sin() * SLACK / 2.0 + a.cos() * below / 2.0);
+            let f2 = Frame { x: cx - w2 / 2.0, y: cy - h2 / 2.0, w: w2, h: h2, rotation: f.rotation, flip_h: false, flip_v: false };
+            let g = format!(
+                "<wps:wsp><wps:cNvSpPr txBox=\"1\"/><wps:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr rot=\"0\" vert=\"horz\" wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\" anchorCtr=\"0\"><a:noAutofit/></wps:bodyPr></wps:wsp>",
+                f2.xfrm(),
+                content
+            );
+            out.push(self.anchor(&f2, &format!("Text {}", s.seq), NS_WPS, &g));
+        }
+        // the objects in its lines (a table, a picture, a text box): each where the page has it,
+        // as an object of its own
+        let link = self.link.take();
+        for ob in &ex.objects {
+            let Some(inner) = s.text.as_ref().and_then(|t| t.paras.get(ob.p)).and_then(|p| p.runs.get(ob.r)).and_then(|r| r.object.as_deref()) else { continue };
+            if ![ob.x, ob.y, ob.w, ob.h].iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            // (its place in the frame, turned with the frame about the frame's centre)
+            let a = f.rotation.to_radians();
+            let (lx, ly) = (ob.x + inner.w / 2.0 - f.w / 2.0, ob.y + inner.h / 2.0 - f.h / 2.0);
+            let (cx, cy) = (f.x + f.w / 2.0 + lx * a.cos() - ly * a.sin(), f.y + f.h / 2.0 + lx * a.sin() + ly * a.cos());
+            let mut o = inner.clone();
+            let (dx, dy) = (cx - inner.w / 2.0 - inner.x, cy - inner.h / 2.0 - inner.y);
+            move_shape(&mut o, dx, dy);
+            o.rotation += f.rotation;
+            self.shape(&o, page, out);
+        }
+        self.link = link;
+    }
+
+    /// The paragraphs of one column of exactly placed text: `lines` are (baseline below the top
+    /// of the frame, the line's pieces from left to right), from the top down.
+    ///
+    /// `dx` is added to every distance across (a table's cell starts its text to the right of
+    /// its corner by the width of its left border).
+    fn exact_paras(&mut self, ex: &ExactText, lines: &[(f64, Vec<&VisPiece>)], dx: f64) -> String {
+        let n = lines.len();
+        if n == 0 {
+            return TINY_PARA.to_string();
+        }
+        // everything in twentieths of a point, so that nothing drifts down the frame
+        let tw = |v: f64| (v * 20.0).round() as i64;
+        let base: Vec<i64> = lines.iter().map(|l| tw(l.0)).collect();
+        // a line's own height, as Publisher spaces lines: that of its tallest text
+        let own: Vec<i64> = lines.iter().map(|l| tw(l.1.iter().map(|p| self.m.text_height(&ex.styles[p.s])).fold(0.0, f64::max).max(1.0))).collect();
+        let spacing = exact_spacing(&base, &own);
+        let mut o = String::new();
+        for (i, (_, pieces)) in lines.iter().enumerate() {
+            let (before, line_height) = spacing[i];
+            // a gap in the line (a tab, a shape the text goes round) starts a new stretch, at a tab stop
+            let mut segments: Vec<Vec<&VisPiece>> = Vec::new();
+            for p in pieces {
+                match segments.last_mut() {
+                    Some(seg) if seg.last().is_some_and(|q| p.x - (q.x + q.w) < 0.75) => seg.push(p),
+                    _ => segments.push(vec![*p]),
+                }
+            }
+            let first = &ex.styles[pieces[0].s];
+            let mut tabs = String::new();
+            for seg in segments.iter().skip(1) {
+                let _ = write!(tabs, "<w:tab w:val=\"left\" w:pos=\"{}\"/>", tw(seg[0].x + dx).clamp(0, 31680));
+            }
+            let _ = write!(
+                o,
+                "<w:p><w:pPr>{}<w:suppressAutoHyphens/><w:spacing w:before=\"{before}\" w:after=\"0\" w:line=\"{}\" w:lineRule=\"exact\"/><w:ind w:left=\"{}\" w:right=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"left\"/>{}</w:pPr>",
+                if tabs.is_empty() { String::new() } else { format!("<w:tabs>{tabs}</w:tabs>") },
+                line_height,
+                tw(pieces[0].x + dx).clamp(-31680, 31680),
+                rpr(&Run { text: String::new(), ..first.clone() }, false)
+            );
+            for (k, seg) in segments.iter().enumerate() {
+                if k > 0 {
+                    let _ = write!(o, "<w:r>{}<w:tab/></w:r>", rpr(&ex.styles[seg[0].s], false));
+                }
+                self.segment(ex, seg, dx, &mut o);
+            }
+            o.push_str("</w:p>");
+        }
+        o
+    }
+
+    /// The runs of a stretch of a line (its words and spaces, each a piece), every word starting
+    /// where it starts in OpenPub. Word's width for a word is worked out from the font's widths
+    /// (Word kerns nothing and joins no letters unless asked, so it sets a word a little wider
+    /// than OpenPub does); each run of spaces is then made as wide as it takes for the next
+    /// word to start in its place - which also spreads a justified line as OpenPub spread it.
+    fn segment(&mut self, ex: &ExactText, seg: &[&VisPiece], dx: f64, o: &mut String) {
+        let is_space = |p: &VisPiece| !p.t.is_empty() && p.t.chars().all(|c| c == ' ' || c == '\u{a0}');
+        // Word's width of a piece, in twentieths of a point
+        let mut natural = |p: &VisPiece, m: &mut Metrics| -> i64 {
+            let run = &ex.styles[p.s];
+            let scale = if run.scale > 0.0 { run.scale } else { 1.0 };
+            let extra = run.kerning + if run.tracking > 0.0 { (run.tracking - 1.0) * 0.5 * run.size } else { 0.0 };
+            let mut w = 0.0;
+            for c in p.t.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t')) {
+                let shown = if run.caps == 2 { c.to_uppercase().next().unwrap_or(c) } else { c };
+                w += m.char_width(run, shown) * scale + extra;
+            }
+            (w * 20.0).round() as i64
+        };
+        let tw = |v: f64| (v * 20.0).round() as i64;
+        // where Word is along the line, as far as can be told
+        let mut at = tw(seg[0].x + dx);
+        for (i, p) in seg.iter().enumerate() {
+            let run = &ex.styles[p.s];
+            let text: String = p.t.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t')).collect();
+            if text.is_empty() {
+                continue;
+            }
+            let width = natural(p, &mut self.m);
+            let count = text.chars().count() as i64;
+            let next = seg.get(i + 1);
+            if is_space(p) && next.is_some() && count > 0 {
+                // as wide as takes the next word to its place (never less than a third of a
+                // space, nor absurdly wide)
+                let want = (tw(next.unwrap().x + dx) - at).clamp(width * 35 / 100, width + 20 * 400);
+                let add = want - width;
+                // shared out whole twentieths at a time: the first spaces of the run get one more
+                let (each, more) = (add.div_euclid(count), add.rem_euclid(count));
+                if more == 0 || count == 1 {
+                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
+                } else {
+                    let cut = text.char_indices().nth(more as usize).map(|(k, _)| k).unwrap_or(text.len());
+                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
+                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
+                }
+                at += want;
+            } else {
+                // a word: as wide as OpenPub drew it. OpenPub kerns its letters and joins some
+                // (fi, tt), so its word is a little narrower than Word's: the letters are set
+                // that much closer, a twentieth of a point at a time ("Take a" and "makes sense"
+                // ran together when the space after had to make up for it). A pair such as "Y,"
+                // is kerned by a sixth of its width; a difference of more than a quarter of the
+                // word (and of a point and a half) isn't kerning - the widths weren't known: left.
+                let shown = tw(p.w);
+                let off = (shown - width).abs();
+                let add = if shown > 0 && count > 0 && (off * 4 <= width.max(shown) || off <= 30) { shown - width } else { 0 };
+                let (each, more) = (add.div_euclid(count), add.rem_euclid(count));
+                if more == 0 || count == 1 {
+                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
+                } else {
+                    let cut = text.char_indices().nth(more as usize).map(|(k, _)| k).unwrap_or(text.len());
+                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
+                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
+                }
+                at += width + add;
+            }
+        }
+    }
+
+    /// (The first way of matching a stretch's width, kept for reference: the difference from
+    /// Word's width shared out over the whole stretch. Words in the middle of a line were up to
+    /// 2 pt out, because the difference - kerning - isn't spread evenly.)
+    #[allow(dead_code)]
+    fn segment_evenly(&mut self, ex: &ExactText, seg: &[&VisPiece], o: &mut String) {
+        struct Tok<'a> {
+            run: &'a Run,
+            text: String,
+            space: bool,
+            chars: i64,
+        }
+        let mut toks: Vec<Tok> = Vec::new();
+        let mut word = 0.0_f64; // the width Word would give the stretch
+        let mut space_width = 0.0_f64;
+        for p in seg {
+            let run = &ex.styles[p.s];
+            let scale = if run.scale > 0.0 { run.scale } else { 1.0 };
+            let extra = run.kerning + if run.tracking > 0.0 { (run.tracking - 1.0) * 0.5 * run.size } else { 0.0 };
+            for c in p.t.chars() {
+                if matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t') {
+                    continue;
+                }
+                let space = c == ' ' || c == '\u{a0}';
+                let shown = if run.caps == 2 { c.to_uppercase().next().unwrap_or(c) } else { c };
+                let w = self.m.char_width(run, shown) * scale + extra;
+                word += w;
+                if space {
+                    space_width += w;
+                }
+                match toks.last_mut() {
+                    Some(t) if t.space == space && std::ptr::eq(t.run, run) && !space => {
+                        t.text.push(c);
+                        t.chars += 1;
+                    }
+                    _ => toks.push(Tok { run, text: c.to_string(), space, chars: 1 }),
+                }
+            }
+        }
+        if toks.is_empty() {
+            return;
+        }
+        let shown = (seg[seg.len() - 1].x + seg[seg.len() - 1].w - seg[0].x).max(0.0);
+        let mut diff = ((shown - word) * 20.0).round() as i64;
+        // (a difference too large to be the spacing of letters means the widths weren't known -
+        // a font this computer hasn't got: the words are left as they are)
+        if (shown - word).abs() > 0.4 * shown.max(word) + 6.0 {
+            diff = 0;
+        }
+        let spaces: i64 = toks.iter().filter(|t| t.space).map(|t| t.chars).sum();
+        let letters: i64 = toks.iter().filter(|t| !t.space).map(|t| t.chars).sum();
+        // Wider here than Word would make it: a justified line - its spaces take the extra, as
+        // they do on the page. Narrower: OpenPub kerns letters and Word doesn't - every
+        // character gives up a little (a space never more than half its width: one space
+        // made to take it all all but vanished, "Craft tables" read "Crafttables").
+        let (by_spaces, by_letters) = if spaces == 0 {
+            (0, diff)
+        } else if letters == 0 || diff >= 0 {
+            (diff, 0)
+        } else {
+            let s = (diff * spaces / (spaces + letters)).max(-((space_width * 20.0 * 0.5) as i64));
+            (s, diff - s)
+        };
+        // shared out whole twentieths at a time: the first few get one more than the rest
+        let share = |total: i64, count: i64, nth: i64| -> i64 {
+            if count == 0 {
+                return 0;
+            }
+            total.div_euclid(count) + i64::from(nth < total.rem_euclid(count))
+        };
+        let (mut nth_space, mut nth_letter) = (0i64, 0i64);
+        let put = |run: &Run, text: &str, add: i64, o: &mut String| {
+            let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, add), text_xml(text, &run.font));
+        };
+        for t in &toks {
+            if t.space {
+                put(t.run, &t.text, share(by_spaces, spaces, nth_space), o);
+                nth_space += 1;
+                continue;
+            }
+            // (the letters of a word that get one twentieth more come first)
+            let first = share(by_letters, letters, nth_letter);
+            let more = (by_letters.rem_euclid(letters.max(1)) - nth_letter).clamp(0, t.chars);
+            nth_letter += t.chars;
+            if more > 0 && more < t.chars {
+                let cut = t.text.char_indices().nth(more as usize).map(|(i, _)| i).unwrap_or(t.text.len());
+                put(t.run, &t.text[..cut], first, o);
+                put(t.run, &t.text[cut..], first - 1, o);
+            } else {
+                put(t.run, &t.text, first, o);
+            }
+        }
     }
 
     /// WordArt: a text box holding the WordArt's text, one size for every line, centred and
@@ -1640,7 +1937,19 @@ impl<'a> Exporter<'a> {
             }
             // (nor the border)
             let bw = (0..nc).filter_map(|k| hedge[(r + 1) * nc + k]).map(|l| l.width).fold(0.0, f64::max);
-            let _ = write!(o, "<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"{}\" w:hRule=\"atLeast\"/></w:trPr>", tw(t.rows[r] - vm - bw).max(1));
+            // (measured on the page for the export that looks the same: the row is exactly that
+            // tall, and its cells place their own text - `exact_text`)
+            let laid = t.exact_rows.as_ref().and_then(|rows| rows.get(r)).copied().filter(|h| h.is_finite() && *h > 0.0);
+            match laid {
+                Some(h) => {
+                    // (with "exactly", the height is the distance from one row's top to the next,
+                    // borders and all: tools/wordprobe.py --tables)
+                    let _ = write!(o, "<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"{}\" w:hRule=\"exact\"/></w:trPr>", tw(h).max(1));
+                }
+                None => {
+                    let _ = write!(o, "<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"{}\" w:hRule=\"atLeast\"/></w:trPr>", tw(t.rows[r] - vm - bw).max(1));
+                }
+            }
             let mut k = 0;
             while k < nc {
                 let owner = grid[r * nc + k];
@@ -1672,6 +1981,9 @@ impl<'a> Exporter<'a> {
                     let _ = write!(o, "<w:tcBorders>{b}</w:tcBorders>");
                 }
                 let cell: Option<&Cell> = owner.map(|i| &t.cells[i]);
+                // text measured on the page: placed line by line from the cell's corner, in a
+                // cell with no margins that never wraps a line
+                let exact = cell.and_then(|c| c.exact.as_ref()).filter(|_| laid.is_some());
                 if let Some(c) = cell {
                     if let Some(f) = &c.fill {
                         if f.opacity > 0.0 {
@@ -1679,6 +1991,10 @@ impl<'a> Exporter<'a> {
                             let _ = write!(o, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", over_white(&hex(&f.color), f.opacity));
                         }
                     }
+                }
+                if exact.is_some() {
+                    o.push_str("<w:noWrap/><w:tcMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"0\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tcMar>");
+                } else if let Some(c) = cell {
                     let m = c.margins;
                     let _ = write!(
                         o,
@@ -1695,6 +2011,26 @@ impl<'a> Exporter<'a> {
                     }
                 }
                 o.push_str("</w:tcPr>");
+                if let (Some(ex), true) = (exact, r == r0) {
+                    // Word starts a cell's text to the right of the cell's corner by the width of
+                    // its left border, and below it by the width of its top border (measured:
+                    // tools/wordprobe.py --tables); the page measured from the corner
+                    let left = vedge[r * (nc + 1) + c0].map(|l| l.width).unwrap_or(0.0);
+                    let top = hedge[r * nc + c0].map(|l| l.width).unwrap_or(0.0);
+                    let mut lines: Vec<(f64, Vec<&VisPiece>)> = Vec::new();
+                    for line in &ex.lines {
+                        let mut pieces: Vec<&VisPiece> = line.pieces.iter().filter(|p| p.x.is_finite() && p.w.is_finite() && p.s < ex.styles.len() && !p.t.is_empty()).collect();
+                        if line.y.is_finite() && !pieces.is_empty() {
+                            pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
+                            lines.push((line.y - top, pieces));
+                        }
+                    }
+                    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    o.push_str(&self.exact_paras(ex, &lines, -left));
+                    o.push_str("</w:tc>");
+                    k = c1 + 1;
+                    continue;
+                }
                 match cell {
                     Some(c) if r == r0 => {
                         // Publisher doesn't count the extra line spacing under the last line
@@ -1753,6 +2089,39 @@ fn spacer(height: f64) -> String {
     )
 }
 
+/// The space before and the ("exactly") height of each line of a column of text, so that Word
+/// puts the lines' baselines at `base` (below the top of the frame; all in twentieths of a
+/// point). `own`: each line's own height, as Publisher spaces lines.
+///
+/// Word puts the baseline 0.8 of the line height below the line's top (tools/wordprobe.py). A
+/// line is given a height no greater than its own, nor than the distance to the baseline
+/// either side of it; the space before it then makes up the difference, and is never negative.
+fn exact_spacing(base: &[i64], own: &[i64]) -> Vec<(i64, i64)> {
+    let n = base.len();
+    let part = |l: i64| (l as f64 * 0.8).round() as i64;
+    let mut height = vec![0i64; n];
+    for i in 0..n {
+        let above = if i > 0 { base[i] - base[i - 1] } else { (base[0] as f64 / 0.8).floor() as i64 };
+        let below = if i + 1 < n { base[i + 1] - base[i] } else { own[i] };
+        height[i] = above.min(below).min(own[i]).clamp(20, 31680);
+    }
+    (0..n)
+        .map(|i| {
+            let before = if i == 0 { base[0] - part(height[0]) } else { (base[i] - base[i - 1]) - part(height[i]) - (height[i - 1] - part(height[i - 1])) };
+            (before.clamp(0, 31680), height[i])
+        })
+        .collect()
+}
+
+/// Moves a shape, and the shapes grouped in it.
+fn move_shape(s: &mut Shape, dx: f64, dy: f64) {
+    s.x += dx;
+    s.y += dy;
+    for c in &mut s.children {
+        move_shape(c, dx, dy);
+    }
+}
+
 /// A see-through picture: how much of it shows, in thousandths of a percent (nothing for a
 /// solid one). It comes first among a picture's effects.
 fn alpha_xml(transparency: f64) -> String {
@@ -1777,6 +2146,12 @@ fn hex6(c: &str) -> Option<String> {
 }
 
 fn rpr(r: &Run, hide: bool) -> String {
+    rpr_spaced(r, hide, 0)
+}
+
+/// Run properties, with `add` twentieths of a point more space after each character than the
+/// run asks for itself.
+fn rpr_spaced(r: &Run, hide: bool, add: i64) -> String {
     let mut o = String::from("<w:rPr>");
     if !r.font.is_empty() {
         let f = esc(&r.font);
@@ -1822,8 +2197,9 @@ fn rpr(r: &Run, hide: bool) -> String {
     // character spacing: Word has a fixed amount per character (twentieths of a point); tracking
     // scales each character's width, about half the font size on average
     let extra = r.kerning + if r.tracking > 0.0 { (r.tracking - 1.0) * 0.5 * r.size } else { 0.0 };
-    if extra.abs() >= 0.05 {
-        let _ = write!(o, "<w:spacing w:val=\"{}\"/>", ((extra * 20.0).round() as i64).clamp(-31680, 31680));
+    let spacing = if extra.abs() >= 0.05 { (extra * 20.0).round() as i64 } else { 0 } + add;
+    if spacing != 0 {
+        let _ = write!(o, "<w:spacing w:val=\"{}\"/>", spacing.clamp(-31680, 31680));
     }
     if r.scale > 0.0 && (r.scale - 1.0).abs() > 0.005 {
         let _ = write!(o, "<w:w w:val=\"{}\"/>", ((r.scale * 100.0).round() as i64).clamp(1, 600));
@@ -2498,7 +2874,55 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, hex6, over_white, rpr, web_link};
+    use super::{alpha_xml, exact_spacing, hex6, over_white, rpr, rpr_spaced, web_link};
+
+    /// Where Word puts the baselines of lines given these spaces before and "exactly" heights
+    /// (0.8 of the height below each line's top: tools/wordprobe.py).
+    fn word_baselines(spacing: &[(i64, i64)]) -> Vec<i64> {
+        let mut top = 0;
+        spacing
+            .iter()
+            .map(|(before, height)| {
+                top += before;
+                let b = top + (*height as f64 * 0.8).round() as i64;
+                top += height;
+                b
+            })
+            .collect()
+    }
+
+    #[test]
+    fn exact_lines_land_on_their_baselines() {
+        // (twentieths of a point) an even column of 12 pt text set 14.4 pt apart, from 12 pt down
+        let even: Vec<i64> = (0..6).map(|i| 240 + i * 288).collect();
+        let s = exact_spacing(&even, &[288; 6]);
+        assert_eq!(word_baselines(&s), even);
+        assert!(s.iter().skip(1).all(|(before, height)| *before == 0 && *height == 288), "{s:?}");
+        // a heading, a gap, small text, lines closer together than their own height, a last line far below
+        let mixed = vec![400, 1100, 1340, 1580, 1700, 1820, 4000];
+        let own = vec![560, 288, 288, 288, 288, 288, 288];
+        let s = exact_spacing(&mixed, &own);
+        assert_eq!(word_baselines(&s), mixed);
+        assert!(s.iter().all(|(before, height)| *before >= 0 && *height >= 20), "{s:?}");
+        // a line whose baseline is nearer the top than a line's height allows: it starts at the top
+        let near = vec![100, 400];
+        let s = exact_spacing(&near, &[300, 300]);
+        assert_eq!(word_baselines(&s), near);
+        assert_eq!(s[0].0, 0);
+        // one line; and lines out of order don't upset the rest (nothing negative)
+        assert_eq!(word_baselines(&exact_spacing(&[500], &[300])), vec![500]);
+        assert!(exact_spacing(&[500, 480, 900], &[300; 3]).iter().all(|(b, h)| *b >= 0 && *h >= 20));
+    }
+
+    #[test]
+    fn extra_space_between_letters() {
+        let r = Run { text: "x".into(), font: "Arial".into(), size: 12.0, ..Default::default() };
+        assert!(!rpr_spaced(&r, false, 0).contains("w:spacing"));
+        assert!(rpr_spaced(&r, false, -3).contains("<w:spacing w:val=\"-3\"/>"));
+        // (added to the run's own spacing: 1 pt of kerning is 20 twentieths)
+        let k = Run { kerning: 1.0, ..r };
+        assert!(rpr_spaced(&k, false, 4).contains("<w:spacing w:val=\"24\"/>"));
+    }
 
     #[test]
     fn see_through_pictures() {

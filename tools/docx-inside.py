@@ -95,6 +95,26 @@ elif what == 'pagepics':
     check('each picture is a hair smaller than the page (so no empty pages come between them)', 0 < 16838 * 635 - cy <= 13000 and 0 < 11906 * 635 - cx <= 13000, [cx, cy])
     descrs = re.findall(r'<wp:docPr [^>]*descr="([^"]*)"', xml)
     check('each picture is described by its page\'s words (for screen readers)', len(descrs) == pages and descrs[0].startswith(f'Page 1 of {pages}') and any('Programming Challenge' in d for d in descrs), [d[:60] for d in descrs])
+elif what == 'same':
+    # (tools/sametest.js) the Word document that looks the same: every line a paragraph of its own
+    xml = body(files[0])
+    paras = re.findall(r'<w:p>.*?</w:p>', xml, re.S)
+    words = lambda p: ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p))
+    exact = [p for p in paras if 'w:lineRule="exact"' in p and words(p).strip()]
+    lines = [words(p) for p in exact]
+    fox = [l for l in lines if l.startswith('The quick')]
+    check('the text box\'s lines are paragraphs of one line each, with "exactly" line spacing', len(fox) == 1 and 'fox' not in ''.join(l for l in lines if l.startswith('The quick') and len(l) > 60) and any(l.endswith('again') for l in lines), lines[:6])
+    check('...none of them left to Word to wrap or hyphenate', all('<w:suppressAutoHyphens/>' in p and '<w:br' not in p for p in exact) and len(exact) >= 14, len(exact))
+    check('...each starting at its own left indent', all(re.search(r'<w:ind w:left="-?\d+" w:right="0" w:firstLine="0"/>', p) for p in exact))
+    check('a word broken at the end of a line ends in a hyphen', any(l.endswith('-') for l in lines) and 'internationalisation' in ''.join(lines).replace('-', ''), [l for l in lines if 'inter' in l or l.endswith('-')])
+    bullets = [p for p in exact if words(p).startswith('\u2022')]
+    check('a bullet is followed by a tab to where its words start', len(bullets) == 2 and all('<w:tabs><w:tab w:val="left" w:pos="' in p and '<w:tab/>' in p for p in bullets), [words(p) for p in bullets])
+    check('words after a tab start at a tab stop of their own', any(words(p) == 'NameScore' and p.count('<w:tab/>') == 1 for p in exact), [l for l in lines if 'Name' in l])
+    check('a table\'s rows are exactly as tall as on the page, and its cells never wrap', 'w:hRule="exact"' in xml and xml.count('<w:noWrap/>') >= 4 and 'Topleft' in ''.join(lines).replace(' ', ''))
+    check('words in a font that isn\'t installed are written in the font they were drawn in', 'Zzyzx' not in xml and any('Calibri' in p and words(p).replace(' ', '') == 'Nosuchfont' for p in exact))
+    check('the turned box\'s text is in a turned frame of its own', bool(re.search(r'<a:xfrm rot="1800000">', xml)))
+    spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
+    check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
 else:
     sys.exit('unknown check ' + what)
 print(f'SUMMARY {okN} OK, {failN} FAIL')

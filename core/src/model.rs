@@ -371,6 +371,10 @@ pub struct TextBody {
     #[serde(skip_serializing_if = "is_zero")]
     pub rotate: f64,
     pub paras: Vec<Para>,
+    /// The text as laid out on the page: set by the page for an export that must look the same,
+    /// never saved.
+    #[serde(skip_serializing)]
+    pub exact: Option<ExactText>,
     /// Id of the text story (linked frames share one).
     pub story: u32,
     /// Position of this frame in a chain of linked frames (0 = first). Only the first frame of a
@@ -388,6 +392,55 @@ pub struct TextBody {
     /// The shape (by `seq`) each `wrap` rectangle belongs to.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub wrap_seq: Vec<u32>,
+}
+
+/// The lines of a text frame as OpenPub laid them out on the page, measured by the page for
+/// the Word export that has to look the same (`docx.rs` exact text). Never saved.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct ExactText {
+    /// The looks the pieces are drawn in (a run without its text).
+    pub styles: Vec<Run>,
+    pub lines: Vec<VisLine>,
+    /// Where the objects that sit in the lines (tables, pictures, text boxes) are drawn.
+    pub objects: Vec<VisObject>,
+}
+
+/// An object that sits in a line of text, as laid out: run `r` of paragraph `p`, and its box
+/// in points from the top left of the frame it is in.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct VisObject {
+    pub p: usize,
+    pub r: usize,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// One line of text as laid out.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct VisLine {
+    /// The baseline, in points below the top of the shape's frame.
+    pub y: f64,
+    /// Which column of the frame the line is in (the lines of a column follow each other down).
+    pub col: u32,
+    pub pieces: Vec<VisPiece>,
+}
+
+/// A stretch of a line in one look.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct VisPiece {
+    /// Which of `ExactText::styles`.
+    pub s: usize,
+    /// The text as drawn (a hyphen included where the line was broken at one).
+    pub t: String,
+    /// Where it starts, in points from the left of the shape's frame, and how wide it is.
+    pub x: f64,
+    pub w: f64,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
@@ -507,6 +560,10 @@ pub struct Table {
     pub cols: Vec<f64>,
     pub rows: Vec<f64>,
     pub cells: Vec<Cell>,
+    /// The heights of the rows as laid out on the page (they grow with their text): set by the
+    /// page for an export that must look the same, never saved.
+    #[serde(skip_serializing)]
+    pub exact_rows: Option<Vec<f64>>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
@@ -524,4 +581,8 @@ pub struct Cell {
     /// left, top, right, bottom
     pub borders: [Option<Line>; 4],
     pub paras: Vec<Para>,
+    /// The cell's text as laid out on the page, measured from the cell's top left corner (see
+    /// `TextBody::exact`). Never saved.
+    #[serde(skip_serializing)]
+    pub exact: Option<ExactText>,
 }

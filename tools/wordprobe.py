@@ -121,5 +121,69 @@ def main():
     (OUT / 'probe.json').write_text(json.dumps(rows), encoding='utf-8')
 
 
+
+# ---- tables: where Word puts the text of a cell that has no margins --------------------------
+# python tools/wordprobe.py --tables
+# One page for each border width: a line of text (the reference), then a table of two rows and
+# two columns (100 pt wide each, rows exactly 30 pt), every cell holding "H" in a paragraph with
+# no indent, "exactly" 12 pt lines. Printed: how far right of the column's own start the H is
+# (against the reference line's H, which starts at the margin), and how far its baseline is
+# below the row's top (the table starts where the reference line ends).
+def tables():
+    widths = [0, 4, 8, 12, 18, 24, 36]  # eighths of a point
+    rpr = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
+    para = lambda extra='': f'<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/><w:ind w:left="0" w:right="0" w:firstLine="0"/>{rpr}</w:pPr>{extra}<w:r>{rpr}<w:t>H</w:t></w:r></w:p>'
+    body = []
+    for n, sz in enumerate(widths):
+        b = ''.join(f'<w:{side} w:val="single" w:sz="{sz}" w:space="0" w:color="000000"/>' for side in ('top', 'left', 'bottom', 'right')) if sz else ''
+        tc = f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>{"<w:tcBorders>" + b + "</w:tcBorders>" if b else ""}<w:noWrap/><w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar></w:tcPr>{para()}</w:tc>'
+        tr = f'<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="600" w:hRule="exact"/></w:trPr>{tc}{tc}</w:tr>'
+        tbl = ('<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>'
+               f'<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>{tr}{tr}</w:tbl>')
+        brk = '<w:r><w:br w:type="page"/></w:r>' if n else ''
+        body.append(para(brk) + tbl)
+    doc = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="{W}"><w:body>{"".join(body)}{para()}'
+           f'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="{TOP * 20}" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>')
+    OUT.mkdir(parents=True, exist_ok=True)
+    docx, pdf = OUT / 'tables.docx', OUT / 'tables.pdf'
+    build(docx)
+    with zipfile.ZipFile(docx) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    parts['word/document.xml'] = doc.encode('utf-8')
+    with zipfile.ZipFile(docx, 'w', zipfile.ZIP_DEFLATED) as z:
+        for n, data in parts.items():
+            z.writestr(n, data)
+    pdf.unlink(missing_ok=True)
+    said = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'tools' / 'docx-check.ps1'), '-Docx', str(docx), '-Pdf', str(pdf)],
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=ROOT, timeout=900).stdout
+    if 'opened OK' not in said:
+        sys.exit('Word could not open the probe: ' + said[-300:])
+    d = pdfpages.open_pdf(pdf)
+    print(f"{'border pt':>9}  {'cell':8} {'right of its column':>20} {'baseline below row top':>24}")
+    for i, sz in enumerate(widths):
+        page = d[i]
+        height = page.get_height()
+        text = page.get_textpage()
+        hs = []
+        for k in range(text.count_chars()):
+            if text.get_text_range(k, 1) == 'H':
+                left, bottom, right, top = text.get_charbox(k)
+                hs.append((height - bottom, left))
+        hs.sort()
+        if len(hs) < 5:
+            print(f'{sz / 8:9.2f}  {len(hs)} letters found')
+            continue
+        (ref_y, ref_x), cells = hs[0], hs[1:5]
+        table_top = ref_y - 0.8 * 12 + 12  # (the reference line: baseline 0.8 of its 12 pt below its top)
+        cells.sort(key=lambda c: (round(c[0]), c[1]))
+        for n, (y, x) in enumerate(cells):
+            row, col = divmod(n, 2)
+            print(f'{sz / 8:9.2f}  r{row + 1} c{col + 1}   {x - ref_x - 100 * col:20.2f} {y - table_top - 30 * row:24.2f}')
+
+
+if '--tables' in sys.argv:
+    tables()
+    sys.exit(0)
+
 if __name__ == '__main__':
     main()

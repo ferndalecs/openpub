@@ -6680,7 +6680,7 @@
 
   // Printing and PDF export draw every page at its real size, one per sheet of paper.
   let printRestore = null;
-  function preparePrint() {
+  function preparePrint(noPictures) {
     commitEdit();
     select(0, null);
     busy = true;
@@ -6708,7 +6708,259 @@
       $('zoom').value = zoomMode;
       updateButtons();
     };
+    // (laying the pages out is all the Word export that measures the text needs)
+    if (noPictures) return Promise.resolve();
     return loadPictures(pagesEl).then(notePictures);
+  }
+
+  // ---- the Word export that looks the same -------------------------------------------------------
+  // Word lays text out itself, and never quite as OpenPub does. So for this export the pages are
+  // laid out here (as for printing) and every line of every text box is measured - which words
+  // are on it, where it starts, how wide it is and where its baseline is - and handed to the
+  // program with the publication (a text body's `exact`), which writes each line into the Word
+  // document just there (core/src/docx.rs exact_text). Tables, text on its side and text with
+  // pictures in its lines are left to the ordinary export.
+  const installedFont = new Map();
+  /** The font a run is really drawn in: its own, or Calibri when that isn't installed (render.js fontFamily). */
+  function drawnFont(name) {
+    if (!installedFont.has(name)) installedFont.set(name, fontInstalled(name) ? name : 'Calibri');
+    return installedFont.get(name);
+  }
+  /**
+   * The lines of a text flow as laid out: { styles: [look], lines: [{ y, col, pieces: [{ s, t, x,
+   * w }] }] }, in points from the top left of the shape's own box (`box`: its element), `y` the
+   * baseline. Null if the flow holds something this can't describe (a picture in a line).
+   */
+  function flowLines(flow, box, shape, cellK, cellLeft) {
+    let origin = box.getBoundingClientRect();
+    // (a cell's lines are measured across from where the table's columns say the cell starts:
+    // the browser puts cell edges on whole pixels, Word where the widths add up to)
+    if (cellLeft != null) origin = { left: cellLeft, top: origin.top, width: origin.width, height: origin.height };
+    // objects that sit in the lines: where each is drawn (they become objects of their own)
+    const objects = [];
+    for (const ob of flow.querySelectorAll('.op-obj')) {
+      const outer = ob.parentElement.closest('.op-obj');
+      if (outer && flow.contains(outer)) continue; // (an object inside an object in the line)
+      const run = ob.opRun, owner = flow.opOwner;
+      let at = null;
+      if (run && run.object && owner && !owner._commit) owner.paras.forEach((p, pi) => p.runs.forEach((r, ri) => { if (r === run) at = [pi, ri]; }));
+      if (!at) return null; // (text carried on from another box with a picture in it: the ordinary export)
+      const rc = (ob.querySelector('.op-shape') || ob).getBoundingClientRect();
+      objects.push({ p: at[0], r: at[1], rc });
+    }
+    // (`cellK`: the flow of a table's cell, `box` the cell: screen pixels to a point, from its table)
+    const k = cellK || (shape.w > 0 ? origin.width / shape.w : 0);
+    if (!(k > 0)) return null;
+    // only the lines the frame shows (as tools/linecount.js); a cell shows all its text
+    const frame = flow.parentElement;
+    const shownTo = cellK ? Infinity : flow.classList.contains('op-cut') ? flow.getBoundingClientRect().bottom
+      : frame && frame.classList.contains('op-whole') ? Infinity : (frame || box).getBoundingClientRect().bottom;
+    const cols = flow.opCols, flowLeft = flow.getBoundingClientRect().left;
+    const colOf = (rc) => (cols ? Math.max(0, Math.floor(((rc.left - flowLeft) / k + 0.5) / (cols.w + cols.gap))) : 0);
+    const styles = [], styleKeys = new Map();
+    const styleOfRun = (run) => {
+      const st = cleanRun(Object.assign({}, run, { text: '' }));
+      delete st.object;
+      delete st.field;
+      st.font = drawnFont(st.font);
+      const key = JSON.stringify(st);
+      if (!styleKeys.has(key)) { styleKeys.set(key, styles.length); styles.push(st); }
+      return styleKeys.get(key);
+    };
+    const lines = []; // { base, t, b, col, items: [{ left, right, text, s }] }
+    // Which line a box of text is on: the one with its baseline (words and spaces alike). Text
+    // with no baseline to go by (raised or lowered) goes to the line whose baseline runs through
+    // it, or else the line it overlaps most. `probe`: only asking (the line's box isn't grown).
+    const lineOf = (rc, base, size, probe) => {
+      const col = colOf(rc);
+      const over = (l) => Math.min(l.b, rc.bottom) - Math.max(l.t, rc.top);
+      let line = base == null ? null : lines.find((l) => l.col === col && l.base != null && Math.abs(l.base - base) <= Math.max(1, 0.15 * size));
+      if (!line && base == null) {
+        const mine = lines.filter((l) => l.col === col && l.base != null);
+        const through = mine.filter((l) => l.base > rc.top && l.base < rc.bottom + 1);
+        const want = rc.top + 0.8 * rc.height;
+        if (through.length) line = through.reduce((a, b) => (Math.abs(a.base - want) <= Math.abs(b.base - want) ? a : b));
+        else line = mine.filter((l) => over(l) > 0.3 * rc.height).sort((a, b) => over(b) - over(a))[0] || null;
+      }
+      // (a line that so far holds only such text is taken over by the first text with a baseline)
+      if (!line) line = lines.find((l) => l.col === col && l.base == null && over(l) > 0.5 * Math.min(l.b - l.t, rc.height)) || null;
+      if (!line) { line = { base, t: rc.top, b: rc.bottom, col, items: [] }; lines.push(line); }
+      else if (line.base == null && base != null) line.base = base;
+      if (!probe) {
+        line.t = Math.min(line.t, rc.top);
+        line.b = Math.max(line.b, rc.bottom);
+      }
+      return line;
+    };
+    const range = document.createRange();
+    const rectsOf = (node, a, b) => { range.setStart(node, a); range.setEnd(node, b); return [...range.getClientRects()].filter((r) => r.height > 0.5); };
+    const symbolFont = (f) => SYMBOL.test(f || '');
+    const shownText = (t, font) => {
+      t = t.replace(/[\u00ad\u200b\u2060\ufeff]/g, '');
+      return symbolFont(font) ? t.replace(/[\uf020-\uf0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000)) : t;
+    };
+    for (const para of flow.children) {
+      if (!para.classList.contains('op-para') || para.style.visibility === 'hidden') continue;
+      let pending = null; // a space waiting to see whether a word follows it on its line
+      const walker = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        let owner = node.parentElement;
+        while (owner && owner !== para && !owner.opRun) owner = owner.parentElement;
+        // (not the words of an object in the line - a table, a text box: those are its own)
+        const inside = node.parentElement.closest('.op-obj, .op-wrap');
+        if (!owner || owner === para || !owner.opRun || (inside && flow.contains(inside))) continue;
+        const run = owner.opRun, s = styleOfRun(run);
+        // the baseline: the CSS baseline of the run's letters (render.js styleRun) - not for raised or lowered text
+        const asc = owner.opLine && !run.script ? (owner.opLine.base + owner.opLine.shift) * k : null;
+        const sizePx = (run.size || 10) * k;
+        const text = node.nodeValue;
+        const put = (rc, t) => {
+          if ((rc.top + rc.bottom) / 2 > shownTo) return;
+          const line = lineOf(rc, asc == null ? null : rc.top + asc, sizePx);
+          if (pending && pending.line === line) line.items.push(pending.item);
+          pending = null;
+          line.items.push({ left: rc.left, right: rc.right, text: shownText(t, run.font), s });
+        };
+        const re = /\s+|\S+/g;
+        for (let m = re.exec(text); m; m = re.exec(text)) {
+          const a = m.index, b = a + m[0].length;
+          const rects = rectsOf(node, a, b);
+          if (!rects.length) continue;
+          if (/^\s/.test(m[0])) {
+            // a space belongs to its line only if a word follows it there (at the end of a line it hangs)
+            const rc = rects[0];
+            if (rc.width > 0.01 && (rc.top + rc.bottom) / 2 <= shownTo) {
+              const probe = lineOf(rc, asc == null ? null : rc.top + asc, sizePx, true);
+              pending = { line: probe, item: { left: rc.left, right: rects[rects.length - 1].top === rc.top ? rects[rects.length - 1].right : rc.right, text: m[0].replace(/[\n\r\t]/g, ''), s } };
+              if (!pending.item.text) pending = null;
+            }
+            continue;
+          }
+          const oneLine = rects.every((r) => Math.abs(r.top - rects[0].top) < 1);
+          if (oneLine) {
+            put({ left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)), top: rects[0].top, bottom: rects[0].bottom }, m[0]);
+            continue;
+          }
+          // a word broken over two lines (at a hyphenation point): letter by letter
+          let part = null;
+          const flush = () => { if (part && part.text) put(part, part.text); part = null; };
+          for (let i = a; i < b; i++) {
+            // (a letter at the start of a line may also have a box at the end of the line before:
+            // its last box with any width; an optional hyphen shows at the end of its line: its first)
+            const ch = text[i];
+            const wide = rectsOf(node, i, i + 1).filter((r) => r.width > 0.05);
+            const rc = ch === '\u00ad' ? wide[0] : wide[wide.length - 1];
+            if (!rc) continue; // (an optional hyphen the line wasn't broken at)
+            if (part && Math.abs(rc.top - part.top) >= 1) flush();
+            if (!part) part = { left: rc.left, right: rc.right, top: rc.top, bottom: rc.bottom, text: '' };
+            part.right = Math.max(part.right, rc.right);
+            part.left = Math.min(part.left, rc.left);
+            // (an optional hyphen with a width is one the line was broken at: it shows as a hyphen)
+            part.text += ch === '\u00ad' ? (rc.width > 0.5 ? '-' : '') : ch;
+          }
+          flush();
+        }
+      }
+    }
+    const out = [];
+    for (const l of lines) {
+      if (!l.items.length || l.base == null) continue;
+      l.items.sort((x, y) => x.left - y.left);
+      // (every word and every run of spaces is a piece of its own: the Word export starts each
+      // word where it starts here)
+      const pieces = l.items.filter((it) => it.text).map((it) => ({ s: it.s, t: it.text, left: it.left, right: it.right }));
+      if (!pieces.length) continue;
+      const r4 = (v) => Math.round(v * 1000) / 1000;
+      out.push({ y: r4((l.base - origin.top) / k), col: l.col, pieces: pieces.map((p) => ({ s: p.s, t: p.t, x: r4((p.left - origin.left) / k), w: r4((p.right - p.left) / k) })) });
+    }
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    return { styles, lines: out, objects: objects.map((o) => ({ p: o.p, r: o.r, x: r3((o.rc.left - origin.left) / k), y: r3((o.rc.top - origin.top) / k), w: r3(o.rc.width / k), h: r3(o.rc.height / k) })) };
+  }
+  /** Measures every text box of the pages as laid out now (all of them, at their real size: after
+   * preparePrint). The text bodies given their lines (`exact`) are added to `touched`. */
+  function measureExact(touched) {
+    const jobs = [];
+    const upright = (flow) => {
+      // (a turned or flipped shape is measured as if it weren't: its text is laid out upright in it)
+      for (let n = flow.parentElement; n && !n.classList.contains('op-page'); n = n.parentElement) if (n.style.transform && n.style.transform !== 'none') n.style.transform = 'none';
+    };
+    const tables = new Map();
+    for (const flow of pagesEl.querySelectorAll('.op-flow')) {
+      if (!flow.opOwner) continue;
+      const box = flow.closest('.op-shape');
+      const shape = box && box.opShape;
+      if (!shape) continue;
+      const td = flow.closest('td');
+      if (td) {
+        // a table that stands on the page by itself (not one in a line of text): its cells
+        if (shape.kind !== 'table' || !shape.table || !shape.table.cells.includes(flow.opOwner)) continue;
+        upright(flow);
+        if (!tables.has(shape)) tables.set(shape, { box, cells: [] });
+        tables.get(shape).cells.push({ flow, td, cell: flow.opOwner });
+        continue;
+      }
+      if (!shape.text || shape.wordart || shape.text.rotate || shape.kind === 'table') continue;
+      upright(flow);
+      jobs.push({ flow, box, shape });
+    }
+    // tables: every cell's lines from the cell's corner, and the rows as tall as they are drawn
+    for (const [shape, t] of tables) {
+      const table = t.box.querySelector('table');
+      const k = shape.w > 0 ? t.box.getBoundingClientRect().width / shape.w : 0;
+      const rows = table ? [...table.rows] : [];
+      if (!(k > 0) || rows.length !== shape.table.rows.length) continue;
+      const got = [];
+      let sound = true;
+      const tableLeft = table.getBoundingClientRect().left;
+      for (const c of t.cells) {
+        let lines = null;
+        const before = shape.table.cols.slice(0, c.cell.c0).reduce((a, b) => a + b, 0);
+        try { lines = flowLines(c.flow, c.td, shape, k, tableLeft + before * k); } catch (e) { lines = null; }
+        if (!lines) { sound = false; break; }
+        got.push([c.cell, lines]);
+      }
+      // (a table with something in a cell that can't be described is left to the ordinary export, whole)
+      if (!sound) continue;
+      for (const [cell, lines] of got) { cell.exact = lines; touched.push(cell); }
+      shape.table.exact_rows = rows.map((r) => Math.round(r.getBoundingClientRect().height / k * 1000) / 1000);
+      touched.push({ table: shape.table });
+    }
+    for (const j of jobs) {
+      let got = null;
+      try { got = flowLines(j.flow, j.box, j.shape); } catch (e) { got = null; }
+      if (!got) continue;
+      if (j.shape.text.exact) {
+        // (a second flow of the same shape: its lines join the first's)
+        const base = j.shape.text.exact.styles.length;
+        j.shape.text.exact.styles.push(...got.styles);
+        j.shape.text.exact.lines.push(...got.lines.map((l) => ({ y: l.y, col: l.col + 100, pieces: l.pieces.map((p) => Object.assign({}, p, { s: p.s + base })) })));
+      } else {
+        j.shape.text.exact = got;
+        touched.push(j.shape.text);
+      }
+    }
+  }
+  /** File > Export > Word document: `same` for the one whose pages look as they do here. */
+  async function exportDocx(same) {
+    if (!doc || busy) return;
+    if (!same) { send({ cmd: 'docx', doc: docJson(), path: exportDocx.path }); return; }
+    commitEdit();
+    showNotes(['Making the Word document\u2026'], 120000);
+    const touched = [];
+    let json = null;
+    try {
+      await preparePrint(true);
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      await new Promise((r) => setTimeout(r, 30));
+      measureExact(touched);
+      json = JSON.stringify(doc);
+    } catch (e) {
+      showNotes(['The Word document could not be made: ' + e], 0, true);
+    } finally {
+      for (const t of touched) { if (t.table) delete t.table.exact_rows; else delete t.exact; }
+      if (printRestore) printRestore();
+    }
+    if (json) send({ cmd: 'docx', doc: json, path: exportDocx.path });
   }
   /**
    * Before printing or making a PDF: waits until every picture in `root` has loaded - pictures,
@@ -7012,7 +7264,8 @@
   on('png', () => { hideFile(); exportPng(); });
   on('assocyes', () => { $('assocask').hidden = true; send({ cmd: 'assocAnswer', yes: true }); });
   on('assocno', () => { $('assocask').hidden = true; send({ cmd: 'assocAnswer', yes: false }); });
-  on('docx', () => { if (!doc) return; hideFile(); send({ cmd: 'docx', doc: docJson() }); });
+  on('docx', () => { if (!doc) return; hideFile(); exportDocx(false); });
+  on('docxsame', () => { if (!doc) return; hideFile(); exportDocx(true); });
   on('print', () => { hideFile(); printAll(); });
   on('printbook', () => { hideFile(); printBooklet(); });
   on('pdfbook', () => { hideFile(); exportBookletPdf(); });
@@ -7557,6 +7810,7 @@
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
+      exportDocx, flowLines, measureExact,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,

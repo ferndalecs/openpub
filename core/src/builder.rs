@@ -1004,6 +1004,7 @@ impl<'a> Conv<'a> {
             wrap: Vec::new(),
             wrap_seq: Vec::new(),
             wrap_with: None,
+            exact: None,
         })
     }
 
@@ -1037,7 +1038,7 @@ impl<'a> Conv<'a> {
                 2 => "bottom",
                 _ => "top",
             };
-            let mut cell = Cell { r0: ci.r0, r1: ci.r1.max(ci.r0), c0: ci.c0, c1: ci.c1.max(ci.c0), margins: ci.margins, valign: valign.into(), fill: None, borders: [None, None, None, None], paras };
+            let mut cell = Cell { r0: ci.r0, r1: ci.r1.max(ci.r0), c0: ci.c0, c1: ci.c1.max(ci.c0), margins: ci.margins, valign: valign.into(), fill: None, borders: [None, None, None, None], paras, exact: None };
             if let Some(cs) = styles.get(&(i as u32)).copied() {
                 cell.fill = self.cell_fill(cs);
             }
@@ -1064,7 +1065,7 @@ impl<'a> Conv<'a> {
             }
             cells.push(cell);
         }
-        Some(Table { cols: t.col_w.clone(), rows: t.row_h.clone(), cells })
+        Some(Table { cols: t.col_w.clone(), rows: t.row_h.clone(), cells, exact_rows: None })
     }
 
     fn cell_fill(&mut self, cs: &EShape) -> Option<Fill> {
