@@ -57,6 +57,11 @@ struct State {
     testing: bool,
     /// While testing: the answer to "lose the unsaved changes?" (instead of asking).
     test_answer: bool,
+    /// While testing: ask in the page all the same (a test presses the buttons).
+    test_ask: bool,
+    /// What was asked for while there were unsaved changes: it waits for the answer to
+    /// "Save the changes first?" (Save / Don't save / Cancel, asked in the page).
+    pending: Option<Pending>,
     /// The publication's name as shown ("Worksheet_8.pub", "Publication1").
     name: String,
     /// The recovery copy kept while there are unsaved changes (see recovery.rs).
@@ -105,15 +110,26 @@ fn recover(state: &Mutex<State>, file: &Path) -> Result<String, String> {
 enum Then {
     Nothing,
     Close,
+    /// Carry on with what was waiting for the save (see `Pending`).
+    Go,
+}
+
+/// Something that replaces the publication in the window.
+enum Pending {
+    Choose,
+    Open(PathBuf),
+    New { width: f64, height: f64, template: Option<String> },
 }
 
 enum UserEvent {
     /// Ask for a file and open it.
-    Choose,
+    Choose { asked: bool },
+    /// The answer to "Save the changes first?": carry on with what was waiting, or drop it.
+    Go(bool),
     /// Open a file; `asked`: the person has already agreed to lose unsaved changes.
     Open { path: PathBuf, asked: bool },
     /// Start a blank publication with this page size (points), perhaps from one of the designs.
-    New { width: f64, height: f64, template: Option<String> },
+    New { width: f64, height: f64, template: Option<String>, asked: bool },
     Loaded { path: PathBuf, result: Result<(String, Vec<Image>), String> },
     Save { doc: String, ask: bool, then: Then, forced: Option<PathBuf> },
     ExportDocx { doc: String, forced: Option<PathBuf> },
@@ -528,23 +544,22 @@ fn main() -> wry::Result<()> {
     let error = |webview: &wry::WebView, msg: &str| {
         let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.error({})", js_string(msg)));
     };
-    let discard_ok = |state: &Mutex<State>, window: &tao::window::Window| -> bool {
+    // Unsaved changes, and something is about to replace the publication: the page asks "Save
+    // the changes first?" with Save, Don't save and Cancel, and what was asked for waits for the
+    // answer (false: not now).
+    let discard_ok = |state: &Mutex<State>, webview: &wry::WebView, pending: Pending| -> bool {
         {
-            let st = state.lock().unwrap();
+            let mut st = state.lock().unwrap();
             if !st.dirty {
                 return true;
             }
-            if st.testing {
+            if st.testing && !st.test_ask {
                 return st.test_answer;
             }
+            st.pending = Some(pending);
         }
-        rfd::MessageDialog::new()
-            .set_parent(window)
-            .set_title("OpenPub")
-            .set_description("This document has changes that haven't been saved. Open another file and lose them?")
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes
+        let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.askUnsaved()");
+        false
     };
 
     // "Recover the changes?" - Some(true): recover, Some(false): delete the copy, None: not now
@@ -594,8 +609,18 @@ fn main() -> wry::Result<()> {
                     _ => {}
                 }
             }
-            Event::UserEvent(UserEvent::Choose) => {
-                if !discard_ok(&state, &window) {
+            Event::UserEvent(UserEvent::Go(go)) => {
+                let waiting = state.lock().unwrap().pending.take();
+                if let (true, Some(p)) = (go, waiting) {
+                    let _ = proxy.send_event(match p {
+                        Pending::Choose => UserEvent::Choose { asked: true },
+                        Pending::Open(path) => UserEvent::Open { path, asked: true },
+                        Pending::New { width, height, template } => UserEvent::New { width, height, template, asked: true },
+                    });
+                }
+            }
+            Event::UserEvent(UserEvent::Choose { asked }) => {
+                if !asked && !discard_ok(&state, &webview, Pending::Choose) {
                     return;
                 }
                 let picked = rfd::FileDialog::new()
@@ -612,7 +637,7 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Open { path, asked }) => {
-                if !asked && !discard_ok(&state, &window) {
+                if !asked && !discard_ok(&state, &webview, Pending::Open(path.clone())) {
                     return;
                 }
                 window.set_title(&format!("Opening {}… – OpenPub", file_name(&path)));
@@ -719,8 +744,8 @@ fn main() -> wry::Result<()> {
                     error(&webview, &format!("Couldn't open {}: {e}", path.display()));
                 }
             },
-            Event::UserEvent(UserEvent::New { width, height, template }) => {
-                if !discard_ok(&state, &window) {
+            Event::UserEvent(UserEvent::New { width, height, template, asked }) => {
+                if !asked && !discard_ok(&state, &webview, Pending::New { width, height, template: template.clone() }) {
                     return;
                 }
                 untitled += 1;
@@ -829,6 +854,8 @@ fn main() -> wry::Result<()> {
                         }
                         if then == Then::Close {
                             *control_flow = ControlFlow::Exit;
+                        } else if then == Then::Go {
+                            let _ = proxy.send_event(UserEvent::Go(true));
                         }
                     }
                     Err(e) => error(&webview, &format!("Couldn't save: {e}")),
@@ -1284,7 +1311,10 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
     let doc = || msg["doc"].as_str().unwrap_or("{}").to_string();
     let forced = || if cfg!(debug_assertions) { msg["path"].as_str().map(PathBuf::from) } else { None };
     let event = match msg["cmd"].as_str() {
-        Some("open") => UserEvent::Choose,
+        Some("open") => UserEvent::Choose { asked: false },
+        // the answer to "Save the changes first?" (Save sends "save" with then: "go")
+        Some("go") => UserEvent::Go(true),
+        Some("stay") => UserEvent::Go(false),
         // only files from the recent list: the page can't name arbitrary paths
         Some("openRecent") => match msg["path"].as_str().map(PathBuf::from) {
             Some(p) if recent::contains(&p) => UserEvent::Open { path: p, asked: false },
@@ -1301,6 +1331,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             height: msg["height"].as_f64().unwrap_or(841.89),
             // one of the page's own design names
             template: msg["template"].as_str().filter(|t| !t.is_empty() && t.len() <= 32 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(str::to_string),
+            asked: false,
         },
         Some("ready") => {
             page_ready.store(true, Ordering::SeqCst);
@@ -1358,11 +1389,15 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             state.lock().unwrap().test_answer = msg["value"].as_bool().unwrap_or(true);
             return;
         }
+        Some("testAsk") if cfg!(debug_assertions) => {
+            state.lock().unwrap().test_ask = msg["value"].as_bool().unwrap_or(true);
+            return;
+        }
         Some("openPath") if cfg!(debug_assertions) => match msg["path"].as_str() {
             Some(p) => UserEvent::Open { path: PathBuf::from(p), asked: false },
             None => return,
         },
-        Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "close" { Then::Close } else { Then::Nothing }, forced: forced() },
+        Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "close" { Then::Close } else if msg["then"] == "go" { Then::Go } else { Then::Nothing }, forced: forced() },
         Some("saveAs") => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: forced() },
         Some("docx") => UserEvent::ExportDocx { doc: doc(), forced: forced() },
         Some("pdf") => UserEvent::ExportPdf { width: msg["width"].as_f64().unwrap_or(595.0), height: msg["height"].as_f64().unwrap_or(842.0), forced: forced() },

@@ -102,8 +102,19 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
     } else check('Rotate is folded at this size', false, ro && ro.className);
     // a menu inside a folded group (Wrap text, or Link) opens and stays put
     const menus = [['Wrap text', 'wrapbtn', 'wrappop'], ['Link', 'linkbtn', 'linkpop']];
-    const mg = menus.map(([n, b, m]) => [groups('shape').find((g) => label(g) === n), b, m]).find(([g]) => g && g.classList.contains('folded'));
-    check('a group with a menu is folded at this size', !!mg);
+    const menuGroup = () => menus.map(([n, b, m]) => [groups('shape').find((g) => label(g) === n), b, m]).find(([g]) => g && g.classList.contains('folded'));
+    let mg = menuGroup();
+    // (since 0.3.49 the wider Align group folds first and leaves room for these at 1024 pixels:
+    // the tab is made narrower, as in a narrower window, so that one of them folds)
+    const panel = $('p-shape');
+    for (const w of [860, 760, 660]) {
+      if (mg) break;
+      panel.style.maxWidth = w + 'px';
+      window.dispatchEvent(new Event('resize'));
+      await wait(500);
+      mg = menuGroup();
+    }
+    check('a group with a menu folds when the tab is narrow enough', !!mg);
     if (mg) {
       const [lk, b, m] = mg;
       click(lk.querySelector(':scope > .gfold'));
@@ -116,6 +127,29 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
       await wait(100);
       check('...and a click elsewhere closes both', $(m).hidden && !lk.classList.contains('open'));
     }
+    if (panel.style.maxWidth) {
+      panel.style.maxWidth = '';
+      window.dispatchEvent(new Event('resize'));
+      await wait(500);
+    }
+    // a drop-down list inside a folded group ("Line up with" in Align and flip, 0.3.49)
+    const al = groups('shape').find((g) => label(g) === 'Align and flip');
+    if (al && al.classList.contains('folded')) {
+      click(al.querySelector(':scope > .gfold'));
+      await wait(150);
+      const pickTo = $('alnto');
+      pickTo.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      await wait(200);
+      const lp = $('listpop'), lr = lp ? lp.getBoundingClientRect() : null;
+      check('a drop-down list in a folded group opens (Line up with) with the group still open', !!lp && !lp.hidden && al.classList.contains('open') && lr.height > 0 && lr.bottom <= innerHeight, [lp && lp.hidden, al.className]);
+      const opt = lp && [...lp.querySelectorAll('[role="option"]')].find((o) => /margins/i.test(o.textContent));
+      if (opt) { opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); opt.click(); }
+      await wait(150);
+      check('...and choosing from it works', pickTo.value === 'margins', pickTo.value);
+      T.setAlignTo('auto');
+      click(document.body);
+      await wait(100);
+    } else check('Align and flip is folded at this size', false, al && al.className);
     // a colour swatch in a folded group opens the colour choices
     const fx = groups('shape').find((g) => label(g) === 'Gradient and shadow');
     if (fx && fx.classList.contains('folded')) {

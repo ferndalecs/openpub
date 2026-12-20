@@ -24,6 +24,10 @@
     <symbol id="i-sp" viewBox="0 0 16 16"><path d="M7.5 3.5H14M7.5 8H14M7.5 12.5H14M3.7 2v12M1.8 4 3.7 2l1.9 2M1.8 12l1.9 2 1.9-2"/></symbol>
     <symbol id="i-front" viewBox="0 0 16 16"><rect x="1.8" y="1.8" width="8" height="8" stroke-dasharray="2 1.4"/><rect x="6" y="6" width="8.2" height="8.2" fill="currentColor"/></symbol>
     <symbol id="i-back" viewBox="0 0 16 16"><rect x="6" y="6" width="8.2" height="8.2" fill="currentColor"/><rect x="1.8" y="1.8" width="8" height="8" fill="#fff"/></symbol>
+    <symbol id="i-fwd" viewBox="0 0 16 16"><rect x="1.8" y="5.8" width="8" height="8" stroke-dasharray="2 1.4"/><rect x="6" y="2" width="8.2" height="8.2" fill="currentColor"/><path d="M12.5 15v-3.4M11 13l1.5-1.6L14 13" /></symbol>
+    <symbol id="i-bwd" viewBox="0 0 16 16"><rect x="6" y="2" width="8.2" height="8.2" fill="currentColor"/><rect x="1.8" y="5.8" width="8" height="8" fill="#fff"/><path d="M12.5 11.6V15M11 13.6l1.5 1.6 1.5-1.6"/></symbol>
+    <symbol id="i-disth" viewBox="0 0 16 16"><path d="M1.5 1.5v13M14.5 1.5v13"/><rect x="4" y="4" width="2.6" height="8"/><rect x="9.4" y="4" width="2.6" height="8"/></symbol>
+    <symbol id="i-distv" viewBox="0 0 16 16"><path d="M1.5 1.5h13M1.5 14.5h13"/><rect x="4" y="4" width="8" height="2.6"/><rect x="4" y="9.4" width="8" height="2.6"/></symbol>
     <symbol id="i-group" viewBox="0 0 16 16"><rect x="1.2" y="1.2" width="13.6" height="13.6" stroke-dasharray="2 1.6"/><rect x="3.5" y="3.5" width="5" height="5" fill="currentColor" stroke="none"/><rect x="7.5" y="7.5" width="5" height="5"/></symbol>
     <symbol id="i-ungroup" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="6" height="6" fill="currentColor" stroke="none"/><rect x="8.5" y="8.5" width="6" height="6"/></symbol>
     <symbol id="i-dup" viewBox="0 0 16 16"><rect x="1.8" y="1.8" width="8" height="8"/><rect x="6.2" y="6.2" width="8" height="8" fill="#fff"/><path d="M10.2 8.6v3.2M8.6 10.2h3.2"/></symbol>
@@ -205,11 +209,13 @@
       <div class="grp" role="group" aria-label="Arrange">
         <div class="gb col">
           <div class="r">
-            <button id="front" class="ib" title="Bring to front"><svg class="i"><use href="#i-front"/></svg>Bring to front</button>
+            <button id="front" class="ib" title="Bring to front: in front of everything on the page (Ctrl+Shift+])"><svg class="i"><use href="#i-front"/></svg>Bring to front</button>
+            <button id="fwd" class="ib" title="Bring forward: in front of the next object it overlaps (Ctrl+])"><svg class="i"><use href="#i-fwd"/></svg>Forward</button>
             <button id="group" class="ib" title="Group (Ctrl+G)"><svg class="i"><use href="#i-group"/></svg>Group</button>
           </div>
           <div class="r">
-            <button id="back" class="ib" title="Send to back"><svg class="i"><use href="#i-back"/></svg>Send to back</button>
+            <button id="back" class="ib" title="Send to back: behind everything on the page (Ctrl+Shift+[)"><svg class="i"><use href="#i-back"/></svg>Send to back</button>
+            <button id="bwd" class="ib" title="Send backward: behind the next object it overlaps (Ctrl+[)"><svg class="i"><use href="#i-bwd"/></svg>Backward</button>
             <button id="ungroup" class="ib" title="Ungroup (Ctrl+Shift+G)"><svg class="i"><use href="#i-ungroup"/></svg>Ungroup</button>
           </div>
         </div>
@@ -526,13 +532,25 @@
             <button id="alnl" title="Align left edges (one object: to the page)" aria-label="Align left"><svg class="i"><use href="#i-alnl"/></svg></button>
             <button id="alnc" title="Centre horizontally (one object: on the page)" aria-label="Centre horizontally"><svg class="i"><use href="#i-alnc"/></svg></button>
             <button id="alnr" title="Align right edges (one object: to the page)" aria-label="Align right"><svg class="i"><use href="#i-alnr"/></svg></button>
+            <button id="disth" title="Space evenly across: equal gaps between three or more objects" aria-label="Space evenly across"><svg class="i"><use href="#i-disth"/></svg></button>
             <button id="fliph" class="ib" title="Flip left to right"><svg class="i"><use href="#i-fliph"/></svg>Flip</button>
           </div>
           <div class="r">
             <button id="alnt" title="Align top edges (one object: to the page)" aria-label="Align top"><svg class="i"><use href="#i-alnt"/></svg></button>
             <button id="alnm" title="Centre vertically (one object: on the page)" aria-label="Centre vertically"><svg class="i"><use href="#i-alnm"/></svg></button>
             <button id="alnb" title="Align bottom edges (one object: to the page)" aria-label="Align bottom"><svg class="i"><use href="#i-alnb"/></svg></button>
+            <button id="distv" title="Space evenly down: equal gaps between three or more objects" aria-label="Space evenly down"><svg class="i"><use href="#i-distv"/></svg></button>
             <button id="flipv" class="ib" title="Flip top to bottom"><svg class="i"><use href="#i-flipv"/></svg>Flip</button>
+          </div>
+        </div>
+        <div class="gb col">
+          <div class="r"><label class="fld" for="alnto" title="What the Align and Space evenly buttons line things up with">Line up with</label></div>
+          <div class="r">
+            <select id="alnto" aria-label="Line up with" title="What the Align and Space evenly buttons line things up with">
+              <option value="auto">Each other</option>
+              <option value="page">The page</option>
+              <option value="margins">The margins</option>
+            </select>
           </div>
         </div>
         <div class="gl">Align and flip</div>
@@ -891,7 +909,10 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>. To number every page, do it on the master page (<b>Page</b> &gt; <b>Master page</b>).</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again.</p></div>
-        <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back.</p></div>
+        <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
+        <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing.</p></div>
+        <div><h3>In front and behind</h3><p>Select an object, then <b>Home</b> &gt; <b>Forward</b> or <b>Backward</b> to move it past the next object it overlaps, or <b>Bring to front</b> / <b>Send to back</b> to go all the way.</p></div>
+        <div><h3>Space things out evenly</h3><p>Select three or more objects (hold <kbd>Shift</kbd> and click each), then <b>Shape Format</b> &gt; <b>Space evenly</b>. <b>Line up with</b> chooses each other, the page or the margins.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>
         <div><h3>Make a PDF or print</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>PDF</b> to hand in or share; <b>File</b> &gt; <b>Print</b> (<kbd>Ctrl+P</kbd>) to print.</p></div>
         <div><h3>Print a folded booklet</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a folded booklet</b>, then print on both sides, flipping on the short edge. Fold the stack in half and staple it.</p></div>
@@ -913,6 +934,8 @@
         <tr><th>Fit the page width</th><td><kbd>Ctrl+0</kbd></td><th>Open a link on an object</th><td><kbd>Ctrl</kbd>+click</td></tr>
         <tr><th>This help</th><td><kbd>F1</kbd></td><th>Keep proportions, 15° steps</th><td>hold <kbd>Shift</kbd> while resizing or turning</td></tr>
         <tr><th>Select the next / previous object on the page</th><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td><th>Leave the page (to the buttons)</th><td><kbd>Esc</kbd>, then <kbd>Tab</kbd></td></tr>
+        <tr><th>Forward / backward one step</th><td><kbd>Ctrl+]</kbd> / <kbd>Ctrl+[</kbd></td><th>To the front / to the back</th><td><kbd>Ctrl+Shift+]</kbd> / <kbd>Ctrl+Shift+[</kbd></td></tr>
+        <tr><th>A tab space while typing</th><td><kbd>Tab</kbd> (in a table: <kbd>Ctrl+Tab</kbd>)</td><th>Next / previous cell of a table</th><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td></tr>
         <tr><th>Copy / paste a look (font, colour…)</th><td><kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd></td><th>Welsh letters while typing</th><td><kbd>Ctrl+Shift+6</kbd>, then the letter (ŵ ŷ â…)</td></tr>
       </table>
     </section>
@@ -931,6 +954,17 @@
   </div>
 </div>
 <div id="notes" hidden role="status"></div>
+<div id="ask" hidden>
+  <div class="askbox" role="alertdialog" aria-modal="true" aria-labelledby="askq" aria-describedby="askd">
+    <h2 id="askq">Save the changes first?</h2>
+    <p id="askd">If you don't save, the changes you made since you last saved will be lost.</p>
+    <div class="askbtns">
+      <button id="asksave" class="primary" title="Save the publication, then carry on (S)">Save</button>
+      <button id="askdont" title="Carry on without saving: the changes are lost (N)">Don't save</button>
+      <button id="askcancel" title="Go back to the publication (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="toolhint" hidden role="status"><span></span><button id="toolcancel" title="Put the drawing tool down (Esc)">Cancel</button></div>
 <div id="ctxmenu" class="ctxmenu" hidden role="menu"></div>
 <div id="swatchpop" class="pickpop swatchpop" hidden role="dialog" aria-label="Colours"></div>

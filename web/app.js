@@ -540,10 +540,13 @@
   }
   function restore(from, to) {
     // text being typed is committed first, as its own step: Undo then takes back the typing
+    const here = editMark(); // (the cursor in it: the typing carries on afterwards)
     commitEdit();
     const e = from.pop();
-    if (!e) return;
-    to.push(snapshot(e.all ? null : e.page));
+    if (!e) { if (here) resumeEdit(here); return; }
+    const now = snapshot(e.all ? null : e.page);
+    if (here && !e.all && here.page === e.page) now.edit = here;
+    to.push(now);
     sel = null;
     textSel = null;
     cellSel = null;
@@ -564,6 +567,8 @@
     setDirty(true);
     updateButtons();
     syncToolbar();
+    // a step of typing, undone or redone while typing: the cursor goes back to where it was
+    if (here && e.edit && !e.all && !masterMode) resumeEdit(e.edit);
   }
   function goToIfHidden(i) {
     const s = sheets[i];
@@ -1676,6 +1681,19 @@
     }
     // a page number is one unit: text typed next to it must not go inside it
     for (const f of flow.querySelectorAll('[data-field]')) f.contentEditable = 'false';
+    // a tab with no words after it (the end of a paragraph, another tab) leaves the cursor
+    // nowhere to sit behind it - the browser puts it in front, and what is typed goes there.
+    // It is given an empty piece of text of its own (in the tab's look) to type into.
+    for (const t of flow.querySelectorAll('.op-tab')) {
+      const nx = t.nextSibling;
+      if (nx && !(nx.nodeType === 1 && (nx.classList.contains('op-tab') || nx.querySelector('br')))) continue;
+      const hold = document.createElement('span');
+      hold.style.cssText = t.style.cssText;
+      hold.style.width = '';
+      if (t.dataset.r) hold.dataset.r = t.dataset.r;
+      hold.textContent = '\u200B';
+      t.after(hold);
+    }
     flow.contentEditable = 'true';
     flow.spellcheck = true;
     const box = flow.closest('.op-text');
@@ -1694,6 +1712,9 @@
     }
     // what reading the text back gives before anything is typed: the test for "was it changed?"
     editing.read = JSON.stringify(readFlow(flow, flow.opOwner.paras));
+    editing.sel0 = caretNow();
+    flow.addEventListener('beforeinput', onEditBefore);
+    flow.addEventListener('mousedown', onEditMouse);
     flow.addEventListener('blur', onEditBlur);
     flow.addEventListener('keydown', onEditKey);
     flow.addEventListener('paste', onEditPaste);
@@ -1707,7 +1728,13 @@
 
   // text being typed counts as an unsaved change straight away (the window may be closed before
   // the typing is committed)
+  function onEditMouse() {
+    if (editing) editing.moved = true;
+  }
   function onEditInput() {
+    if (editing) editing.changed = true;
+    // (something new typed: what was undone can't be redone any more)
+    if (redoStack.length) { redoStack.length = 0; updateButtons(); }
     setDirty(true);
     // an empty line held beside a shape (render.js keepEmptyLines) flows normally once typed in
     if (editing) for (const p of editing.flow.querySelectorAll('.op-kept')) if (p.textContent.trim()) OpenPub.releaseEmpty(p);
@@ -1863,7 +1890,22 @@
     e.stopPropagation();
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
-    if (ctrl && e.shiftKey && !e.altKey && (key === 'c' || key === 'v')) {
+    if (!editing) return;
+    if (MOVE_KEYS.includes(e.key)) editing.moved = true; // (the next thing typed is a new piece for Undo)
+    if (e.key === 'Tab' && !e.altKey) {
+      // Tab types a tab, as in Word, instead of leaving the text (Esc leaves it). In a table it
+      // goes to the next cell, Shift+Tab to the one before; Ctrl+Tab types a tab there.
+      e.preventDefault();
+      const table = !ctrl && tableOfOwner(editing.shape, editing.owner);
+      if (table) nextCell(table, e.shiftKey ? -1 : 1);
+      else if (!e.shiftKey || ctrl) typeTab();
+    } else if (ctrl && !e.altKey && (key === 'z' || key === 'y') && !editing.owner._commit && !masterMode) {
+      // Undo and Redo take the typing back and bring it on a piece at a time, and carry on typing
+      // (in linked boxes and on the master page the browser's own undo of the typing is used)
+      e.preventDefault();
+      const redo = key === 'y' || e.shiftKey;
+      restore(redo ? redoStack : undoStack, redo ? undoStack : redoStack);
+    } else if (ctrl && e.shiftKey && !e.altKey && (key === 'c' || key === 'v')) {
       e.preventDefault();
       if (key === 'c') copyLook(); else pasteLook();
     } else if (ctrl && 'biu'.includes(key) && key.length === 1) {
@@ -1892,13 +1934,147 @@
   function onEditPaste(e) {
     e.preventDefault();
     const t = (e.clipboardData || window.clipboardData).getData('text/plain');
-    if (t) document.execCommand('insertText', false, t.replace(/\r\n?/g, '\n'));
+    if (t) insertPiece(t.replace(/\r\n?/g, '\n'));
+  }
+
+  // ---- Undo while typing ---------------------------------------------------------------------
+  // Typing is recorded for Undo a piece at a time, as in Word: a word, a run of deleting, a new
+  // paragraph, something pasted. A piece ends when the kind of change changes, a new word starts
+  // or the cursor is moved. Each piece remembers where the cursor was, so Undo and Redo put it
+  // back and the typing carries on. (Text in linked boxes and on the master page is still one
+  // step for each visit: it shows on several pages, which all change together.)
+  const MOVE_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+  const TEXT_END = { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } };
+  /** Where a text body is on its page, for finding it again after the page's objects have been
+   * replaced by copies (Undo does that), with a selection in it. */
+  function ownerMark(page, owner, range) {
+    const list = (doc.pages[page] || {}).shapes || [];
+    for (let i = 0; i < list.length; i++) {
+      const n = owners(list[i]).indexOf(owner);
+      if (n >= 0) return { page, i, n, sel: range || null };
+    }
+    return null;
+  }
+  /** The selection in the text being typed, as { a, b } offsets. */
+  function caretNow() {
+    const s = window.getSelection();
+    if (!editing || !s.rangeCount || !editing.flow.contains(s.anchorNode)) return null;
+    const r = s.getRangeAt(0);
+    return { a: toOffset(editing.flow, r.startContainer, r.startOffset), b: toOffset(editing.flow, r.endContainer, r.endOffset) };
+  }
+  /** The mark of the text being typed and its cursor (null for linked boxes). */
+  function editMark() {
+    if (!editing || editing.owner._commit) return null;
+    return ownerMark(editing.page, editing.owner, caretNow());
+  }
+  /** Starts typing at a mark; says whether it could. */
+  function resumeEdit(m) {
+    const shape = m && doc.pages[m.page] && doc.pages[m.page].shapes[m.i];
+    const owner = shape && owners(shape)[m.n];
+    if (!owner) return false;
+    goToIfHidden(m.page);
+    select(m.page, shape);
+    const flow = findFlow(m.page, shape, owner);
+    if (!flow) return false;
+    startEdit(m.page, shape, flow, null, m.sel || TEXT_END);
+    return !!editing;
+  }
+  function onEditBefore(e) {
+    const ed = editing;
+    if (!ed || ed.piece || e.isComposing) return;
+    const t = e.inputType || '';
+    const kind = t === 'insertText' ? 'type' : t.startsWith('delete') ? 'del' : 'other';
+    const word = kind === 'type' && /\S/.test(e.data || '');
+    // (a new word starts a piece once the piece has a word in it: spaces go with the word before)
+    if (ed.changed && (ed.moved || kind === 'other' || kind !== ed.kind || (word && ed.gap && ed.worded))) stepEdit();
+    if (!ed.changed) { ed.sel0 = caretNow(); ed.worded = false; }
+    if (word) ed.worded = true;
+    ed.kind = kind;
+    ed.moved = false;
+    ed.gap = kind === 'type' && !word;
+  }
+  /** Ends a piece of typing: it becomes a step for Undo, and the typing goes on. */
+  function stepEdit() {
+    const ed = editing;
+    if (!ed || ed.owner._commit || masterMode) return;
+    ed.changed = false;
+    const paras = readFlow(ed.flow, ed.owner.paras);
+    const after = JSON.stringify(paras);
+    if (after === ed.read) return;
+    ed.owner.paras = JSON.parse(ed.before);
+    pushUndo(ed.page);
+    undoStack[undoStack.length - 1].edit = ownerMark(ed.page, ed.owner, ed.sel0);
+    ed.owner.paras = paras;
+    ed.before = ed.read = after;
+    ed.wasClean = false;
+    ed.sel0 = caretNow();
+  }
+  /** Puts text in at the cursor as a piece of its own (something pasted, a symbol). */
+  function insertPiece(text) {
+    const ed = editing;
+    if (!ed) return;
+    if (ed.changed) stepEdit();
+    if (!ed.changed) ed.sel0 = caretNow();
+    ed.piece = true;
+    try { document.execCommand('insertText', false, text); } finally { ed.piece = false; }
+    ed.kind = 'piece';
+    ed.gap = false;
+    ed.moved = false;
+  }
+  /** Redraws the text being typed and carries on typing where the cursor was (or at `at`). */
+  function refreshEdit(at) {
+    const m = editMark();
+    if (!m) return;
+    commitEdit();
+    if (at) m.sel = at;
+    resumeEdit(m);
+  }
+  /** A tab at the cursor. The text is drawn again straight away so the tab lands on its stop. */
+  function typeTab() {
+    insertPiece('\t');
+    refreshEdit();
+  }
+
+  /** The table (among a shape and its members) that has this cell. */
+  function tableOfOwner(shape, owner) {
+    if (!shape || !owner) return null;
+    if (shape.table && shape.table.cells.includes(owner)) return shape;
+    for (const c of shape.children || []) {
+      const t = tableOfOwner(c, owner);
+      if (t) return t;
+    }
+    return null;
+  }
+  /** Tab in a table: on to the next cell (back for -1) with its words selected, as in Word. Tab
+   * in the last cell adds a row. */
+  function nextCell(sh, dir) {
+    const ed = editing, page = ed.page, top = ed.shape, t = sh.table;
+    const inOrder = () => t.cells.slice().sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0);
+    const at = inOrder().indexOf(ed.owner) + dir;
+    if (at < 0) return;
+    commitEdit();
+    let cell = inOrder()[at];
+    if (!cell) {
+      if (top !== sh) return; // (a table inside a group: no row is added)
+      const last = t.rows.length - 1;
+      select(page, sh);
+      const end = cellAt(t, last, 0);
+      if (!end) return;
+      setCells(page, sh, end);
+      insertRows(true);
+      cell = cellAt(t, last + 1, 0);
+      if (!cell) return;
+    }
+    const flow = findFlow(page, top, cell);
+    if (flow) startEdit(page, top, flow, null, { a: { p: 0, o: 0 }, b: { p: 1e6, o: 1e9 } });
   }
 
   function commitEdit() {
     if (!editing) return;
     const ed = editing;
     editing = null;
+    ed.flow.removeEventListener('beforeinput', onEditBefore);
+    ed.flow.removeEventListener('mousedown', onEditMouse);
     ed.flow.removeEventListener('blur', onEditBlur);
     ed.flow.removeEventListener('keydown', onEditKey);
     ed.flow.removeEventListener('paste', onEditPaste);
@@ -1914,6 +2090,7 @@
       // record the page as it was before typing started
       ed.owner.paras = JSON.parse(ed.before);
       if (many) pushUndo(); else pushUndo(ed.page);
+      if (!many && !masterMode) undoStack[undoStack.length - 1].edit = ownerMark(ed.page, ed.owner, ed.sel0);
       ed.owner.paras = paras;
     } else if (ed.wasClean) {
       setDirty(false); // typed and taken out again
@@ -2297,12 +2474,25 @@
     });
   }
 
-  /** Lines objects up: with each other when several are selected, with the page when one is. */
+  /** What Align and Distribute line things up with ("Line up with" on Shape Format): 'auto' -
+   * each other when several are selected, the page when one is - or 'page' or 'margins'. */
+  let alignTo = 'auto';
+  function setAlignTo(v) {
+    alignTo = ['page', 'margins'].includes(v) ? v : 'auto';
+    if ($('alnto')) $('alnto').value = alignTo;
+  }
+  /** The box to line up with, when it isn't the objects themselves. */
+  function alignBox() {
+    const m = alignTo === 'margins' ? SNAP_MARGIN : 0;
+    return { x0: m, y0: m, x1: doc.width - m, y1: doc.height - m };
+  }
+  /** Lines objects up: with each other when several are selected, with the page when one is
+   * (or with the page or its margins, whichever "Line up with" says). */
   function alignSel(mode) {
     if (!sel || !doc) return;
     commitEdit();
-    let x0 = 0, y0 = 0, x1 = doc.width, y1 = doc.height;
-    if (sel.shapes.length > 1) {
+    let { x0, y0, x1, y1 } = alignBox();
+    if (sel.shapes.length > 1 && alignTo === 'auto') {
       x0 = Math.min(...sel.shapes.map((s) => s.x)); y0 = Math.min(...sel.shapes.map((s) => s.y));
       x1 = Math.max(...sel.shapes.map((s) => s.x + s.w)); y1 = Math.max(...sel.shapes.map((s) => s.y + s.h));
     }
@@ -2321,6 +2511,37 @@
     }
     rerender(sel.page);
     syncToolbar();
+  }
+  /** Spaces objects out evenly, across ('h') or down ('v'): the two at the ends stay where they
+   * are and the gaps between become equal. With "Line up with" the page or the margins, they
+   * are spread from one side to the other. Says whether anything could be done. */
+  function distributeSel(axis) {
+    if (!sel || !doc) return false;
+    const wide = alignTo !== 'auto';
+    if (sel.shapes.length < (wide ? 2 : 3)) {
+      showNotes([wide ? 'Select two or more objects to space them out evenly.' : 'Select three or more objects to space them out evenly (hold Shift and click each one).'], 6000);
+      return false;
+    }
+    commitEdit();
+    const k = axis === 'h' ? 'x' : 'y', d = axis === 'h' ? 'w' : 'h';
+    const items = sel.shapes.map((s) => ({ s, b: aabb(s) })).sort((a, b) => (a.b[k] + a.b[d] / 2) - (b.b[k] + b.b[d] / 2));
+    const box = alignBox();
+    const from = wide ? box[k + '0'] : items[0].b[k];
+    const to = wide ? box[k + '1'] : items[items.length - 1].b[k] + items[items.length - 1].b[d];
+    const gap = (to - from - items.reduce((n, o) => n + o.b[d], 0)) / (items.length - 1);
+    pushUndo(sel.page);
+    let at = from;
+    for (const o of items) {
+      const by = at - o.b[k];
+      if (Math.abs(by) > 1e-6) {
+        shift(o.s, axis === 'h' ? by : 0, axis === 'h' ? 0 : by);
+        fixWraps(sel.page, o.s, axis === 'h' ? by : 0, axis === 'h' ? 0 : by, false);
+      }
+      at += o.b[d] + gap;
+    }
+    rerender(sel.page);
+    syncToolbar();
+    return true;
   }
   function flipSel(axis) {
     const key = axis === 'h' ? 'flip_h' : 'flip_v';
@@ -3121,8 +3342,10 @@
         if (at >= 0 && at < c.length - 1) add(ctxItem('Break link', '', breakLink));
       }
       sep();
-      add(ctxItem('Bring to front', '', () => reorder(true)));
-      add(ctxItem('Send to back', '', () => reorder(false)));
+      add(ctxItem('Bring to front', 'Ctrl+Shift+]', () => reorder(true)));
+      add(ctxItem('Bring forward', 'Ctrl+]', () => stepStack(true)));
+      add(ctxItem('Send backward', 'Ctrl+[', () => stepStack(false)));
+      add(ctxItem('Send to back', 'Ctrl+Shift+[', () => reorder(false)));
       // (the Wrap text list opens under its button on the Shape Format tab, after this click)
       add(ctxItem('Wrap text…', '', () => { showTab('shape'); setTimeout(() => $('wrapbtn').click(), 0); }));
       if (one) add(ctxItem('Format painter', '', armPainter));
@@ -3984,7 +4207,7 @@
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
-    en(['front', 'back', 'dup', 'del', 'cut', 'copy'], s);
+    en(['front', 'back', 'fwd', 'bwd', 'dup', 'del', 'cut', 'copy'], s);
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
     const text = s || !!textSel;
@@ -4220,6 +4443,30 @@
     pushUndo(page);
     stackSel(front);
     rerender(page);
+  }
+  /** The selected objects one step forward or backward: past the next object that they overlap
+   * (so that something is seen to happen), or one place when they overlap nothing that way.
+   * Says whether they moved. */
+  function stepStack(up) {
+    if (!sel) return false;
+    commitEdit();
+    const page = sel.page, list = doc.pages[page].shapes;
+    const items = selOrdered();
+    const mine = new Set(items);
+    const at = items.map((s) => list.indexOf(s));
+    const others = [];
+    for (let i = up ? Math.max(...at) + 1 : Math.min(...at) - 1; i >= 0 && i < list.length; i += up ? 1 : -1) {
+      if (!mine.has(list[i]) && inMode(list[i])) others.push(list[i]);
+    }
+    if (!others.length) return false;
+    const b = union(items.map(aabb));
+    const touches = (o) => { const q = aabb(o); return q.x < b.x + b.w && q.x + q.w > b.x && q.y < b.y + b.h && q.y + q.h > b.y; };
+    const past = others.find(touches) || others[0];
+    pushUndo(page);
+    for (const s of items) list.splice(list.indexOf(s), 1);
+    list.splice(list.indexOf(past) + (up ? 1 : 0), 0, ...items);
+    rerender(page);
+    return true;
   }
   /** The selected objects to the front or the back of their page (no undo step, no redraw). */
   function stackSel(front) {
@@ -5078,13 +5325,83 @@
     }
     return notes;
   }
-  function showNotes(list, ms) {
+  /** Shows messages in the corner. They go away by themselves - except something that went
+   * wrong (`failed`): that stays until it is closed or another message takes its place, says
+   * what to do in plain words, and gives the reason the computer gave on a line of its own. */
+  function showNotes(list, ms, failed) {
     const n = $('notes');
     clearTimeout(noteTimer);
+    n.textContent = '';
+    n.classList.toggle('failed', !!failed);
+    n.setAttribute('role', failed ? 'alert' : 'status');
     if (!list || !list.length) { n.hidden = true; return; }
-    n.textContent = list.join(' ');
+    if (failed) {
+      const [say, why] = plainError(list.join(' '));
+      n.appendChild(mk('div', 'nsay', say));
+      if (why) n.appendChild(mk('div', 'nwhy', 'Details: ' + why));
+      const x = mk('button', 'nclose', '\u00d7');
+      x.title = 'Close this message';
+      x.setAttribute('aria-label', 'Close this message');
+      x.addEventListener('click', () => { n.hidden = true; });
+      n.appendChild(x);
+    } else n.textContent = list.join(' ');
     n.hidden = false;
-    noteTimer = setTimeout(() => { n.hidden = true; }, ms || 12000);
+    if (!failed) noteTimer = setTimeout(() => { n.hidden = true; }, ms || 12000);
+  }
+  // What to say for the things that can go wrong (the program's own words follow as "Details").
+  const ERROR_WORDS = [
+    [/^Couldn't save the picture: /, "The picture wasn't saved. Try saving it somewhere else, such as your Documents."],
+    [/^Couldn't save: /, "Your work has NOT been saved. Use File > Save As and choose another place or name, such as your Documents."],
+    [/^Couldn't open the link: /, "The link couldn't be opened."],
+    [/^Couldn't open /, "That file couldn't be opened."],
+    [/^Couldn't export: /, "The file wasn't made. Try again with another place or name."],
+    [/^Couldn't (convert|start the conversion): /, "The conversion couldn't start."],
+    [/^The copy couldn't be recovered: /, "The recovered copy couldn't be opened."],
+  ];
+  /** [what to say, the details] for an error message from the program. */
+  function plainError(msg) {
+    for (const [re, say] of ERROR_WORDS) {
+      const m = re.exec(msg);
+      if (m) return [say, msg.slice(m[0].length).trim() || ''];
+    }
+    return [msg, ''];
+  }
+
+  // ---- "Save the changes first?" -----------------------------------------------------------------
+  // Asked before New or Open replaces a publication with unsaved changes (the program has the
+  // page ask: main.rs `Pending`). Save saves and carries on, Don't save carries on, Cancel (or
+  // Esc) stays with the publication.
+  let askReturn = null;
+  const askOpen = () => !$('ask').hidden;
+  function askUnsaved() {
+    commitEdit();
+    closeMenus();
+    hideCtx();
+    $('askq').textContent = `Save the changes to ${doc && doc.name ? '\u201c' + doc.name + '\u201d' : 'this publication'} first?`;
+    if (!askOpen()) askReturn = document.activeElement;
+    $('ask').hidden = false;
+    $('asksave').focus();
+  }
+  function answerUnsaved(answer) {
+    if (!askOpen()) return;
+    $('ask').hidden = true;
+    const back = askReturn;
+    askReturn = null;
+    if (back && back.isConnected && back !== document.body) back.focus(); else view.focus();
+    if (answer === 'save') send({ cmd: 'save', doc: docJson(), then: 'go' });
+    else send({ cmd: answer === 'dont' ? 'go' : 'stay' });
+  }
+  function askKey(e) {
+    const btns = ['asksave', 'askdont', 'askcancel'].map($);
+    const key = e.key.toLowerCase();
+    if (e.key === 'Escape') { e.preventDefault(); answerUnsaved('cancel'); }
+    else if (e.key === 'Tab' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const back = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey);
+      btns[(btns.indexOf(document.activeElement) + (back ? btns.length - 1 : 1)) % btns.length].focus();
+    } else if (!e.ctrlKey && !e.altKey && key === 's') { e.preventDefault(); answerUnsaved('save'); }
+    else if (!e.ctrlKey && !e.altKey && (key === 'n' || key === 'd')) { e.preventDefault(); answerUnsaved('dont'); }
+    else if (e.key !== 'Enter' && e.key !== ' ') e.preventDefault();
   }
 
   // ---- the File screen ----------------------------------------------------------------------
@@ -6191,6 +6508,11 @@
   onChange('spbefore', (v) => setParaSpace('before', parseLen(v, 'pt')));
   onChange('spafter', (v) => setParaSpace('after', parseLen(v, 'pt')));
   on('front', () => reorder(true));
+  on('fwd', () => stepStack(true));
+  on('bwd', () => stepStack(false));
+  on('disth', () => distributeSel('h'));
+  on('distv', () => distributeSel('v'));
+  $('alnto').addEventListener('change', (e) => setAlignTo(e.target.value));
   on('back', () => reorder(false));
   on('group', groupSel);
   on('ungroup', ungroupSel);
@@ -6387,7 +6709,9 @@
     resizeTimer = setTimeout(() => { commitEdit(); relayout(true); }, 120);
   });
 
+  for (const [id, answer] of [['asksave', 'save'], ['askdont', 'dont'], ['askcancel', 'cancel']]) on(id, () => answerUnsaved(answer));
   window.addEventListener('keydown', (e) => {
+    if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
@@ -6415,6 +6739,12 @@
     if (ctrl && key === 'z') { e.preventDefault(); restore(e.shiftKey ? redoStack : undoStack, e.shiftKey ? undoStack : redoStack); return; }
     if (ctrl && key === 'y') { e.preventDefault(); restore(redoStack, undoStack); return; }
     if (ctrl && key === 'd') { e.preventDefault(); duplicate(); return; }
+    // (as in PowerPoint) Ctrl+] forward, Ctrl+[ backward; with Shift, to the front or the back
+    if (ctrl && !e.altKey && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+      e.preventDefault();
+      if (sel) { if (e.shiftKey) reorder(e.code === 'BracketRight'); else stepStack(e.code === 'BracketRight'); }
+      return;
+    }
     if (ctrl && key === 'g') { e.preventDefault(); if (e.shiftKey) ungroupSel(); else groupSel(); return; }
     if (ctrl && key === 'a') { e.preventDefault(); selectAll(); return; }
     // (copy and paste a look, as in Word)
@@ -6518,7 +6848,8 @@
     },
     picturesAdded,
     imagesAdded,
-    error: (msg) => showNotes([msg]),
+    error: (msg) => showNotes([msg], 0, true),
+    askUnsaved,
     note: (msg, ms) => showNotes([msg], ms || 6000),
     saved: (name, path) => {
       if (doc) { doc.name = name; if (path) doc.path = path; delete doc.newer; }
@@ -6569,7 +6900,7 @@
       setBullet, setNumbering, clearList, toggleBullets, toggleNumbering, indent, setSpacing, setParaSpace,
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
-      alignSel, flipSel, setPageSize, setPageBackground, addPageBorder,
+      alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
       quiet: (v) => { quiet = !!v; }, toLocal, gridHit, rowEdges,
