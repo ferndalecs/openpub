@@ -77,6 +77,24 @@ elif what == 'piclook':
     xml = body(files[0])
     blips = re.findall(r'<a:blip\b[^>]*>.*?</a:blip>', xml, re.S)
     check('the watermark picture is in the document, 80% see-through', any('<a:alphaModFix amt="20000"/>' in b for b in blips), [b[:160] for b in blips][-3:])
+elif what == 'pagepics':
+    # (tools/pictest.js) a Word document whose pages are pictures: python docx-inside.py pagepics file.docx <pages>
+    xml = body(files[0])
+    pages = int(files[1])
+    with zipfile.ZipFile(files[0]) as z:
+        media = sorted(n for n in z.namelist() if n.startswith('word/media/'))
+        sizes = [z.getinfo(n).file_size for n in media]
+        heads = [z.read(n)[:3] for n in media]
+    paras = re.findall(r'<w:p>.*?</w:p>', xml, re.S)
+    check(f'one paragraph for each of the {pages} pages, each holding one picture in the line of text', len(paras) == pages and all(p.count('<wp:inline') == 1 and '<wp:anchor' not in p for p in paras), [len(paras), pages])
+    check('one picture file for each page, each a PNG or a JPG of some size', len(media) == pages and all(h in (b'\x89PN', b'\xff\xd8\xff') for h in heads) and all(s > 5000 for s in sizes), list(zip(media, sizes)))
+    size = re.search(r'<w:pgSz w:w="(\d+)" w:h="(\d+)"', xml)
+    check('the pages are A4 with no margins', bool(size) and size.groups() == ('11906', '16838') and 'w:top="0" w:right="0" w:bottom="0" w:left="0"' in xml, size.groups() if size else xml[-300:])
+    ext = re.search(r'<wp:extent cx="(\d+)" cy="(\d+)"', xml)
+    cx, cy = (int(v) for v in ext.groups()) if ext else (0, 0)
+    check('each picture is a hair smaller than the page (so no empty pages come between them)', 0 < 16838 * 635 - cy <= 13000 and 0 < 11906 * 635 - cx <= 13000, [cx, cy])
+    descrs = re.findall(r'<wp:docPr [^>]*descr="([^"]*)"', xml)
+    check('each picture is described by its page\'s words (for screen readers)', len(descrs) == pages and descrs[0].startswith(f'Page 1 of {pages}') and any('Programming Challenge' in d for d in descrs), [d[:60] for d in descrs])
 else:
     sys.exit('unknown check ' + what)
 print(f'SUMMARY {okN} OK, {failN} FAIL')

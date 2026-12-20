@@ -60,7 +60,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx, out\gap-links.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pastetest') { Remove-Item out\paste-look.docx, out\paste-look.pdf -ErrorAction SilentlyContinue }
-  if ($t[1] -eq 'pictest') { Remove-Item out\pic-look.docx -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force out\pagepics -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'pictest') { Remove-Item out\pic-look.docx, out\pic-pages.docx -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force out\pagepics -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'converttest') {
     Remove-Item -Recurse -Force out\conv -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force 'out\conv\src\Year 7', out\conv\empty | Out-Null
@@ -91,6 +91,7 @@ foreach ($t in $tests) {
     python tools\docx-inside.py piclook out\pic-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
     $n = (Select-String -Path out\log-pictest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
     python tools\pagepics.py out\pagepics Worksheet_8 $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pagepics] ' + $_.Line }
+    python tools\docx-inside.py pagepics out\pic-pages.docx $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
   }
   # (linked and highlighted words in the Word document and the PDF that pastetest wrote)
   if ($t[1] -eq 'pastetest') {

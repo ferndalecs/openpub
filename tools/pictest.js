@@ -5,8 +5,10 @@
 //     the picture's edges are cut off to fill the frame);
 //   - a picture can be see-through, and Watermark makes it faint in one click;
 //   - File > Export > Pictures of every page: each page as a PNG or JPG in a new folder.
-// Saves out/pic-look.docx and the folders under out/pagepics, which the runner looks into
-// (tools/docx-inside.py piclook, tools/pagepics.py). Prints OK / FAIL lines and a SUMMARY line.
+//   - File > Export > Word document (pages as pictures): a page each, the words kept as the
+//     pictures' descriptions.
+// Saves out/pic-look.docx, out/pic-pages.docx and the folders under out/pagepics, which the
+// runner looks into (tools/docx-inside.py piclook and pagepics, tools/pagepics.py). Prints OK / FAIL lines and a SUMMARY line.
 const T = OpenPubApp.test;
 const out = window.OPENPUB_OUT;
 const log = (t) => window.ipc.postMessage(JSON.stringify({ cmd: 'log', text: String(t) }));
@@ -128,6 +130,19 @@ const near = (a, b, tol = 0.05) => Math.abs(a - b) <= tol;
     T.exportPages('jpg');
     const done2 = await waitFor(() => !T.pagesBusy() && /pictures \(2\)/.test($('notes').textContent), 120000);
     check('doing it again (as JPG) makes a second folder, and writes over nothing', done2, $('notes').textContent);
+    // ---- a Word document whose pages are pictures (0.3.54)
+    log('--- Word, pages as pictures');
+    $('filebtn').click();
+    await wait(200);
+    document.querySelector('#filenav [data-pane="export"]').click();
+    await wait(200);
+    check('File > Export offers a Word document to edit and one of pages as pictures', !!$('docx').offsetParent && !!$('docxpics').offsetParent && /to edit/.test($('docx').textContent) && /pages as pictures/.test($('docxpics').textContent));
+    T.exportPages.path = out + 'pic-pages.docx';
+    $('docxpics').click();
+    check('the pictures for it are being made', await waitFor(() => T.pagesBusy(), 3000));
+    const done3 = await waitFor(() => !T.pagesBusy() && /Exported pic-pages\.docx/.test($('notes').textContent), 180000);
+    check('...and a message says the document was exported', done3, $('notes').textContent);
+    check('the publication is as it was', T.doc().pages.length === total && !T.state().busy);
     log('PAGES ' + total);
   } catch (e) {
     failN++;

@@ -6281,6 +6281,8 @@
 
   /** Draws a page into a PNG (base64), at `dpi` dots per inch. */
   const pagePng = (index, dpi) => pagePicture(index, dpi, 'png');
+  /** Above this size (base64 characters, about 0.9 MB) a page's PNG is tried as a JPG too. */
+  const AUTO_JPG = 1200000;
   /** A page as a picture (base64): 'png', or 'jpg' for a smaller file. */
   async function pagePicture(index, dpi, kind) {
     const scale = dpi / 96;
@@ -6318,20 +6320,27 @@
       c2.fillStyle = '#ffffff';
       c2.fillRect(0, 0, w, h);
       c2.drawImage(img, 0, 0, w, h);
-      return (kind === 'jpg' ? canvas.toDataURL('image/jpeg', 0.92) : canvas.toDataURL('image/png')).split(',')[1];
+      if (kind === 'jpg') return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
+      const png = canvas.toDataURL('image/png').split(',')[1];
+      if (kind !== 'auto' || png.length < AUTO_JPG) return png;
+      // 'auto': a page of photos is far smaller as a JPG; a page of text stays a sharp PNG
+      const jpg = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+      return jpg.length < png.length * 0.7 ? jpg : png;
     } finally {
       host.remove();
     }
   }
   // Every page as a picture: the program asks where, makes a folder there for them, and the
   // pages are drawn and handed over one at a time ("Poster - page 01.png", ...).
+  // The same pictures can go into a Word document instead, a page each ("pages as pictures"):
+  // it looks the same in Word, in Google Docs and on a phone, though its words can't be changed.
   let pagesJob = null;
-  function exportPages(kind) {
+  function exportPages(kind, word) {
     if (!doc || busy || pagesJob) return;
     commitEdit();
     const base = String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '');
-    pagesJob = { kind: kind === 'jpg' ? 'jpg' : 'png', total: doc.pages.length, running: false };
-    send({ cmd: 'pagesStart', name: base, total: pagesJob.total, kind: pagesJob.kind, path: exportPages.path });
+    pagesJob = { kind: word ? 'auto' : kind === 'jpg' ? 'jpg' : 'png', dpi: word ? 200 : 150, word: !!word, total: doc.pages.length, running: false };
+    send({ cmd: 'pagesStart', name: base, total: pagesJob.total, kind: pagesJob.kind, word: !!word, width: doc.width, height: doc.height, path: exportPages.path });
   }
   /** The program's answer: go ahead (a folder is ready) - or stop (none chosen, or a file couldn't be written). */
   async function pagesGo(ok) {
@@ -6346,9 +6355,10 @@
       for (let i = 0; i < job.total; i++) {
         if (pagesJob !== job) return; // (stopped)
         showNotes([`Making picture ${i + 1} of ${job.total}\u2026`], 120000);
-        const data = await pagePicture(i, 150, job.kind);
+        const data = await pagePicture(i, job.dpi, job.kind);
         if (pagesJob !== job) return;
-        send({ cmd: 'savePage', n: i + 1, data });
+        // (a Word document keeps the page's words as its picture's description, for screen readers)
+        send({ cmd: 'savePage', n: i + 1, data, words: job.word ? plainText(doc.pages[i].shapes).slice(0, 8000) : '' });
         await new Promise((r) => setTimeout(r, 0));
       }
     } catch (e) {
@@ -7081,6 +7091,7 @@
   onChange('textlang', (v) => setTextLang(v));
   on('pngall', () => { hideFile(); exportPages('png'); });
   on('jpgall', () => { hideFile(); exportPages('jpg'); });
+  on('docxpics', () => { hideFile(); exportPages('auto', true); });
   // Shape Format: align and flip
   for (const [id, mode] of [['alnl', 'left'], ['alnc', 'center'], ['alnr', 'right'], ['alnt', 'top'], ['alnm', 'middle'], ['alnb', 'bottom']]) on(id, () => alignSel(mode));
   on('fliph', () => flipSel('h'));

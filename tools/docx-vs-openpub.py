@@ -9,7 +9,11 @@ does), Word turns the document into a PDF, and the two PDFs are compared page by
           or are not there at all ("lost": hidden, or hyphenated differently).
   picture the mean difference of the two pages as grey pictures at 36 dpi (0 = the same).
 
-python tools/docx-vs-openpub.py [slug ...] [--probes] [--reuse] [--save NAME] [--against NAME]
+python tools/docx-vs-openpub.py [slug ...] [--pictures] [--probes] [--reuse] [--save NAME] [--against NAME]
+
+  --pictures      the Word document of pages as pictures (File > Export) instead of the one to
+                  edit: only the "picture" column means anything then (a picture has no words
+                  to find). Its files go in out/dvo/pictures/<slug>/.
 
   slug ...        only these publications (see tools/samples.py; "designs" is OpenPub's own
                   designs, app/fixtures/0.3.47.opub). Default: every sample that isn't a probe.
@@ -43,12 +47,12 @@ def run_ps(script, *args, timeout=600):
         return 'TIMEOUT'
 
 
-def export(pub, folder):
+def export(pub, folder, script='dvo-export.js'):
     """OpenPub's PDF and Word document of a publication, then Word's PDF of the document."""
     folder.mkdir(parents=True, exist_ok=True)
     for name in ('dvo-export.pdf', 'dvo-export.docx'):
         (ROOT / 'out' / name).unlink(missing_ok=True)
-    log = run_ps('runtest.ps1', '-File', pub, '-Script', 'tools\\dvo-export.js', '-Log', 'out\\log-dvo-export.txt', '-Timeout', 500)
+    log = run_ps('runtest.ps1', '-File', pub, '-Script', 'tools\\' + script, '-Log', 'out\\log-dvo-export.txt', '-Timeout', 900, timeout=1000)
     said = next((line for line in log.splitlines() if 'SUMMARY' in line), log[-200:])
     for name, to in (('dvo-export.pdf', 'openpub.pdf'), ('dvo-export.docx', 'word.docx')):
         src = ROOT / 'out' / name
@@ -128,6 +132,26 @@ def picture_score(a, i, b, j):
     return float(np.abs(np.asarray(x, float) - np.asarray(y, float)).mean())
 
 
+def offset(a, i, b, j):
+    """How far Word's page is shifted against OpenPub's, in points: the largest of the shifts
+    that line up the ink of the top, bottom, left and right parts of the two pages (drawn at
+    144 dpi, so to the nearest half point; 6 means "6 or more")."""
+    from PIL import Image
+    x = pdfpages.picture(a, i, 144, grey=True)
+    y = pdfpages.picture(b, j, 144, grey=True).resize(x.size, Image.LANCZOS)
+    X, Y = 255 - np.asarray(x, float), 255 - np.asarray(y, float)
+    h, w = X.shape
+    worst = 0.0
+    for axis, n in ((1, h), (0, w)):
+        px, py = X.sum(axis), Y.sum(axis)
+        for lo, hi in ((n // 20, n // 3), (2 * n // 3, n - n // 20)):
+            if px[lo:hi].sum() < 1000:
+                continue  # (nothing drawn in that part of the page)
+            d = min(range(-12, 13), key=lambda s: np.abs(px[lo:hi] - py[lo + s:hi + s]).sum())
+            worst = max(worst, abs(d) / 2)
+    return worst
+
+
 def compare(folder):
     a, b = pdfpages.open_pdf(folder / 'openpub.pdf'), pdfpages.open_pdf(folder / 'word.pdf')
     pages = []
@@ -137,6 +161,7 @@ def compare(folder):
             continue
         r = compare_words(words(a, i), words(b, i))
         r['picture'] = round(picture_score(a, i, b, i), 2)
+        r['offset'] = offset(a, i, b, i)
         pages.append(r)
     return {'pages': pages, 'openpub_pages': len(a), 'word_pages': len(b)}
 
@@ -163,7 +188,7 @@ def main():
         i = args.index('--against')
         against = args[i + 1]
         del args[i:i + 2]
-    probes, reuse = '--probes' in args, '--reuse' in args
+    probes, reuse, pictures = '--probes' in args, '--reuse' in args, '--pictures' in args
     want = [a for a in args if not a.startswith('--')]
     docs = [(s, p) for s, p in samples() if probes or s in want or p.parent.name != 'probe']
     docs.append(('designs', ROOT / 'app' / 'fixtures' / '0.3.47.opub'))
@@ -172,8 +197,8 @@ def main():
     results = {}
     print(f"{'publication':40} {'words':>7} {'in place':>9} {'near':>7} {'moved':>7} {'lost':>7} {'picture':>8}")
     for slug, pub in docs:
-        folder = OUT / slug
-        problem = None if reuse and (folder / 'word.pdf').exists() else export(pub, folder)
+        folder = OUT / 'pictures' / slug if pictures else OUT / slug
+        problem = None if reuse and (folder / 'word.pdf').exists() else export(pub, folder, 'dvo-export-pictures.js' if pictures else 'dvo-export.js')
         if problem:
             print(f'{slug:40.40} FAILED: {problem}')
             results[slug] = {'problem': problem}
@@ -181,6 +206,8 @@ def main():
         r = compare(folder)
         results[slug] = r
         note = '' if r['openpub_pages'] == r['word_pages'] else f"   pages: OpenPub {r['openpub_pages']}, Word {r['word_pages']}"
+        if pictures:
+            note += f"   largest shift of a page: {max((p.get('offset', 6.0) for p in r['pages']), default=0):.1f} pt"
         print(line(slug, total(r['pages']), note), flush=True)
     good = [p for r in results.values() if 'pages' in r for p in r['pages']]
     print(line('ALL', total(good)))

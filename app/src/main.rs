@@ -14,6 +14,7 @@ mod recent;
 mod recovery;
 mod survey;
 mod testaid;
+mod wordpics;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -118,14 +119,18 @@ enum Then {
     Go,
 }
 
-/// Where the pictures of every page are going (File > Export > Pictures of every page).
+/// Where the pictures of every page are going (File > Export): a folder of picture files, or a
+/// Word document whose pages are the pictures.
 struct PagesOut {
-    dir: PathBuf,
-    /// The publication's name, for the files' names.
-    base: String,
-    jpg: bool,
+    sink: PagesSink,
     total: u32,
     done: u32,
+}
+
+enum PagesSink {
+    /// `base`: the publication's name, for the files' names.
+    Folder { dir: PathBuf, base: String, jpg: bool },
+    Word(Box<wordpics::WordPics>),
 }
 
 /// A folder to make for the pictures of a publication's pages: "<name> pictures" in `parent`,
@@ -191,10 +196,11 @@ enum UserEvent {
     OpenLink(String),
     /// Save a picture of a page (PNG data from the page) where the person chooses.
     SavePng { data: Vec<u8>, name: String, forced: Option<PathBuf> },
-    /// Pictures of every page are wanted: ask for a folder, make one inside it for them.
-    PagesStart { name: String, total: u32, jpg: bool, forced: Option<PathBuf> },
-    /// The picture of page `n` (PNG or JPEG data from the page), for that folder.
-    SavePage { n: u32, data: Vec<u8> },
+    /// Pictures of every page are wanted: ask for a folder and make one inside it for them - or,
+    /// with `word` (the page's size in points), ask for a Word document to put them in.
+    PagesStart { name: String, total: u32, jpg: bool, forced: Option<PathBuf>, word: Option<(f64, f64)> },
+    /// The picture of page `n` (PNG or JPEG data from the page) and the page's words.
+    SavePage { n: u32, data: Vec<u8>, words: String },
     /// The page has given up making the pictures.
     PagesStop,
     /// Files are being dragged over the window: 0 none, 1 to open, 2 pictures to add.
@@ -1165,10 +1171,35 @@ fn main() -> wry::Result<()> {
                     Err(e) => error(&webview, &format!("Couldn't save the picture: {e}")),
                 }
             }
-            Event::UserEvent(UserEvent::PagesStart { name, total, jpg, forced }) => {
+            Event::UserEvent(UserEvent::PagesStart { name, total, jpg, forced, word }) => {
                 let go = |webview: &wry::WebView, ok: bool| {
                     let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.pagesGo({ok})"));
                 };
+                if let Some((width, height)) = word {
+                    // a Word document whose pages are the pictures
+                    let target = forced.or_else(|| {
+                        let mut dlg = rfd::FileDialog::new().set_title("Export as a Word document (pages as pictures)").add_filter("Word documents", &["docx"]).set_parent(&window).set_file_name(format!("{name} (pictures).docx"));
+                        if let Some(dir) = state.lock().unwrap().path.as_deref().and_then(|p| p.parent()) {
+                            dlg = dlg.set_directory(dir);
+                        }
+                        dlg.save_file().map(|p| if p.extension().map(|e| e.eq_ignore_ascii_case("docx")).unwrap_or(false) { p } else { with_ext(p, "docx") })
+                    });
+                    let Some(target) = target else { return go(&webview, false) };
+                    match wordpics::WordPics::begin(&target, width, height) {
+                        Ok(w) => {
+                            let old = state.lock().unwrap().pages_out.replace(PagesOut { sink: PagesSink::Word(Box::new(w)), total, done: 0 });
+                            if let Some(PagesOut { sink: PagesSink::Word(w), .. }) = old {
+                                w.abandon();
+                            }
+                            go(&webview, true);
+                        }
+                        Err(e) => {
+                            error(&webview, &format!("Couldn't export: {e}"));
+                            go(&webview, false);
+                        }
+                    }
+                    return;
+                }
                 let parent = forced.or_else(|| {
                     let mut dlg = rfd::FileDialog::new().set_title("Choose where to put the folder of pictures").set_parent(&window);
                     if let Some(dir) = state.lock().unwrap().path.as_deref().and_then(|p| p.parent()) {
@@ -1182,46 +1213,62 @@ fn main() -> wry::Result<()> {
                     error(&webview, &format!("Couldn't save the picture: {e}"));
                     return go(&webview, false);
                 }
-                state.lock().unwrap().pages_out = Some(PagesOut { dir, base: name, jpg, total, done: 0 });
+                state.lock().unwrap().pages_out = Some(PagesOut { sink: PagesSink::Folder { dir, base: name, jpg }, total, done: 0 });
                 go(&webview, true);
             }
-            Event::UserEvent(UserEvent::SavePage { n, data }) => {
-                let mut st = state.lock().unwrap();
-                let Some(out) = st.pages_out.as_mut() else { return };
-                // the pages come one after another; a picture of the kind that was asked for
-                let right_kind = if out.jpg { data.starts_with(&[0xff, 0xd8, 0xff]) } else { data.starts_with(&[0x89, b'P', b'N', b'G']) };
-                if n != out.done + 1 || n > out.total || !right_kind {
-                    st.pages_out = None;
-                    drop(st);
+            Event::UserEvent(UserEvent::SavePage { n, data, words }) => {
+                // (the job is taken out while this page is dealt with, and put back if there is more to come)
+                let Some(mut out) = state.lock().unwrap().pages_out.take() else { return };
+                let stop = |webview: &wry::WebView, out: PagesOut| {
+                    if let PagesSink::Word(w) = out.sink {
+                        w.abandon();
+                    }
                     let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.pagesGo(false)");
+                };
+                // the pages come one after another, each a picture of the kind that was asked for
+                let kind = wordpics::picture_type(&data);
+                let right_kind = match &out.sink {
+                    PagesSink::Folder { jpg, .. } => kind == Some(if *jpg { "jpg" } else { "png" }),
+                    PagesSink::Word(_) => kind.is_some(),
+                };
+                if n != out.done + 1 || n > out.total || !right_kind {
+                    return stop(&webview, out);
+                }
+                let written = match &mut out.sink {
+                    PagesSink::Folder { dir, base, jpg } => std::fs::write(dir.join(page_picture_name(base, n, out.total, *jpg)), &data).map_err(|e| format!("Couldn't save the picture: {e}")),
+                    PagesSink::Word(w) => w.add(&data, &words).map_err(|e| format!("Couldn't export: {e}")),
+                };
+                if let Err(e) = written {
+                    error(&webview, &e);
+                    return stop(&webview, out);
+                }
+                out.done = n;
+                if n < out.total {
+                    state.lock().unwrap().pages_out = Some(out);
                     return;
                 }
-                let target = out.dir.join(page_picture_name(&out.base, n, out.total, out.jpg));
-                match std::fs::write(&target, &data) {
-                    Ok(()) => {
-                        out.done = n;
-                        if n == out.total {
-                            let said = format!(
-                                "Saved {} picture{} in the folder \u{201c}{}\u{201d} (in {}).",
-                                out.total,
-                                if out.total == 1 { "" } else { "s" },
-                                file_name(&out.dir),
-                                out.dir.parent().map(|p| p.display().to_string()).unwrap_or_default()
-                            );
-                            st.pages_out = None;
-                            drop(st);
-                            let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.note({}, 15000)", js_string(&said)));
-                        }
+                match out.sink {
+                    PagesSink::Folder { dir, .. } => {
+                        let said = format!(
+                            "Saved {} picture{} in the folder \u{201c}{}\u{201d} (in {}).",
+                            out.total,
+                            if out.total == 1 { "" } else { "s" },
+                            file_name(&dir),
+                            dir.parent().map(|p| p.display().to_string()).unwrap_or_default()
+                        );
+                        let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.note({}, 15000)", js_string(&said)));
                     }
-                    Err(e) => {
-                        st.pages_out = None;
-                        drop(st);
-                        error(&webview, &format!("Couldn't save the picture: {e}"));
-                        let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.pagesGo(false)");
-                    }
+                    PagesSink::Word(w) => match w.finish() {
+                        Ok(target) => note(&webview, &format!("Exported {}", file_name(&target))),
+                        Err(e) => error(&webview, &format!("Couldn't export: {e}")),
+                    },
                 }
             }
-            Event::UserEvent(UserEvent::PagesStop) => state.lock().unwrap().pages_out = None,
+            Event::UserEvent(UserEvent::PagesStop) => {
+                if let Some(PagesOut { sink: PagesSink::Word(w), .. }) = state.lock().unwrap().pages_out.take() {
+                    w.abandon();
+                }
+            }
             Event::UserEvent(UserEvent::Drag(kind)) => {
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.drag({kind})"));
             }
@@ -1635,12 +1682,19 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             if !(1..=5000).contains(&total) {
                 return;
             }
-            UserEvent::PagesStart { name: if name.is_empty() { "Publication".into() } else { name }, total: total as u32, jpg: msg["kind"] == "jpg", forced: forced() }
+            // (for a Word document of the pictures: the size of the publication's pages)
+            let word = match (msg["word"].as_bool(), msg["width"].as_f64(), msg["height"].as_f64()) {
+                (Some(true), Some(w), Some(h)) if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 => Some((w, h)),
+                (Some(true), _, _) => return,
+                _ => None,
+            };
+            UserEvent::PagesStart { name: if name.is_empty() { "Publication".into() } else { name }, total: total as u32, jpg: msg["kind"] == "jpg", forced: forced(), word }
         }
         Some("savePage") => {
             use base64::Engine;
             let Ok(data) = base64::engine::general_purpose::STANDARD.decode(msg["data"].as_str().unwrap_or("")) else { return };
-            UserEvent::SavePage { n: msg["n"].as_u64().unwrap_or(0) as u32, data }
+            let words: String = msg["words"].as_str().unwrap_or("").chars().take(20000).collect();
+            UserEvent::SavePage { n: msg["n"].as_u64().unwrap_or(0) as u32, data, words }
         }
         Some("pagesStop") => UserEvent::PagesStop,
         Some("dirty") => {
