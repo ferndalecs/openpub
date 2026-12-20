@@ -485,6 +485,8 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #infofonts .bad { color: #a3520c; }
 #infofonts .ok { color: var(--muted); }
 #checklist { max-width: 760px; }
+#checklist .chkbtns { display: flex; gap: 6px; }
+#checklist .chk button.fix { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 #checklist .chk { display: grid; grid-template-columns: 62px 1fr auto; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--bar-line); }
 #checklist .pg { color: var(--muted); font-size: 13px; }
 #checklist .what b { color: #a3520c; font-weight: 600; margin-right: 4px; }

@@ -122,6 +122,12 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
+  * **Fixes in Check the publication** (0.3.69): beside Show, three findings have a button that
+    puts them right - *Make the box fit* for text that doesn't fit its box, *Move onto the
+    page* for an object off the page or hanging over its edge, *Delete it* for an empty text
+    box. The list is made again afterwards, and Undo takes a fix back. Findings with no safe
+    fix (a blurry picture, placeholder words, a font that isn't installed) and master-page
+    items have only Show.
   * **Header and footer** (0.3.68): Insert > Header & footer asks once for the words at the
     top and at the foot of every page and whether to number the pages, and keeps them on
     every page - pages added later too - without the master-page view. Asking again shows

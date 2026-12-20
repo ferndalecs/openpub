@@ -6915,7 +6915,38 @@
       else if (!commonFont(f)) add(at.page, at.shape, 'Font other computers may not have', `${f} doesn't come with Windows or Word: a Word file opened on another computer may show another font there (a PDF, or a Word file of pages as pictures, always looks the same)`);
     }
     found.sort((a, b) => a.page - b.page);
+    // what can be put right with one click (0.3.69) - not on a master-page item, which is on
+    // many pages and is changed in the master-page view
+    for (const f of found) {
+      const sh = f.shape;
+      if (!sh || sh.from_master || !doc.pages[f.page].shapes.includes(sh)) continue;
+      if (f.what === "Text doesn't fit" && sh.kind === 'text' && sh.text && !sh.text.rotate && !chains.has(sh.text.story)) f.fix = { label: 'Make the box fit', title: 'Make the box as tall as its text', kind: 'fit' };
+      else if (f.what === 'Off the page' || f.what === 'Partly off the page') {
+        const b = aabb(sh);
+        if (b.w <= doc.width + 0.5 && b.h <= doc.height + 0.5) f.fix = { label: 'Move onto the page', title: 'Move it just inside the edge of the page', kind: 'onpage' };
+      } else if (f.what === 'Empty text box') f.fix = { label: 'Delete it', title: 'Take the empty box off the page', kind: 'delete' };
+    }
     return found;
+  }
+  /** Puts right what a finding of checkPublication offers to (its `fix`); says whether it did. Undo takes it back. */
+  function fixFinding(f) {
+    if (!f || !f.fix || !doc || !doc.pages[f.page] || !doc.pages[f.page].shapes.includes(f.shape)) return false;
+    commitEdit();
+    if (masterMode) setMasterMode(false);
+    if (current !== f.page) goTo(f.page);
+    select(f.page, f.shape);
+    if (!sel || sel.shape !== f.shape) return false;
+    if (f.fix.kind === 'fit') fitBoxToText();
+    else if (f.fix.kind === 'delete') removeSelected();
+    else if (f.fix.kind === 'onpage') {
+      editShapes((s) => {
+        const b = aabb(s);
+        s.x += Math.max(0, -b.x) - Math.max(0, b.x + b.w - doc.width);
+        s.y += Math.max(0, -b.y) - Math.max(0, b.y + b.h - doc.height);
+      }, true);
+      showSel();
+    } else return false;
+    return true;
   }
   /** File > Info > Check: runs the check and lists what it found. */
   async function showCheck() {
@@ -6946,7 +6977,18 @@
         goTo(it.page);
         if (it.shape && doc.pages[it.page]) select(it.page, it.shape);
       });
-      row.appendChild(go);
+      const btns = mk('span', 'chkbtns');
+      if (it.fix) {
+        const fx = mk('button', 'fix', it.fix.label);
+        fx.title = it.fix.title + ' (Undo takes it back)';
+        fx.addEventListener('click', async () => {
+          const top = $('file').scrollTop;
+          if (fixFinding(it)) { await showCheck(); $('file').scrollTop = top; }
+        });
+        btns.appendChild(fx);
+      }
+      btns.appendChild(go);
+      row.appendChild(btns);
       box.appendChild(row);
     }
     return list;
@@ -8279,6 +8321,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      fixFinding,
       fillSchool, headerFooter, setHeaderFooter, headerFooterCommand, answerHeaderFooter,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,

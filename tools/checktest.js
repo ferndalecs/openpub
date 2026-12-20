@@ -63,7 +63,8 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     check('Check the publication lists them in File > Info', rows.length === found.length && /things to look at/.test($('checklist').textContent), [rows.length, found.length]);
     const row = rows.find((r) => /Text doesn't fit/.test(r.textContent));
     check('...each with its page and a Show button', !!row && /Page 1/.test(row.textContent) && !!row.querySelector('button'));
-    row.querySelector('button').click();
+    // (since 0.3.69 a row may have a Fix button before Show: tools/fixtest.js)
+    [...row.querySelectorAll('button')].find((b) => b.textContent === 'Show').click();
     await wait(300);
     check('Show goes to it: the File screen closes and the box is selected', $('file').hidden && T.state().sel && T.state().sel.shape === over);
 
