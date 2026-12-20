@@ -19,6 +19,7 @@
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .op-para span { font-kerning: normal; }
 .op-tab { display: inline-block; text-indent: 0; white-space: pre; }
+.op-tab[data-lead]::before { content: attr(data-lead); display: block; text-align: right; padding-right: var(--op-lead-pad, 0); letter-spacing: 0; overflow-x: clip; overflow-y: visible; text-decoration: none; }
 .op-obj { display: inline-block; position: relative; text-indent: 0; vertical-align: baseline; }
 .op-wrap { margin: 0; padding: 0; }
 .op-bullet { display: inline-block; text-indent: 0; white-space: pre; }
@@ -188,6 +189,17 @@
     return { key: faceKey(run), shift: pubBase - cssBase, e: real - cssBase, pub: pubBase, top: cssBase, dAsc: (bm.asc - x.asc) * run.size };
   }
 
+  // Publisher's kinds of underline (by Word's names: core/src/model.rs Run::underline_style) as
+  // [CSS line style, thickness in ems (0: the font's own)]. CSS has no dot-dash lines and
+  // can't leave the spaces between words out ("words"): those are drawn dashed, and whole.
+  const UNDERLINES = {
+    words: ['solid', 0], double: ['double', 0], thick: ['solid', 0.12], dotted: ['dotted', 0], dottedHeavy: ['dotted', 0.11],
+    dash: ['dashed', 0], dashedHeavy: ['dashed', 0.11], dashLong: ['dashed', 0], dashLongHeavy: ['dashed', 0.11],
+    dotDash: ['dashed', 0], dashDotHeavy: ['dashed', 0.11], dotDotDash: ['dotted', 0], dashDotDotHeavy: ['dotted', 0.11],
+    // (a thin line keeps the waves as small as Publisher's)
+    wave: ['wavy', 0.035], wavyHeavy: ['wavy', 0.06], wavyDouble: ['wavy', 0.035],
+  };
+
   function styleRun(span, run, para, ref) {
     const s = span.style;
     s.fontFamily = fontFamily(run.font);
@@ -195,6 +207,13 @@
     if (run.bold) s.fontWeight = 'bold';
     if (run.italic) s.fontStyle = 'italic';
     if (run.underline || run.strike) s.textDecoration = (run.underline ? 'underline' : '') + (run.strike ? ' line-through' : '');
+    // the kind of underline (0.3.57): the nearest CSS has. (Not with a line through the text as
+    // well: CSS gives both lines one style.)
+    const ul = run.underline && !run.strike && Object.prototype.hasOwnProperty.call(UNDERLINES, run.underline_style || '') ? UNDERLINES[run.underline_style] : null;
+    if (ul) {
+      if (ul[0] !== 'solid') s.textDecorationStyle = ul[0];
+      if (ul[1]) s.textDecorationThickness = ul[1] + 'em';
+    }
     // text effects as Publisher draws them: hollow letters; or slightly heavier letters with a
     // soft edge (emboss to the lower right, engrave to the upper left)
     if (run.effect === 1) {
@@ -346,7 +365,7 @@
   /** A run's link when it is a web or e-mail address (the only kinds that are followed). */
   const runLink = (run) => (typeof run.link === 'string' && /^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
-    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '' });
+    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
   }
   function paraKey(p) {
     const o = Object.assign({}, p);
@@ -522,6 +541,70 @@
   // didn't fit). (TAB_EPS only absorbs rounding in the measured position.)
   const TAB_EPS = 0.02;
 
+  /**
+   * The width, in points, of what follows a tab on its line: up to the next tab, the end of the
+   * line or of the paragraph - or, for a decimal stop, up to the decimal point.
+   */
+  function afterTab(span, k, decimal) {
+    let end = null, cut = null;
+    for (let node = span.nextSibling; node && node.nodeType === 1 && !cut; node = node.nextSibling) {
+      if (node.classList.contains('op-tab') || node.classList.contains('op-gap') || node.querySelector('br')) break;
+      const tn = decimal && !node.classList.contains('op-obj') && node.firstChild && node.firstChild.nodeType === 3 ? node.firstChild : null;
+      const dot = tn ? tn.data.indexOf('.') : -1;
+      if (dot >= 0) cut = [tn, dot];
+      else end = node;
+    }
+    if (!end && !cut) return 0;
+    const range = document.createRange();
+    range.setStartAfter(span);
+    if (cut) range.setEnd(cut[0], cut[1]); else range.setEndAfter(end);
+    const rects = [...range.getClientRects()].filter((r) => r.width > 0.01 && r.height > 0.01);
+    if (!rects.length) return 0;
+    // (only what is on the first of its lines)
+    const first = rects[0];
+    let left = Infinity, right = -Infinity;
+    for (const r of rects) {
+      if (r.bottom <= first.top + 0.5 || r.top >= first.bottom - 0.5) continue;
+      left = Math.min(left, r.left);
+      right = Math.max(right, r.right);
+    }
+    return Math.max(0, (right - left) / k);
+  }
+
+  /** How wide a tab `x` points along its paragraph is, to reach the stop `stop`: a centre, right
+   * or decimal stop has what follows the tab centred on it, or ending at it (measured with
+   * tools/makeprobe10.ps1). */
+  function tabWidth(span, stop, x, k) {
+    let w = stop.pos - x;
+    if (stop.align === 'right' || stop.align === 'decimal') w -= afterTab(span, k, stop.align === 'decimal');
+    else if (stop.align === 'center') w -= afterTab(span, k, false) / 2;
+    return Math.max(0, w);
+  }
+
+  /**
+   * The leader of a tab stop: the dots, dashes or line that fill a tab `w` points wide. Publisher
+   * draws them on one grid for every line (so the dots of a contents list stand under each other):
+   * here, counted from the left of the text frame. Only whole characters are drawn.
+   */
+  function leadTab(span, stop, w, k) {
+    const ch = stop && typeof stop.leader === 'string' ? [...stop.leader][0] : '';
+    const run = span.opRun;
+    const adv = ch && ch.trim() && run ? textWidth(run, ch) : 0;
+    const flow = adv > 0.05 && w > adv ? span.closest('.op-flow') : null;
+    if (!flow) {
+      delete span.dataset.lead;
+      span.style.removeProperty('--op-lead-pad');
+      span.opLead = null;
+      return;
+    }
+    const end = (span.getBoundingClientRect().left - flow.getBoundingClientRect().left) / k + w;
+    const pad = ((end % adv) + adv) % adv;
+    const n = Math.min(4000, Math.max(0, Math.floor((w - pad + 0.01) / adv)));
+    span.dataset.lead = ch.repeat(n);
+    span.style.setProperty('--op-lead-pad', pt(pad));
+    span.opLead = { pad, w: n * adv };
+  }
+
   // Tabs can only be sized once the text before them has been laid out.
   function layoutTabs(ctx) {
     for (const t of ctx.tabs) {
@@ -535,7 +618,7 @@
         if (ts.pos > x + TAB_EPS) { stop = ts; break; }
       }
       let target;
-      if (stop) target = stop.pos;
+      if (stop) target = x + tabWidth(t.span, stop, x, k);
       else {
         // A line that starts beside a shape counts its default stops from where it starts, not
         // from the frame's edge (Cymru p62: the dashes beside the photo are 236pt from the
@@ -551,6 +634,7 @@
         target = o + (Math.floor((x - o + TAB_EPS) / ctx.defaultTab) + 1) * ctx.defaultTab;
       }
       t.span.style.width = pt(Math.max(0, target - x));
+      leadTab(t.span, stop, Math.max(0, target - x), k);
     }
     ctx.tabs.length = 0;
   }
@@ -758,9 +842,13 @@
       const xa = (r.left - blk.left) / k + (t.parentNode.opLeft != null ? t.parentNode.opLeft : para.left || 0);
       const stop = (para.tabs || []).find((s) => s.pos > xa + TAB_EPS);
       const x = (r.left - g.opSeg.left) / k, o = g.opSeg.x1;
-      const w = stop ? stop.pos - xa : o + (Math.floor((x - o + TAB_EPS) / def) + 1) * def - x;
-      if (t.opTabW0 == null) t.opTabW0 = t.style.width;
+      const w = stop ? tabWidth(t, stop, xa, k) : o + (Math.floor((x - o + TAB_EPS) / def) + 1) * def - x;
+      if (t.opTabW0 == null) {
+        t.opTabW0 = t.style.width;
+        t.opLead0 = [t.dataset.lead, t.style.getPropertyValue('--op-lead-pad'), t.opLead];
+      }
       t.style.width = pt(Math.max(0, w));
+      leadTab(t, stop, Math.max(0, w), k);
     }
   }
 
@@ -774,7 +862,14 @@
         before.firstChild.appendData(s.firstChild.data);
         s.remove();
       }
-      if (s.opTabW0 != null) { s.style.width = s.opTabW0; s.opTabW0 = null; }
+      if (s.opTabW0 != null) {
+        s.style.width = s.opTabW0;
+        s.opTabW0 = null;
+        const [lead, pad, was] = s.opLead0 || [];
+        if (lead != null) { s.dataset.lead = lead; s.style.setProperty('--op-lead-pad', pad); } else { delete s.dataset.lead; s.style.removeProperty('--op-lead-pad'); }
+        s.opLead = was || null;
+        s.opLead0 = null;
+      }
     }
     const W = flow.opWrap;
     if (!W || !W.holes || !W.holes.length) return false;

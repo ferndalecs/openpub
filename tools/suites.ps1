@@ -43,6 +43,7 @@ $tests = @(
   # (cliptest2 pastes, in another window, what cliptest copied: keep them together, in this order)
   @('samples\Worksheet_8.pub', 'pictest', 300),
   @('samples\Worksheet_8.pub', 'sametest', 300),
+  @('samples\probe\probe-compat.pub', 'compattest', 300),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
 )
@@ -62,6 +63,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx, out\gap-links.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pastetest') { Remove-Item out\paste-look.docx, out\paste-look.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'sametest') { Remove-Item out\same-look.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'compattest') { Remove-Item out\compat.docx, out\compat-same.docx, out\compat.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pictest') { Remove-Item out\pic-look.docx, out\pic-pages.docx -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force out\pagepics -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'converttest') {
     Remove-Item -Recurse -Force out\conv -ErrorAction SilentlyContinue
@@ -96,6 +98,11 @@ foreach ($t in $tests) {
     $n = (Select-String -Path out\log-pictest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
     python tools\pagepics.py out\pagepics Worksheet_8 $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pagepics] ' + $_.Line }
     python tools\docx-inside.py pagepics out\pic-pages.docx $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
+  }
+  # (links, kinds of underline and leaders read from a Publisher file, in what compattest wrote)
+  if ($t[1] -eq 'compattest') {
+    python tools\docx-inside.py compat out\compat.docx out\compat-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
+    python tools\pdflinks.py out\compat.pdf https://www.example.org/words mailto:office@example.org https://www.example.org/shape https://www.example.org/picture | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pdflinks] ' + $_.Line }
   }
   # (linked and highlighted words in the Word document and the PDF that pastetest wrote)
   if ($t[1] -eq 'pastetest') {

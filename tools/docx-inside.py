@@ -121,6 +121,35 @@ elif what == 'same':
     check('...and so is the shape filled with a pattern (two pictures in the file)', len(pngs) >= 2 and len(re.findall(r'<pic:pic\b', xml)) >= 2, pngs)
     spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
     check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
+elif what == 'compat':
+    # (tools/compattest.js) what was read from a Publisher file: links, kinds of underline, leaders
+    xml, same = body(files[0]), body(files[1])
+    def rels_of(path):
+        try:
+            with zipfile.ZipFile(path) as z:
+                return z.read('word/_rels/document.xml.rels').decode('utf-8')
+        except (OSError, zipfile.BadZipFile, KeyError):
+            return ''
+    words = lambda p: ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p))
+    for name, doc, rels in (('to edit', xml, rels_of(files[0])), ('that looks the same', same, rels_of(files[1]))):
+        links = re.findall(r'<w:hyperlink [^>]*r:id="(\w+)"[^>]*>(.*?)</w:hyperlink>', doc, re.S)
+        # (in the document that looks the same every word is a link of its own)
+        got = {}
+        for i, inner in links:
+            t = re.search(r'<Relationship Id="%s"[^>]*Target="([^"]*)"[^>]*TargetMode="External"' % i, rels)
+            if t:
+                got[t.group(1)] = got.get(t.group(1), '') + words(inner)
+        check(f'the document {name}: the linked words from the Publisher file are hyperlinks', got.get('https://www.example.org/words', '').strip() == 'a link' and got.get('mailto:office@example.org', '').strip() == 'this address', got)
+        check('...and so are the linked shape and picture', 'https://www.example.org/shape' in rels and 'https://www.example.org/picture' in rels, re.findall(r'Target="((?:https?|mailto):[^"]*)"', rels))
+        kinds = set(re.findall(r'<w:u w:val="(\w+)"/>', doc))
+        check('...the kinds of underline are Word\'s own', {'single', 'words', 'double', 'dotted', 'thick', 'dash', 'dotDash', 'dotDotDash', 'wave', 'wavyHeavy', 'dottedHeavy', 'dashedHeavy', 'dashDotHeavy', 'dashDotDotHeavy', 'dashLong', 'dashLongHeavy', 'wavyDouble'} <= kinds, sorted(kinds))
+    leaders = re.findall(r'<w:tab w:val="(\w+)" w:leader="(\w+)" w:pos="(\d+)"/>', xml)
+    check('the document to edit: tab stops have their leaders (dots, dashes, a line)', {('right', 'dot', '9200'), ('right', 'hyphen', '9200'), ('right', 'underscore', '9200'), ('center', 'dot', '6000'), ('decimal', 'dot', '6000'), ('left', 'dot', '6000')} <= set(leaders), sorted(set(leaders)))
+    paras = re.findall(r'<w:p>.*?</w:p>', same, re.S)
+    line = [words(p) for p in paras if words(p).startswith('Leader 1 Dot')]
+    check('the document that looks the same: a leader\'s dots are in the line as text', len(line) == 1 and re.search(r'Leader 1 Dot\.{60,}page 12$', line[0].replace(' ', '').replace('Leader1Dot', 'Leader 1 Dot').replace('page12', 'page 12')) is not None, line)
+    contents = [words(p) for p in paras if words(p).startswith('Glossary')]
+    check('...and a contents line ends in its page number', len(contents) == 1 and re.search(r'^Glossary\.{60,}27$', contents[0].replace(' ', '')) is not None, contents)
 else:
     sys.exit('unknown check ' + what)
 print(f'SUMMARY {okN} OK, {failN} FAIL')

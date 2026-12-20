@@ -541,6 +541,8 @@ struct RunProps {
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
+    /// kind of underline (the low byte of property 0x1e; see `underline_name`)
+    underline_kind: Option<u8>,
     size: Option<f32>,
     color: Option<u32>,
     font: Option<u32>,
@@ -579,7 +581,8 @@ struct ParaProps {
     /// list number separator (high word of property 0x58): 0 ")", 2 "."
     list_sep: Option<u32>,
     list_start: Option<u32>,
-    tabs: Vec<(u32, u32)>,
+    /// (position in EMU, kind, leader character or 0)
+    tabs: Vec<(u32, u32, u32)>,
 }
 
 fn run_props(bs: &[Block]) -> RunProps {
@@ -596,7 +599,12 @@ fn run_props(bs: &[Block]) -> RunProps {
             // 0x37 and 0x38 are bold and italic for complex scripts only
             (0x02, BVal::None) => r.bold = Some(true),
             (0x03, BVal::None) => r.italic = Some(true),
-            (0x1e, BVal::Int(v)) => r.underline = Some(*v != 0),
+            // (only the low byte counts: the one above it is left over from something else, as
+            // in a tab stop's kind. Measured with tools/makeprobe10.ps1.)
+            (0x1e, BVal::Int(v)) => {
+                r.underline = Some(*v & 0xff != 0);
+                r.underline_kind = Some((*v & 0xff) as u8);
+            }
             (0x1e, BVal::None) => r.underline = Some(true),
             (0x0c, BVal::Int(v)) => r.size = Some((*v as f64 / EMU_PER_PT) as f32),
             (0x44, BVal::List(l)) => r.color = int(l, 0),
@@ -642,7 +650,7 @@ fn para_props(bs: &[Block]) -> ParaProps {
             (0x32, BVal::List(l)) => {
                 for t in list(l, 0x28).unwrap_or(&[]) {
                     if let BVal::List(sub) = &t.val {
-                        p.tabs.push((int(sub, 0).unwrap_or(0), int(sub, 1).unwrap_or(0)));
+                        p.tabs.push((int(sub, 0).unwrap_or(0), int(sub, 1).unwrap_or(0), int(sub, 2).unwrap_or(0)));
                     }
                 }
             }
@@ -695,6 +703,7 @@ impl RunProps {
             bold: self.bold.or(base.bold),
             italic: self.italic.or(base.italic),
             underline: self.underline.or(base.underline),
+            underline_kind: self.underline_kind.or(base.underline_kind),
             size: self.size.or(base.size),
             color: self.color.or(base.color),
             font: self.font.or(base.font),
@@ -732,6 +741,146 @@ struct QuillData {
     tcd: HashMap<usize, Vec<usize>>,
     /// position in the text stream -> number of the inline object anchored there
     eobj: HashMap<usize, u32>,
+    /// for each character, the link it is part of (an index into `links`)
+    clink: Vec<Option<u32>>,
+    /// web and e-mail addresses of the links on words
+    links: Vec<String>,
+    /// links on words that go somewhere OpenPub can't follow (another page, a file)
+    other_links: u32,
+}
+
+/// A field or link in a story's text.
+struct Token {
+    /// first character, counted from the start of the story, and how many characters
+    start: usize,
+    len: usize,
+    /// 1 a web address, 3 another page of the publication, 4 an e-mail address, 6 a date or
+    /// time, -5 the page number
+    kind: i32,
+    text: Option<String>,
+}
+
+/// The fields and links of one story (a TOKN chunk, whose id is the story's index; measured with
+/// tools/makeprobe10.ps1):
+///   [count] [0x0c] [ffff 0001] [count + 1 positions] [count property blocks]
+///   [count blocks: index of the token's string] [string table]
+/// A property block holds only what differs from the token before it: 0 = type (0x8c0 for a
+/// link), 1 = length in characters, 2 = kind. The string table is [size] [count] [3 numbers]
+/// [count offsets, from where the offsets start], each string a character count and UTF-16.
+fn tokens(d: &[u8], r: &QRef) -> Vec<Token> {
+    let d = &d[..(r.offset + r.len).min(d.len())];
+    let count = u32_at(d, r.offset).unwrap_or(0) as usize;
+    if count == 0 || count > 10_000 {
+        return Vec::new();
+    }
+    let mut at = r.offset + 12;
+    let starts: Vec<usize> = (0..count).filter_map(|i| u32_at(d, at + i * 4).map(|v| v as usize)).collect();
+    if starts.len() != count {
+        return Vec::new();
+    }
+    at += (count + 1) * 4;
+    let mut out = Vec::new();
+    let (mut len, mut kind) = (0usize, 0i32);
+    for &start in &starts {
+        let Some(size) = u32_at(d, at).filter(|s| *s >= 4) else { return Vec::new() };
+        let bs = chunk_blocks(d, at);
+        if let Some(v) = int(&bs, 1) {
+            len = v as usize;
+        }
+        if let Some(v) = int(&bs, 2) {
+            kind = v as i32;
+        }
+        out.push(Token { start, len, kind, text: None });
+        at += size as usize;
+    }
+    let mut index = Vec::new();
+    let mut last = -1i32;
+    for _ in 0..count {
+        let Some(size) = u32_at(d, at).filter(|s| *s >= 4) else { return out };
+        if let Some(v) = int(&chunk_blocks(d, at), 0) {
+            last = v as i32;
+        }
+        index.push(last);
+        at += size as usize;
+    }
+    let strings = u32_at(d, at + 4).unwrap_or(0) as usize;
+    let offs = at + 20;
+    for (t, i) in out.iter_mut().zip(index) {
+        if i < 0 || i as usize >= strings {
+            continue;
+        }
+        let Some(s) = u32_at(d, offs + i as usize * 4).map(|o| offs + o as usize) else { continue };
+        let Some(n) = u16_at(d, s).map(|n| n as usize) else { continue };
+        if let Some(b) = d.get(s + 2..s + 2 + n * 2) {
+            let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            t.text = Some(String::from_utf16_lossy(&u));
+        }
+    }
+    out
+}
+
+/// The web or e-mail address in a link stored with an object (the drawing property 0x382, a
+/// "hyperlink object" as Office documents it in [MS-OSHARED] 2.3.7.1): a class id, a version
+/// and flags, then whichever of a display name, a frame name and an address the flags say.
+fn hlink_address(b: &[u8]) -> Option<String> {
+    const URL_MONIKER: [u8; 16] = [0xe0, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0x00, 0xaa, 0x00, 0x4b, 0xa9, 0x0b];
+    // a string: its length in characters (with the 0 that ends it), then UTF-16
+    fn string(b: &[u8], at: &mut usize) -> Option<String> {
+        let n = u32_at(b, *at)? as usize;
+        let bytes = b.get(*at + 4..(*at + 4).checked_add(n.checked_mul(2)?)?)?;
+        *at += 4 + n * 2;
+        let u: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        Some(String::from_utf16_lossy(&u))
+    }
+    if u32_at(b, 16)? != 2 {
+        return None;
+    }
+    let flags = u32_at(b, 20)?;
+    let mut at = 24;
+    if flags & 0x10 != 0 {
+        string(b, &mut at)?; // the name shown
+    }
+    if flags & 0x80 != 0 {
+        string(b, &mut at)?; // the frame to open it in
+    }
+    if flags & 0x01 == 0 {
+        return None; // (a place in this publication)
+    }
+    let address = if flags & 0x100 != 0 {
+        string(b, &mut at)?
+    } else if b.get(at..at + 16)? == URL_MONIKER {
+        let n = u32_at(b, at + 16)? as usize;
+        let bytes = b.get(at + 20..(at + 20).checked_add(n)?)?;
+        let u: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        String::from_utf16_lossy(&u)
+    } else {
+        return None; // (a file)
+    };
+    crate::model::web_address(&address).map(str::to_string)
+}
+
+/// Publisher's kinds of underline (the low byte of character property 0x1e) by the names
+/// Word gives them; a single line (1) has none. Measured with tools/makeprobe10.ps1.
+fn underline_name(kind: u8) -> Option<&'static str> {
+    Some(match kind {
+        2 => "words",
+        3 => "double",
+        4 => "dotted",
+        6 => "thick",
+        7 => "dash",
+        9 => "dotDash",
+        0x0a => "dotDotDash",
+        0x0b => "wave",
+        0x10 => "wavyHeavy",
+        0x11 => "dottedHeavy",
+        0x12 => "dashedHeavy",
+        0x13 => "dashDotHeavy",
+        0x14 => "dashDotDotHeavy",
+        0x15 => "dashLong",
+        0x16 => "dashLongHeavy",
+        0x17 => "wavyDouble",
+        _ => return None,
+    })
 }
 
 fn parse_quill(d: &[u8]) -> Option<QuillData> {
@@ -867,7 +1016,36 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             }
         }
     }
-    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks })
+    // links on words
+    let mut clink: Vec<Option<u32>> = vec![None; n];
+    let mut links: Vec<String> = Vec::new();
+    let mut other_links = 0;
+    for r in refs.iter().filter(|r| r.name == "TOKN") {
+        let Some(&(_, start, end)) = stories.get(r.id as usize) else { continue };
+        for t in tokens(d, r) {
+            if !matches!(t.kind, 1 | 3 | 4) {
+                continue;
+            }
+            let address = t.text.as_deref().filter(|_| t.kind != 3).map(|a| match crate::model::web_address(a) {
+                None if t.kind == 4 => format!("mailto:{}", a.trim()),
+                _ => a.to_string(),
+            });
+            let Some(address) = address.as_deref().and_then(crate::model::web_address) else {
+                other_links += 1;
+                continue;
+            };
+            let a = start.saturating_add(t.start).min(end);
+            let b = a.saturating_add(t.len).min(end);
+            let idx = links.iter().position(|l| l == address).unwrap_or_else(|| {
+                links.push(address.to_string());
+                links.len() - 1
+            }) as u32;
+            for c in &mut clink[a..b] {
+                *c = Some(idx);
+            }
+        }
+    }
+    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, clink, links, other_links })
 }
 
 fn esc_text(chars: &[u16]) -> String {
@@ -1111,6 +1289,164 @@ pub fn dump_hex(path: &std::path::Path, stream: &str, off: usize, len: usize) ->
         o += 16;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    fn le(v: u32) -> Vec<u8> {
+        v.to_le_bytes().to_vec()
+    }
+    /// A block of numbers as the text stream stores them: its size, then (id, type 0x22, value)s.
+    fn block(items: &[(u8, u32)]) -> Vec<u8> {
+        let mut b = le(4 + items.len() as u32 * 6);
+        for (id, v) in items {
+            b.extend([*id, 0x22]);
+            b.extend(le(*v));
+        }
+        b
+    }
+    /// A TOKN chunk (see `tokens`) for tokens given as (start, properties, string index).
+    fn chunk(story_len: u32, tokens: &[(u32, Vec<(u8, u32)>, u32)], strings: &[&str]) -> Vec<u8> {
+        let mut b = le(tokens.len() as u32);
+        b.extend(le(0x0c));
+        b.extend([0xff, 0xff, 0x01, 0x00]);
+        for t in tokens {
+            b.extend(le(t.0));
+        }
+        b.extend(le(story_len));
+        for t in tokens {
+            b.extend(block(&t.1));
+        }
+        for t in tokens {
+            b.extend(block(&[(0, t.2)]));
+        }
+        let mut table = le(strings.len() as u32);
+        table.extend([0u8; 12]);
+        let mut offs = strings.len() as u32 * 4;
+        let mut body = Vec::new();
+        for s in strings {
+            table.extend(le(offs));
+            let u: Vec<u16> = s.encode_utf16().collect();
+            body.extend((u.len() as u16).to_le_bytes());
+            body.extend(u.iter().flat_map(|c| c.to_le_bytes()));
+            offs += 2 + u.len() as u32 * 2;
+        }
+        table.extend(body);
+        b.extend(le(table.len() as u32 + 4));
+        b.extend(table);
+        b
+    }
+    fn read(bytes: &[u8]) -> Vec<Token> {
+        // (the chunk sits somewhere inside the stream)
+        let mut d = vec![0xEEu8; 7];
+        d.extend(bytes);
+        d.extend([0xEE; 9]);
+        tokens(&d, &QRef { name: "TOKN".into(), id: 0, offset: 7, len: bytes.len() })
+    }
+
+    #[test]
+    fn links_on_words_are_read() {
+        // one link, as Publisher wrote it for "Some words with a link in the middle of them"
+        let one = chunk(45, &[(16, vec![(0, 0x8c0), (1, 6), (2, 1)], 0)], &["https://www.example.org/words"]);
+        let t = read(&one);
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].start, t[0].len, t[0].kind, t[0].text.as_deref()), (16, 6, 1, Some("https://www.example.org/words")));
+        // two: the second says only what differs from the first (its length); a third nothing at all
+        let three = chunk(
+            400,
+            &[(2, vec![(0, 0x8c0), (1, 14), (2, 1)], 0), (305, vec![(1, 15)], 1), (350, vec![], 1)],
+            &["http://example.org/a", "mailto:someone@example.org"],
+        );
+        let t = read(&three);
+        assert_eq!(t.iter().map(|t| (t.start, t.len, t.kind)).collect::<Vec<_>>(), vec![(2, 14, 1), (305, 15, 1), (350, 15, 1)]);
+        assert_eq!(t[1].text.as_deref(), Some("mailto:someone@example.org"));
+        assert_eq!(t[2].text.as_deref(), Some("mailto:someone@example.org"));
+        // a page number: a field with no string (index -1) and no string table
+        let mut page = le(1);
+        page.extend(le(0x0c));
+        page.extend([0xff, 0xff, 0x01, 0x00]);
+        page.extend(le(0));
+        page.extend(le(2));
+        page.extend(block(&[(0, 0), (1, 1), (2, (-5i32) as u32)]));
+        page.extend(block(&[(0, u32::MAX)]));
+        let t = read(&page);
+        assert_eq!((t.len(), t[0].kind, t[0].text.clone()), (1, -5, None));
+        // damaged chunks: cut short anywhere, or with wild numbers - never a panic
+        for n in 0..three.len() {
+            let _ = read(&three[..n]);
+        }
+        let mut wild = three.clone();
+        for i in (0..wild.len()).step_by(3) {
+            wild[i] = 0xff;
+            let _ = read(&wild);
+        }
+    }
+
+    #[test]
+    fn links_on_objects_are_read() {
+        // as Publisher stores "https://www.example.org/shape" with a shape (128 bytes)
+        fn hlink(flags: u32, parts: &[Vec<u8>]) -> Vec<u8> {
+            let mut b = vec![0xd0, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0x00, 0xaa, 0x00, 0x4b, 0xa9, 0x0b];
+            b.extend(le(2));
+            b.extend(le(flags));
+            for p in parts {
+                b.extend(p);
+            }
+            b
+        }
+        fn wide(s: &str) -> Vec<u8> {
+            s.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect()
+        }
+        fn string(s: &str) -> Vec<u8> {
+            let mut b = le(s.encode_utf16().count() as u32 + 1);
+            b.extend(wide(s));
+            b
+        }
+        fn url(s: &str) -> Vec<u8> {
+            let mut b = vec![0xe0, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0x00, 0xaa, 0x00, 0x4b, 0xa9, 0x0b];
+            b.extend(le(wide(s).len() as u32 + 24));
+            b.extend(wide(s));
+            b.extend([0u8; 24]);
+            b
+        }
+        let plain = hlink(3, &[url("https://www.example.org/shape")]);
+        assert_eq!(plain.len(), 128);
+        assert_eq!(hlink_address(&plain).as_deref(), Some("https://www.example.org/shape"));
+        // with a name to show and a frame before the address; and an address stored as a string
+        let named = hlink(0x93, &[string("Our site"), string("_blank"), url("http://example.org/")]);
+        assert_eq!(hlink_address(&named).as_deref(), Some("http://example.org/"));
+        assert_eq!(hlink_address(&hlink(0x103, &[string("mailto:office@example.org")])).as_deref(), Some("mailto:office@example.org"));
+        // not web or e-mail addresses: a place in the publication, a file, a script
+        assert_eq!(hlink_address(&hlink(8, &[string("page2")])), None);
+        assert_eq!(hlink_address(&hlink(0x103, &[string("file:///c:/windows/notepad.exe")])), None);
+        assert_eq!(hlink_address(&hlink(3, &[url("javascript:alert(1)")])), None);
+        // damaged: cut short anywhere, or lengths that run off the end
+        for n in 0..named.len() {
+            let _ = hlink_address(&named[..n]);
+        }
+        let mut long = hlink(0x103, &[le(0xffff_ffff)]);
+        long.extend([0x41; 40]);
+        assert_eq!(hlink_address(&long), None);
+    }
+
+    #[test]
+    fn underlines_and_tab_stops() {
+        // the low byte of the property is the kind; the byte above it is whatever was there
+        let r = run_props(&parse_blocks(&[0x1e, 0x10, 0x0b, 0x08], 0, 4, 0));
+        assert_eq!((r.underline, r.underline_kind.and_then(underline_name)), (Some(true), Some("wave")));
+        let r = run_props(&parse_blocks(&[0x1e, 0x10, 0x01, 0x53], 0, 4, 0));
+        assert_eq!((r.underline, r.underline_kind.and_then(underline_name)), (Some(true), None));
+        let r = run_props(&parse_blocks(&[0x1e, 0x10, 0x00, 0x08], 0, 4, 0));
+        assert_eq!(r.underline, Some(false));
+        assert_eq!(underline_name(3), Some("double"));
+        assert_eq!(underline_name(0x17), Some("wavyDouble"));
+        assert_eq!(underline_name(5), None);
+        assert_eq!(crate::model::web_address(" https://example.org/a?b=1 "), Some("https://example.org/a?b=1"));
+        assert_eq!(crate::model::web_address("https://example.org/\"><script>"), None);
+        assert_eq!(crate::model::web_address("www.example.org"), None);
+    }
 }
 
 include!("builder.rs");

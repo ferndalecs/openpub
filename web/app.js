@@ -1464,10 +1464,11 @@
     if (r.lang) o.lang = r.lang;
     if (r.highlight) o.highlight = r.highlight;
     if (r.link) o.link = r.link;
+    if (r.underline && r.underline_style) o.underline_style = r.underline_style;
     if (r.object) o.object = r.object;
     return o;
   }
-  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '');
+  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '') && ((a.underline && a.underline_style) || '') === ((b.underline && b.underline_style) || '');
 
   /** Reads the runs of one paragraph element (or a fragment of one). */
   function readRuns(node, fallback) {
@@ -2034,6 +2035,7 @@
     if (!r || typeof r !== 'object' || typeof r.text !== 'string') return null;
     const o = { text: cleanText(r.text, 200000), font: typeof r.font === 'string' && r.font.trim() ? r.font.slice(0, 64) : DEFAULT_RUN.font, size: numIn(r.size, 1, 999, 11), color: isHex(r.color) ? r.color : '#000000' };
     for (const k of ['bold', 'italic', 'underline', 'strike']) if (r[k] === true) o[k] = true;
+    if (o.underline && typeof r.underline_style === 'string' && /^[A-Za-z]{1,20}$/.test(r.underline_style)) o.underline_style = r.underline_style;
     if (r.script === 1 || r.script === 2) o.script = r.script;
     if ([1, 2, 3].includes(r.effect)) o.effect = r.effect;
     if (r.caps === 1 || r.caps === 2) o.caps = r.caps;
@@ -2095,7 +2097,7 @@
         if (!had) listIndent(st);
       }
       const base = Object.assign({}, DEFAULT_RUN, baseRun);
-      for (const k of ['text', 'object', 'field', 'link', 'highlight', 'inline']) delete base[k];
+      for (const k of ['text', 'object', 'field', 'link', 'highlight', 'inline', 'underline_style']) delete base[k];
       const runs = p.runs.map((r) => safeRun(Object.assign({}, base, r.look, { text: r.text }))).filter(Boolean);
       return Object.assign(st, { runs: runs.length ? runs : [safeRun(Object.assign({}, base, { text: '' }))] });
     });
@@ -2479,7 +2481,7 @@
   }
   /** (Ctrl+Space, as in Word) the plain look: the font and size stay, everything else goes. */
   function clearLook() {
-    format({ bold: false, italic: false, underline: false, strike: false, script: 0, effect: 0, caps: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, link: null, color: '#000000' });
+    format({ bold: false, italic: false, underline: false, strike: false, script: 0, effect: 0, caps: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, link: null, underline_style: null, color: '#000000' });
   }
 
   // ---- links on words ----------------------------------------------------------------------------
@@ -5863,7 +5865,7 @@
     shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
-    link: (n) => `${n} link${n > 1 ? 's' : ''} on objects ${n > 1 ? "aren't" : "isn't"} kept.`,
+    link: (n) => `${n} link${n > 1 ? 's' : ''} to another page or to a file ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses are).`,
   };
   function lossNotes() {
     const out = [];
@@ -6872,6 +6874,18 @@
           flush();
         }
       }
+    }
+    // the dots, dashes or line that lead to a tab stop (render.js leadTab) are a word of their own
+    for (const tab of flow.querySelectorAll('.op-tab[data-lead]')) {
+      const inside = tab.closest('.op-obj, .op-wrap');
+      if (!tab.opRun || !tab.opLead || !tab.dataset.lead || (inside && flow.contains(inside))) continue;
+      const rc = tab.getBoundingClientRect();
+      if (rc.width < 0.5 || (rc.top + rc.bottom) / 2 > shownTo) continue;
+      const line = lines.filter((l) => l.col === colOf(rc) && l.base != null && l.base > rc.top && l.base < rc.bottom + 1)
+        .sort((a, b) => Math.abs(a.base - (rc.top + 0.8 * rc.height)) - Math.abs(b.base - (rc.top + 0.8 * rc.height)))[0];
+      if (!line) continue;
+      const right = rc.right - tab.opLead.pad * k;
+      line.items.push({ left: right - tab.opLead.w * k, right, text: tab.dataset.lead, s: styleOfRun(tab.opRun) });
     }
     const out = [];
     for (const l of lines) {

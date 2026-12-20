@@ -30,7 +30,17 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
-    let needed = if see_through(doc) {
+    // (format 4) a kind of underline: a run with `underline_style`
+    fn underlines(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(underlines),
+            serde_json::Value::Object(o) => o.get("underline_style").is_some_and(|x| !x.is_null()) || o.values().any(underlines),
+            _ => false,
+        }
+    }
+    let needed = if underlines(doc) {
+        4
+    } else if see_through(doc) {
         3
     } else if in_runs(doc, false) {
         2
@@ -269,6 +279,15 @@ mod tests {
         write(&faded, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.newer.clone(), back.pages[0].shapes[0].transparency), (3, None, 0.8));
+        // a kind of underline is format 4
+        let mut wavy = doc_with_wordart(136);
+        let run = openpub_core::model::Run { text: "x".into(), underline: true, underline_style: Some("wave".into()), ..Default::default() };
+        let para = openpub_core::model::Para { runs: vec![run], ..Default::default() };
+        wavy.pages[0].shapes[0].text = Some(openpub_core::model::TextBody { paras: vec![para], ..Default::default() });
+        write(&wavy, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.newer.clone()), (4, None));
+        assert_eq!(back.pages[0].shapes[0].text.as_ref().unwrap().paras[0].runs[0].underline_style.as_deref(), Some("wave"));
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

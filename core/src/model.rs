@@ -22,7 +22,8 @@ pub struct Document {
     /// lighter, darker or more contrasty in Publisher), "text_turned" (text on its side), "wordart_plain" and
     /// "wordart_near" (WordArt shapes drawn straight, or as a similar shape), "shape_3d",
     /// "shadow_kind" (drawn as a plain offset shadow), "object" (an embedded chart, sheet...: shown as its picture),
-    /// "link". Listed under File > Info, and counted by `--survey`.
+    /// "link" (a link to another page or to a file: web and e-mail addresses are kept). Listed
+    /// under File > Info, and counted by `--survey`.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub losses: std::collections::BTreeMap<String, u32>,
     /// The `.opub` format this document was saved in (`OPUB_FORMAT`; 0: saved before 0.3.47,
@@ -44,7 +45,17 @@ pub struct Document {
 ///   1  (0.3.47)
 ///   2  (0.3.51) highlighting and links on words (`Run::highlight`, `Run::link`)
 ///   3  (0.3.53) see-through pictures (`Shape::transparency`)
-pub const OPUB_FORMAT: u32 = 3;
+///   4  (0.3.57) kinds of underline (`Run::underline_style`)
+pub const OPUB_FORMAT: u32 = 4;
+
+/// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
+/// could break out of where it is written. (`None` for anything else.)
+pub fn web_address(u: &str) -> Option<&str> {
+    let u = u.trim();
+    let l = u.to_ascii_lowercase();
+    let known = l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:");
+    (known && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace() || "\"<>^`|\\".contains(c))).then_some(u)
+}
 
 /// A font's ascent, descent and line gap, as fractions of the font size.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
@@ -102,7 +113,7 @@ pub struct Shape {
     pub flip_v: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub from_master: bool,
-    /// Web or e-mail address the object links to (set in OpenPub).
+    /// Web or e-mail address the object links to (set in OpenPub, or read from the Publisher file).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// Picture adjustments, -100 to 100 (0 = as stored), and black-and-white.
@@ -561,6 +572,12 @@ pub struct Run {
     /// A web or e-mail address the text links to (0.3.51).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The kind of underline, where it isn't a single line (0.3.57; only used while
+    /// `underline` is set). Word's names: "words", "double", "thick", "dotted", "dottedHeavy",
+    /// "dash", "dashedHeavy", "dashLong", "dashLongHeavy", "dotDash", "dashDotHeavy",
+    /// "dotDotDash", "dashDotDotHeavy", "wave", "wavyHeavy", "wavyDouble".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_style: Option<String>,
     /// A shape (table, picture, ...) that sits in the line like a character.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object: Option<Box<Shape>>,

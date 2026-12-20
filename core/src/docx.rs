@@ -1297,6 +1297,7 @@ impl<'a> Exporter<'a> {
                 continue;
             }
             let width = natural(p, &mut self.m);
+            let mut piece = String::new();
             let count = text.chars().count() as i64;
             let next = seg.get(i + 1);
             if is_space(p) && next.is_some() && count > 0 {
@@ -1307,11 +1308,11 @@ impl<'a> Exporter<'a> {
                 // shared out whole twentieths at a time: the first spaces of the run get one more
                 let (each, more) = (add.div_euclid(count), add.rem_euclid(count));
                 if more == 0 || count == 1 {
-                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
+                    let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
                 } else {
                     let cut = text.char_indices().nth(more as usize).map(|(k, _)| k).unwrap_or(text.len());
-                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
-                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
+                    let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
+                    let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
                 }
                 at += want;
             } else {
@@ -1326,13 +1327,24 @@ impl<'a> Exporter<'a> {
                 let add = if shown > 0 && count > 0 && (off * 4 <= width.max(shown) || off <= 30) { shown - width } else { 0 };
                 let (each, more) = (add.div_euclid(count), add.rem_euclid(count));
                 if more == 0 || count == 1 {
-                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
+                    let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
                 } else {
                     let cut = text.char_indices().nth(more as usize).map(|(k, _)| k).unwrap_or(text.len());
-                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
-                    let _ = write!(o, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
+                    let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
+                    let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
                 }
                 at += width + add;
+            }
+            // linked words: a hyperlink around the piece (web and e-mail addresses only)
+            if let Some(u) = run.link.as_deref().and_then(web_link) {
+                self.links.push(u.to_string());
+                let _ = write!(
+                    o,
+                    "<w:hyperlink xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{}\" w:history=\"1\">{piece}</w:hyperlink>",
+                    self.links.len() - 1
+                );
+            } else {
+                o.push_str(&piece);
             }
         }
     }
@@ -2317,7 +2329,9 @@ fn rpr_spaced(r: &Run, hide: bool, add: i64) -> String {
         let _ = write!(o, "<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>");
     }
     if r.underline {
-        o.push_str("<w:u w:val=\"single\"/>");
+        // (the kinds of underline carry Word's own names; anything else is a single line)
+        let kind = r.underline_style.as_deref().filter(|k| k.len() <= 20 && k.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or("single");
+        let _ = write!(o, "<w:u w:val=\"{kind}\"/>");
     }
     // highlighting: as shading, which takes any colour (Word's own highlight has 16)
     if let Some(h) = r.highlight.as_deref().and_then(hex6) {
@@ -3167,6 +3181,13 @@ mod tests {
         assert!(rpr(&r, false).contains("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/>"));
         let bad = Run { highlight: Some("\"/><w:evil/>".into()), ..r };
         assert!(!rpr(&bad, false).contains("evil"));
+        // kinds of underline (0.3.57) carry Word's names; anything else is a single line
+        let wavy = Run { text: "x".into(), underline: true, underline_style: Some("wave".into()), ..Default::default() };
+        assert!(rpr(&wavy, false).contains("<w:u w:val=\"wave\"/>"));
+        let odd = Run { underline_style: Some("wave\"/><w:evil/>".into()), ..wavy.clone() };
+        assert!(rpr(&odd, false).contains("<w:u w:val=\"single\"/>") && !rpr(&odd, false).contains("evil"));
+        let off = Run { underline: false, ..wavy };
+        assert!(!rpr(&off, false).contains("<w:u "));
     }
 
     #[test]

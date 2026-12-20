@@ -86,7 +86,7 @@ const LOSSES: [(&str, &str, &str); 9] = [
     ("shape_3d", "3-D shapes", "3-D effects on shapes"),
     ("shadow_kind", "soft or slanted shadows", "Soft or slanted shadows"),
     ("object", "objects from other programs", "Objects from other programs (shown as pictures)"),
-    ("link", "links on objects", "Links on objects"),
+    ("link", "links to a page or file", "Links to another page or to a file (web and e-mail links are kept)"),
 ];
 
 fn count(shapes: &[Shape], row: &mut Row) {
@@ -316,7 +316,7 @@ mod tests {
         let text = std::fs::read_to_string(&out).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3, "{text}");
-        assert!(lines[0].starts_with("\u{feff}file,") && lines[0].ends_with("links on objects"));
+        assert!(lines[0].starts_with("\u{feff}file,") && lines[0].ends_with("links to a page or file"));
         // (a name that a spreadsheet would take for a formula is guarded, and quoted)
         assert!(lines[1].starts_with("\"'=cmd, it's.pub\",3,"), "{}", lines[1]);
         assert_eq!(csv("say \"hi\""), "\"say \"\"hi\"\"\"");

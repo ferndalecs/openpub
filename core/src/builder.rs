@@ -454,7 +454,7 @@ impl TextCtx<'_> {
             let mut k = i;
             while k <= mark {
                 let mut m = k;
-                while m <= mark && q.cprops[m] == q.cprops[k] {
+                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] {
                     m += 1;
                 }
                 let rp = q.cprops[k].map(|x| q.runs[x].clone()).unwrap_or_default().over(base_run);
@@ -499,14 +499,15 @@ impl TextCtx<'_> {
                     field: if rp.field == Some(5) { Some("page".into()) } else { None },
                     lang: rp.lang.filter(|l| *l > 0 && *l < 0x10000).unwrap_or(0),
                     highlight: None,
-                    link: None,
+                    link: q.clink[k].and_then(|i| q.links.get(i as usize)).cloned(),
+                    underline_style: rp.underline_kind.filter(|_| rp.underline == Some(true)).and_then(underline_name).map(str::to_string),
                     object: None,
                     inline,
                 };
                 // the paragraph mark keeps its formatting as an empty run, so that empty
                 // paragraphs get the right height
                 let same_format = |a: &Run, b: &Run| {
-                    a.inline.is_none() && b.inline.is_none() && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.scale == b.scale && a.field == b.field
+                    a.inline.is_none() && b.inline.is_none() && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.scale == b.scale && a.field == b.field && a.link == b.link && a.underline_style == b.underline_style
                 };
                 match para.runs.last_mut() {
                     Some(last) if !run.text.is_empty() && same_format(last, &run) => last.text.push_str(&run.text),
@@ -552,16 +553,18 @@ fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
     } else {
         p.bullet.filter(|c| *c >= 0x20).map(|code| Bullet { text: char::from_u32(code).unwrap_or('\u{2022}').to_string(), font: p.bullet_font.map(|f| cx.font(Some(f))), number: None, start: None, separator: None })
     };
-    let tab = |(pos, kind): &(u32, u32)| Tab {
+    // (kinds and leaders measured with tools/makeprobe10.ps1: 1 is a right stop and 2 a centre
+    // one; the leader is the character that fills the gap, ".", "-" or "_")
+    let tab = |(pos, kind, leader): &(u32, u32, u32)| Tab {
         pos: *pos as f64 / PT,
         align: match kind & 0xff {
-            1 => "center",
-            2 => "right",
+            1 => "right",
+            2 => "center",
             3 => "decimal",
             _ => "left",
         }
         .into(),
-        leader: None,
+        leader: char::from_u32(*leader).filter(|c| *c > ' ' && !c.is_control()),
     };
     Para {
         align: match p.align.unwrap_or(0) {
@@ -1224,6 +1227,10 @@ impl<'a> Conv<'a> {
         if is_text_box && sh.text.is_none() && sh.fill.is_none() && sh.line.is_none() {
             return; // an empty, invisible frame
         }
+        // a web or e-mail address the object links to
+        if sh.link.is_none() {
+            sh.link = s.complex.get(&0x382).and_then(|b| hlink_address(b));
+        }
         if seq == 0 || self.counted.insert(seq) {
             self.count_losses(s, &sh);
         }
@@ -1262,7 +1269,8 @@ impl<'a> Conv<'a> {
         if s.flags & 0x10 != 0 {
             lost.push("object");
         }
-        if s.complex.contains_key(&0x382) {
+        // (a link to another page or to a file: web and e-mail addresses are kept)
+        if s.complex.contains_key(&0x382) && sh.link.is_none() {
             lost.push("link");
         }
         for what in lost {
@@ -1434,6 +1442,9 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     }
     doc.images = cv.images;
     doc.losses = cv.losses;
+    if let Some(n) = quill.as_ref().map(|q| q.other_links).filter(|n| *n > 0) {
+        *doc.losses.entry("link".into()).or_default() += n;
+    }
     compute_wraps(&mut doc);
     crate::fonts::attach(&mut doc);
     Ok(doc)
