@@ -554,10 +554,11 @@
             <button id="distv" title="Space evenly down: equal gaps between three or more objects" aria-label="Space evenly down"><svg class="i"><use href="#i-distv"/></svg></button>
             <button id="flipv" class="ib" title="Flip top to bottom"><svg class="i"><use href="#i-flipv"/></svg>Flip</button>
           </div>
-        </div>
-        <div class="gb col">
-          <div class="r"><label class="fld" for="alnto" title="What the Align and Space evenly buttons line things up with">Line up with</label></div>
-          <div class="r">
+          <!-- (this line stands where the group's name would: a third row of full-size controls
+               is taller than the ribbon, and a column beside the buttons made the group too
+               wide to stay open in a 1366-pixel window) -->
+          <div class="r lineup">
+            <label for="alnto" title="What the Align and Space evenly buttons line things up with">Line up with</label>
             <select id="alnto" aria-label="Line up with" title="What the Align and Space evenly buttons line things up with">
               <option value="auto">Each other</option>
               <option value="page">The page</option>
@@ -565,7 +566,6 @@
             </select>
           </div>
         </div>
-        <div class="gl">Align and flip</div>
       </div>
       <div class="grp" role="group" aria-label="Rotate" data-fold="4">
         <div class="gb col">

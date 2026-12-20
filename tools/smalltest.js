@@ -36,6 +36,8 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
     };
     const kinds = { textbox: (x) => x.text && !x.table, table: (x) => x.table, picture: (x) => x.image != null };
     const ribbonBottom = {};
+    // (controls of an open group that are lower than the ribbon: over the ruler and the page)
+    const hanging = (name) => { const p = $('p-' + name), b = p.getBoundingClientRect().bottom; return [...p.querySelectorAll('.grp:not(.folded) button, .grp:not(.folded) select, .grp:not(.folded) input, .grp:not(.folded) label')].filter((el) => el.offsetParent && !el.closest('.pop, .menu > div') && el.getBoundingClientRect().bottom > b + 1).map((el) => el.id || el.textContent.trim().slice(0, 20)); };
     for (const name of ['home', 'insert', 'page', 'textbox', 'shape', 'table', 'picture']) {
       const k = kinds[name] || (name === 'shape' && kinds.textbox);
       if (k) {
@@ -50,6 +52,7 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
       ribbonBottom[name] = document.querySelector('.ribbon').getBoundingClientRect().bottom;
       check(`${name}: the ribbon is one row`, rows(name) === 1, groups(name).map((g) => g.getAttribute('aria-label') + '@' + g.offsetTop));
       check(`${name}: nothing sticks out of the window`, outside(name).length === 0, outside(name));
+      check(`${name}: no control hangs below the ribbon`, hanging(name).length === 0, hanging(name));
     }
     const heights = Object.values(ribbonBottom);
     check('every tab keeps the same ribbon height, so the page doesn\'t jump', Math.max(...heights) - Math.min(...heights) < 2, ribbonBottom);

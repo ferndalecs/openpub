@@ -261,6 +261,10 @@ body:not(.has-doc) #status { visibility: hidden; }
 #bar #linewidth { width: 96px; }
 #bar #dash { width: 170px; }
 #p-shape .fld, #p-textbox .fld { min-width: 0; }
+/* "Line up with", the Align group's last line, in the place and size of a group's name */
+#bar .ribbon .lineup { height: 18px; margin-top: -3px; gap: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+#bar .ribbon .lineup select { height: 18px; font-size: 11px; padding: 0 1px; border-color: transparent; background: none; color: var(--ink); }
+#bar .ribbon .lineup select:hover, #bar .ribbon .grp.folded .lineup select { border-color: var(--bar-line); background: #fff; }
 #p-textbox .fld { justify-content: flex-end; }
 #p-textbox .grp:first-child .r .fld:first-child { width: 96px; }
 #p-textbox .grp:first-child .r .fld:last-child { width: 120px; }

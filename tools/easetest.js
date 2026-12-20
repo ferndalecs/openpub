@@ -223,6 +223,16 @@ const caretAtEnd = () => {
     await wait(150);
     const pick = $('alnto');
     check('Shape Format has Space evenly buttons and a "Line up with" list', (!!$('disth').offsetParent || !!$('disth').closest('.grp.folded')) && !!$('distv') && pick.options.length === 3); // (on a small screen the group is one button that opens)
+    // (0.3.58: the list was under the two rows of buttons, lower than the ribbon, over the ruler)
+    const hanging = (name) => { const p = $('p-' + name), b = p.getBoundingClientRect().bottom; return [...p.querySelectorAll('.grp:not(.folded) button, .grp:not(.folded) select, .grp:not(.folded) input, .grp:not(.folded) label')].filter((el) => el.offsetParent && !el.closest('.pop, .menu > div') && el.getBoundingClientRect().bottom > b + 1).map((el) => el.id || el.textContent.trim().slice(0, 20)); };
+    for (const name of ['home', 'insert', 'page', 'textbox', 'shape']) {
+      T.showTab(name);
+      await wait(250);
+      check(`${name}: no control hangs below the ribbon`, hanging(name).length === 0, hanging(name));
+    }
+    const al = pick.closest('.grp');
+    check('"Line up with" is the Align group\'s last line, inside the ribbon', !!pick.offsetParent && !al.classList.contains('folded') && pick.getBoundingClientRect().top >= $('flipv').getBoundingClientRect().bottom - 1 && pick.getBoundingClientRect().bottom <= $('p-shape').getBoundingClientRect().bottom + 0.5 && al.getBoundingClientRect().bottom <= $('p-shape').getBoundingClientRect().bottom + 0.5, [pick.getBoundingClientRect().top, pick.getBoundingClientRect().bottom, $('flipv').getBoundingClientRect().bottom, $('p-shape').getBoundingClientRect().bottom, al.className]);
+    check('...and the group is no wider than its buttons need', al.getBoundingClientRect().width < 230, al.getBoundingClientRect().width);
     pick.value = 'margins';
     pick.dispatchEvent(new Event('change', { bubbles: true }));
     T.select(page, bySeq(P));
