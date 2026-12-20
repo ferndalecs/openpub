@@ -1259,8 +1259,9 @@ impl<'a> Conv<'a> {
         }
         if sh.wordart.is_some() {
             match s.shape_type {
-                137 | 140..=143 | 166 | 167 => lost.push("wordart_plain"),
-                146..=151 => lost.push("wordart_near"),
+                // (the two rings; stop and the chevrons are drawn since 0.3.62)
+                142 | 143 => lost.push("wordart_plain"),
+                146..=151 | 166 | 167 => lost.push("wordart_near"),
                 _ => {}
             }
         } else if on(0x2bf, 3) {

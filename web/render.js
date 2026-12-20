@@ -2547,6 +2547,14 @@
     const bow = (t) => 4 * t * (1 - t); // 0 at the ends, 1 in the middle
     const v = (t) => Math.abs(2 * t - 1); // 1 at the ends, 0 in the middle
     switch (shape.shape_type) {
+      // stop, chevron up / down (0.3.62; tools/makeprobe11.ps1): the edges meet in a point in the middle
+      case 137: { const a = Math.min(0.45, A(0.25)); return { top: (t) => a * v(t), bottom: (t) => 1 - a * v(t) }; }
+      case 140: { const a = Math.min(0.9, A(0.25)); return { top: (t) => a * v(t), bottom: (t) => 1 - a * (1 - v(t)) }; }
+      case 141: { const a = Math.min(0.9, A(0.25)); return { top: (t) => a * (1 - v(t)), bottom: (t) => 1 - a * v(t) }; }
+      // deflate-inflate (-deflate): shapes for two or three lines. One line takes the first
+      // line's place, as Publisher draws it: a band at the top of the shape
+      case 166: return { top: () => 0.04, bottom: () => 0.4 };
+      case 167: return { top: () => 0.05, bottom: () => 0.33 };
       case 138: { const a = A(0.5); return { top: (t) => a * v(t), bottom: () => 1 }; } // triangle up
       case 139: { const a = A(0.5); return { top: () => 0, bottom: (t) => a + (1 - a) * (1 - v(t)) }; } // triangle down
       // cascade up / down: rising and growing towards one end

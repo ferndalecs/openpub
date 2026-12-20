@@ -433,8 +433,10 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     tables; on one (Cymru textbook p43: bold Comic Sans, 2.25pt borders, no cell margins)
     Publisher's text is a point higher, for a reason not found.
   * Not drawn as in Publisher, and counted for each file (File > Info, `--survey`): soft, slanted and double shadows are drawn as a plain offset shadow; 3-D effects on shapes
-    other than WordArt aren't drawn; WordArt in the stop, chevron, ring and deflate-inflate
-    shapes is drawn straight, and circle, button and pour as arches; objects from other
+    other than WordArt aren't drawn; WordArt in the two ring shapes is drawn straight, circle,
+    button and pour as arches, and the deflate-inflate shapes (made for two or three lines) as
+    one small line where Publisher puts it (stop and the chevrons are drawn since 0.3.62,
+    `tools/makeprobe11.ps1`); objects from other
     programs (an Excel chart) are shown as their picture; links to another page of the
     publication or to a file aren't kept (links to web and e-mail addresses are, 0.3.57).
     System colours (Windows' own "window text" and the like) come out black.
