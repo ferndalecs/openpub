@@ -122,6 +122,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
+  * **Header and footer** (0.3.68): Insert > Header & footer asks once for the words at the
+    top and at the foot of every page and whether to number the pages, and keeps them on
+    every page - pages added later too - without the master-page view. Asking again shows
+    what is there and changes it; Remove takes them off. They are two master-page text boxes
+    (`role` "header" / "footer"), so they can also be restyled in Page > Master page (changing them in the question again
+    puts the plain look back). Not yet:
+    a different first page, left and right pages, or named master pages.
   * **The school's template folder** (0.3.67): IT names a folder - `TEMPLATEFOLDER="..."` when
     installing, or the policy value `TemplateFolder` under `HKLM\Software\Policies\OpenPub`,
     which wins - and File > New lists the publications in it (`.opub` and `.pub`) under "From

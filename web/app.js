@@ -2618,6 +2618,99 @@
   const LINK_HELP = 'Type or paste a web address, or an e-mail address. Ctrl+click opens a link.';
   let linkFor = null;
   const linkAskOpen = () => !$('linkask').hidden;
+
+  // ---- header and footer (0.3.68) ----------------------------------------------------------
+  // Words at the top and the foot of every page, and page numbers, from one question - without
+  // the master-page view. They are two text boxes kept on every page as master-page items
+  // (from_master), marked with their role so that the question finds them again.
+  const hfAskOpen = () => !$('hfask').hidden;
+  const HF_SIZE = 10, HF_H = 18, HF_EDGE = 12;
+  /** What the publication's header and footer say now: { header, footer, number }. */
+  function headerFooter() {
+    const out = { header: '', footer: '', number: false };
+    if (!doc) return out;
+    for (const pg of doc.pages) {
+      for (const s of pg.shapes) {
+        if (!s.from_master || !s.text || (s.role !== 'header' && s.role !== 'footer')) continue;
+        const runs = s.text.paras.flatMap((p) => p.runs);
+        let words = runs.filter((r) => !r.field && !r.object).map((r) => r.text).join('').replace(/\s+$/, '');
+        // (the dash setHeaderFooter puts between the footer's words and the page number isn't the user's)
+        if (s.role === 'footer' && runs.some((r) => r.field === 'page')) { out.number = true; words = words.replace(/\s*\u2013$/, ''); }
+        if (!out[s.role]) out[s.role] = words;
+      }
+      if (out.header || out.footer || out.number) break;
+    }
+    return out;
+  }
+  /** Puts a header and a footer on every page (empty words and no number: takes them off). */
+  function setHeaderFooter(header, footer, number) {
+    if (!doc) return false;
+    const clean = (t) => String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').trim().slice(0, 200);
+    header = clean(header);
+    footer = clean(footer);
+    commitEdit();
+    if (masterMode) setMasterMode(false);
+    pushUndo(null);
+    const font = (() => { for (const pg of doc.pages) for (const s of pg.shapes) if (s.text && !s.role) for (const p of s.text.paras) for (const r of p.runs) if (r.font) return r.font; return DEFAULT_RUN.font; })();
+    const box = (role, runs) => {
+      const body = newTextBody('');
+      body.valign = role === 'header' ? 'top' : 'bottom';
+      body.paras = [Object.assign({}, DEFAULT_PARA, { align: 'center', runs })];
+      return { kind: 'text', shape_type: 202, from_master: true, role, x: SNAP_MARGIN, y: role === 'header' ? HF_EDGE : doc.height - HF_EDGE - HF_H, w: doc.width - 2 * SNAP_MARGIN, h: HF_H, text: body };
+    };
+    const run = (text, more) => Object.assign({}, DEFAULT_RUN, { font, size: HF_SIZE, text }, more);
+    const made = [];
+    if (header) made.push(box('header', [run(header)]));
+    if (footer || number) {
+      const runs = [];
+      if (footer) runs.push(run(footer + (number ? '  \u2013  ' : '')));
+      if (number) runs.push(run('#', { field: 'page' }));
+      made.push(box('footer', runs));
+    }
+    // (one number each for all the pages: a master-page item is the same item on every page)
+    for (const s of made) s.seq = nextSeq++;
+    for (const pg of doc.pages) {
+      const rest = pg.shapes.filter((s) => !(s.from_master && (s.role === 'header' || s.role === 'footer')));
+      const masters = rest.filter((s) => s.from_master), own = rest.filter((s) => !s.from_master);
+      pg.shapes = masters.concat(clone(made), own);
+    }
+    sel = null;
+    textSel = null;
+    setDirty(true);
+    for (let i = 0; i < doc.pages.length; i++) rerender(i);
+    buildThumbs();
+    updateButtons();
+    syncToolbar();
+    return true;
+  }
+  function headerFooterCommand() {
+    if (!doc || busy) return;
+    commitEdit();
+    const now = headerFooter();
+    $('hfhead').value = now.header;
+    $('hffoot').value = now.footer;
+    $('hfnum').checked = now.number;
+    $('hfdel').hidden = !(now.header || now.footer || now.number);
+    $('hfask').hidden = false;
+    $('hfhead').focus();
+    $('hfhead').select();
+  }
+  function answerHeaderFooter(what) {
+    $('hfask').hidden = true;
+    if (what === 'set') setHeaderFooter($('hfhead').value, $('hffoot').value, $('hfnum').checked);
+    else if (what === 'remove') setHeaderFooter('', '', false);
+    view.focus();
+  }
+  function hfKey(e) {
+    const stops = ['hfhead', 'hffoot', 'hfnum', 'hfdel', 'hfok', 'hfcancel'].map($).filter((b) => !b.hidden);
+    if (e.key === 'Escape') { e.preventDefault(); answerHeaderFooter('cancel'); }
+    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerHeaderFooter('set'); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
   /** The stretch of a paragraph around `pos` that has the link `link`. */
   function linkExtent(owner, pos, link) {
     const para = owner.paras[Math.min(pos.p, owner.paras.length - 1)];
@@ -7701,6 +7794,10 @@
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
+  on('addhf', headerFooterCommand);
+  on('hfok', () => answerHeaderFooter('set'));
+  on('hfdel', () => answerHeaderFooter('remove'));
+  on('hfcancel', () => answerHeaderFooter('cancel'));
   $('stylebtn').addEventListener('click', fillStyles, true);
   on('styleupdate', () => { closeMenus(); updateStyle(); });
   on('styleclear', () => { closeMenus(); clearStyle(); });
@@ -7986,6 +8083,7 @@
   window.addEventListener('keydown', (e) => {
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
+    if (hfAskOpen()) { hfKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
@@ -8181,7 +8279,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
-      fillSchool,
+      fillSchool, headerFooter, setHeaderFooter, headerFooterCommand, answerHeaderFooter,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,

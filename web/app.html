@@ -311,6 +311,7 @@
             <div class="r">
               <button id="addpagenum" class="ib" title="Put the page number where the cursor is - or, with no text being typed, in a box at the foot of the page"><span class="fa">#</span>Page number</button>
               <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
+              <button id="addhf" class="ib" title="Words at the top and the foot of every page, and page numbers"><span class="fa">▭</span>Header &amp; footer</button>
             </div>
           </div>
         </div>
@@ -1013,6 +1014,20 @@
 </div>
 <div id="notes" hidden role="status"></div>
 <div id="pastechip" hidden role="group" aria-label="Paste options"><span>Pasted with its look.</span><button id="pastechipplain" title="Take the pasted words' look away: they become like the text around them (Ctrl+Alt+V)">Keep text only</button><button id="pastechipx" title="Keep it as it is" aria-label="Keep it as it is">×</button></div>
+<div id="hfask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="hfq" aria-describedby="hfd">
+    <h2 id="hfq">Header and footer</h2>
+    <p id="hfd">These go on every page of the publication. Leave a box empty for none.</p>
+    <label class="askfield">At the top <input id="hfhead" type="text" maxlength="200" autocomplete="off" aria-label="Header: words at the top of every page"></label>
+    <label class="askfield">At the foot <input id="hffoot" type="text" maxlength="200" autocomplete="off" aria-label="Footer: words at the foot of every page"></label>
+    <label class="askcheck"><input id="hfnum" type="checkbox"> Page number at the foot</label>
+    <div class="askbtns">
+      <button id="hfdel" title="Take the header and footer off every page">Remove</button>
+      <button id="hfok" class="primary" title="Put these on every page (Enter)">OK</button>
+      <button id="hfcancel" title="Change nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="linkask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="linkq" aria-describedby="linkd">
     <h2 id="linkq">Link these words</h2>

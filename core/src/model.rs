@@ -159,6 +159,9 @@ pub struct Shape {
     pub flip_v: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub from_master: bool,
+    /// "header" or "footer" (0.3.68): the box Insert > Header and footer keeps on every page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// Web or e-mail address the object links to (set in OpenPub, or read from the Publisher file).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
