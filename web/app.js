@@ -164,8 +164,10 @@
       for (const [a, b] of spreadRows(n)) {
         const row = document.createElement('div');
         row.className = 'row';
-        row.appendChild(mk(a));
-        row.appendChild(mk(b));
+        // (a page with no partner - the first, and the last of an even number - is on its own
+        // in the middle, as Publisher shows it; an empty place beside it looked like a fault)
+        if (a >= 0) row.appendChild(mk(a));
+        if (b >= 0) row.appendChild(mk(b));
         pagesEl.appendChild(row);
       }
     } else {

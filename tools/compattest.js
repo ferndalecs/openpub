@@ -193,6 +193,29 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     const sp = [...flowOf(3, find(3, 'Some words')).querySelectorAll('span')].find((x) => x.textContent === 'a link');
     check('the linked words say where they go', !!sp && /example\.org\/words/.test(sp.title), sp && sp.title);
 
+    // ---- two pages side by side (0.3.61): as Publisher pairs them - 1 | 2 3 | 4 - a page on
+    // its own in the middle, a pair as one spread with one shadow
+    const spread = $('spread');
+    spread.checked = true;
+    spread.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(900);
+    const rows = [...document.querySelectorAll('#pages > .row')];
+    const sheetsIn = rows.map((r) => [...r.children].filter((c) => c.classList.contains('sheet')));
+    check('two pages: four pages are three rows - 1, 2 and 3, 4', rows.length === 3 && sheetsIn.map((s) => s.length).join() === '1,2,1' && !document.querySelector('#pages .sheet.blank'), sheetsIn.map((s) => s.length));
+    if (rows.length === 3) {
+      const vr = $('view').getBoundingClientRect(), mid = vr.left + $('view').clientWidth / 2;
+      const c = (el) => { const r = el.getBoundingClientRect(); return (r.left + r.right) / 2; };
+      check('...a page on its own is in the middle, not to one side of an empty place', Math.abs(c(sheetsIn[0][0]) - mid) < 2 && Math.abs(c(sheetsIn[2][0]) - mid) < 2, [c(sheetsIn[0][0]), c(sheetsIn[2][0]), mid]);
+      const [l, r] = sheetsIn[1].map((s) => s.getBoundingClientRect());
+      check('...a pair is side by side, touching, in the middle', Math.abs(l.right - r.left) < 0.5 && Math.abs(l.top - r.top) < 0.5 && Math.abs((l.left + r.right) / 2 - mid) < 2, [l.left, l.right, r.left, r.right, mid]);
+      check('...with one shadow round the pair, none from one page onto the other', getComputedStyle(rows[1]).boxShadow !== 'none' && sheetsIn[1].every((s) => getComputedStyle(s).boxShadow === 'none'), [getComputedStyle(rows[1]).boxShadow, getComputedStyle(sheetsIn[1][0]).boxShadow]);
+      check('...and a thin line down the fold', getComputedStyle(sheetsIn[1][1], '::before').width === '1px' && getComputedStyle(sheetsIn[1][0], '::before').content === 'none', getComputedStyle(sheetsIn[1][1], '::before').width);
+    }
+    spread.checked = false;
+    spread.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(700);
+    check('...and one page at a time again when it is switched off', document.querySelectorAll('#pages > .sheet').length === 4 && !document.querySelector('#pages > .row'));
+
     // ---- the Word documents and the PDF (looked into by the runner)
     T.send({ cmd: 'docx', doc: OpenPubApp.docJson(), path: out + 'compat.docx' });
     await wait(2500);

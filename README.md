@@ -49,7 +49,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   each with a Show button) and Help (how to do the common things, and the keyboard
   shortcuts - F1 or the ? button).
 * **Status bar**: page navigation, the selected object with its position and size (and how to
-  type in it), rulers on or off, the two-page view and a zoom slider (10% to 800%).
+  type in it), rulers on or off, the two-page view (pages paired as in Publisher - 1, 2 and 3, 4 and 5... - a pair drawn as one spread with a line down the fold, a page with no partner on its own in the middle, 0.3.61) and a zoom slider (10% to 800%).
 * **Rulers** along the top and left of the pages, as in Publisher: centimetres from the corner of
   the page being worked on, the selected objects' extent shaded and the pointer marked.
 * **Accessibility**: every control has a name for screen readers and a visible focus outline,
