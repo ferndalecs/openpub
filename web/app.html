@@ -136,6 +136,17 @@
             <button id="super" class="tog" title="Superscript" aria-label="Superscript">x<sup>2</sup></button>
             <button id="sub" class="tog" title="Subscript" aria-label="Subscript">x<sub>2</sub></button>
             <label class="swatch" title="Text colour">A<input id="color" type="color" value="#000000" aria-label="Text colour"></label>
+            <div class="menu"><button id="hilite" title="Highlight the selected words (Ctrl+Alt+H)" aria-label="Highlight" aria-haspopup="true" aria-expanded="false" aria-controls="hilitepop"><span class="hl">ab</span></button>
+              <div class="pop grid hilitegrid" id="hilitepop" hidden>
+                <button data-hl="#ffff00" style="background:#ffff00" title="Yellow" aria-label="Yellow highlight"></button>
+                <button data-hl="#00ff00" style="background:#00ff00" title="Green" aria-label="Green highlight"></button>
+                <button data-hl="#00ffff" style="background:#00ffff" title="Turquoise" aria-label="Turquoise highlight"></button>
+                <button data-hl="#ff99cc" style="background:#ff99cc" title="Pink" aria-label="Pink highlight"></button>
+                <button data-hl="#ffc000" style="background:#ffc000" title="Orange" aria-label="Orange highlight"></button>
+                <button data-hl="#d9d9d9" style="background:#d9d9d9" title="Grey" aria-label="Grey highlight"></button>
+                <button data-hl="" class="wide" title="Take the highlighting off">No highlight</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="gl">Font</div>
@@ -286,6 +297,7 @@
             </div>
             <div class="r">
               <button id="addpagenum" class="ib" title="Put the page number where the cursor is - or, with no text being typed, in a box at the foot of the page"><span class="fa">#</span>Page number</button>
+              <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
             </div>
           </div>
         </div>
@@ -909,6 +921,9 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>. To number every page, do it on the master page (<b>Page</b> &gt; <b>Master page</b>).</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again.</p></div>
+        <div><h3>Paste from Word or a web page</h3><p><kbd>Ctrl+V</kbd> keeps bold, italic, sizes, colours, highlighting, links and bullet lists. If you only wanted the words, click <b>Keep text only</b> on the small bar that appears (or press <kbd>Ctrl+Alt+V</kbd>).</p></div>
+        <div><h3>Highlight words</h3><p>Select the words, then <b>Home</b> &gt; the <b>ab</b> highlighter and pick a colour. <b>No highlight</b> takes it off.</p></div>
+        <div><h3>Make words a link</h3><p>Select the words and press <kbd>Ctrl+K</kbd> (or <b>Insert</b> &gt; <b>Link</b>), then type the web address. <kbd>Ctrl</kbd>+click the words to open it. Links still work in a PDF or Word file.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
         <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing.</p></div>
         <div><h3>In front and behind</h3><p>Select an object, then <b>Home</b> &gt; <b>Forward</b> or <b>Backward</b> to move it past the next object it overlaps, or <b>Bring to front</b> / <b>Send to back</b> to go all the way.</p></div>
@@ -935,6 +950,9 @@
         <tr><th>This help</th><td><kbd>F1</kbd></td><th>Keep proportions, 15° steps</th><td>hold <kbd>Shift</kbd> while resizing or turning</td></tr>
         <tr><th>Select the next / previous object on the page</th><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td><th>Leave the page (to the buttons)</th><td><kbd>Esc</kbd>, then <kbd>Tab</kbd></td></tr>
         <tr><th>Forward / backward one step</th><td><kbd>Ctrl+]</kbd> / <kbd>Ctrl+[</kbd></td><th>To the front / to the back</th><td><kbd>Ctrl+Shift+]</kbd> / <kbd>Ctrl+Shift+[</kbd></td></tr>
+        <tr><th>Link the selected words (or object)</th><td><kbd>Ctrl+K</kbd></td><th>Highlight / plain look</th><td><kbd>Ctrl+Alt+H</kbd> / <kbd>Ctrl+Space</kbd></td></tr>
+        <tr><th>Text one point bigger / smaller (while typing)</th><td><kbd>Ctrl+]</kbd> / <kbd>Ctrl+[</kbd></td><th>Line spacing 1 / 1.5 / 2 (while typing)</th><td><kbd>Ctrl+1</kbd> / <kbd>Ctrl+5</kbd> / <kbd>Ctrl+2</kbd></td></tr>
+        <tr><th>Subscript / superscript (while typing)</th><td><kbd>Ctrl+=</kbd> / <kbd>Ctrl+Shift+=</kbd></td><th>Indent more / less (while typing)</th><td><kbd>Ctrl+M</kbd> / <kbd>Ctrl+Shift+M</kbd></td></tr>
         <tr><th>A tab space while typing</th><td><kbd>Tab</kbd> (in a table: <kbd>Ctrl+Tab</kbd>)</td><th>Next / previous cell of a table</th><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td></tr>
         <tr><th>Copy / paste a look (font, colour…)</th><td><kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd></td><th>Welsh letters while typing</th><td><kbd>Ctrl+Shift+6</kbd>, then the letter (ŵ ŷ â…)</td></tr>
       </table>
@@ -954,6 +972,19 @@
   </div>
 </div>
 <div id="notes" hidden role="status"></div>
+<div id="pastechip" hidden role="group" aria-label="Paste options"><span>Pasted with its look.</span><button id="pastechipplain" title="Take the pasted words' look away: they become like the text around them (Ctrl+Alt+V)">Keep text only</button><button id="pastechipx" title="Keep it as it is" aria-label="Keep it as it is">×</button></div>
+<div id="linkask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="linkq" aria-describedby="linkd">
+    <h2 id="linkq">Link these words</h2>
+    <p id="linkd">Type or paste a web address, or an e-mail address. Ctrl+click opens a link.</p>
+    <label class="askfield">Address <input id="linkaddr" type="text" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Link address"></label>
+    <div class="askbtns">
+      <button id="linkaskdel" title="Take the link off (the words stay)">Remove link</button>
+      <button id="linkaskok" class="primary" title="Link to this address (Enter)">Set link</button>
+      <button id="linkaskcancel" title="Change nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="ask" hidden>
   <div class="askbox" role="alertdialog" aria-modal="true" aria-labelledby="askq" aria-describedby="askd">
     <h2 id="askq">Save the changes first?</h2>
@@ -971,6 +1002,7 @@
 <div id="savebar" hidden role="alert"><span>This publication hasn't been saved yet.</span><button id="savebarsave" class="primary" title="Save the publication (Ctrl+S)">Save it now</button><button id="savebarx" title="Remind me later" aria-label="Remind me later">×</button></div>
 <script src="hyphen.js"></script>
 <script src="render.js"></script>
+<script src="paste.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

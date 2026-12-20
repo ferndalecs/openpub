@@ -1059,6 +1059,8 @@
     }
     const hd = e.target.classList.contains('h') && e.target.dataset.h;
     if (hd && sel) { e.preventDefault(); startHandle(e, hd); return; }
+    const wordLink = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.button === 0 ? linkAt(e.target) : null;
+    if (wordLink) { e.preventDefault(); send({ cmd: 'openLink', url: wordLink }); return; }
     if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
     const shape = topShape(e.target, sheetEl);
     if (current !== page) setCurrent(page, true);
@@ -1460,10 +1462,12 @@
     if (r.kerning) o.kerning = r.kerning;
     if (r.field) o.field = r.field;
     if (r.lang) o.lang = r.lang;
+    if (r.highlight) o.highlight = r.highlight;
+    if (r.link) o.link = r.link;
     if (r.object) o.object = r.object;
     return o;
   }
-  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0);
+  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '');
 
   /** Reads the runs of one paragraph element (or a fragment of one). */
   function readRuns(node, fallback) {
@@ -1670,6 +1674,7 @@
   function startEdit(page, shape, flow, ev, restoreSel) {
     const owner = flow.opOwner;
     commitEdit();
+    loadSystemFonts(); // (pasted text keeps its font when that font is installed here)
     // (finishing other typing redraws its page: the text box is found again on the page)
     if (!flow.isConnected) flow = findFlow(page, shape, owner);
     if (!flow) return;
@@ -1745,7 +1750,50 @@
     if (!s.rangeCount || !e.clipboardData) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', plainOf(String(s)));
+    // with its look: for OpenPub itself (this window or another) and, as HTML, for Word
+    try {
+      const cut = copiedParas();
+      if (cut) {
+        e.clipboardData.setData('text/html', OpenPubPaste.toHtml(cut));
+        e.clipboardData.setData(TEXT_CLIP, JSON.stringify({ v: 1, paras: cut }));
+      }
+    } catch (err) { /* the plain text is copied all the same */ }
     if (e.type === 'cut') document.execCommand('delete');
+  }
+  const TEXT_CLIP = 'application/x-openpub-text';
+  const styleOf = (p) => { const o = Object.assign({}, p); delete o.runs; return o; };
+  /** A paragraph's runs split at a character offset (as the editor counts): [before, after]. */
+  function splitRuns(runs, o) {
+    const left = [], right = [];
+    let pos = 0;
+    for (const r of runs) {
+      const n = visLen(r);
+      if (pos + n <= o) left.push(r);
+      else if (pos >= o) right.push(r);
+      else {
+        const i = textIndex(r.text, o - pos);
+        left.push(Object.assign({}, r, { text: r.text.slice(0, i) }));
+        right.push(Object.assign({}, r, { text: r.text.slice(i) }));
+      }
+      pos += n;
+    }
+    return [left, right];
+  }
+  const fullRuns = (runs) => runs.filter((r) => r.object || r.field || r.text);
+  /** The selected part of the text being typed, as paragraphs (pictures in the line left out). */
+  function copiedParas() {
+    const c = caretNow();
+    if (!c || (c.a.p === c.b.p && c.a.o === c.b.o)) return null;
+    const all = readFlow(editing.flow, editing.owner.paras);
+    const out = [];
+    for (let p = c.a.p; p <= Math.min(c.b.p, all.length - 1); p++) {
+      let runs = all[p].runs;
+      if (p === c.b.p) runs = splitRuns(runs, c.b.o)[0];
+      if (p === c.a.p) runs = splitRuns(runs, c.a.o)[1];
+      runs = fullRuns(runs).filter((r) => !r.object);
+      out.push(Object.assign(styleOf(all[p]), { runs: runs.length ? runs : [Object.assign({}, all[p].runs[0], { text: '' })] }));
+    }
+    return out;
   }
   function onEditBlur() {
     captureSelection();
@@ -1892,6 +1940,11 @@
     const key = e.key.toLowerCase();
     if (!editing) return;
     if (MOVE_KEYS.includes(e.key)) editing.moved = true; // (the next thing typed is a new piece for Undo)
+    const altGr = !!(e.getModifierState && e.getModifierState('AltGraph'));
+    if (pasteChip.plain != null && !['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+      if (ctrl && e.altKey && !altGr && key === 'v') { e.preventDefault(); keepTextOnly(); return; }
+      hidePasteChip();
+    }
     if (e.key === 'Tab' && !e.altKey) {
       // Tab types a tab, as in Word, instead of leaving the text (Esc leaves it). In a table it
       // goes to the next cell, Shift+Tab to the one before; Ctrl+Tab types a tab there.
@@ -1908,6 +1961,31 @@
     } else if (ctrl && e.shiftKey && !e.altKey && (key === 'c' || key === 'v')) {
       e.preventDefault();
       if (key === 'c') copyLook(); else pasteLook();
+    } else if (ctrl && !e.altKey && !e.shiftKey && key === 'k') {
+      e.preventDefault();
+      linkCommand();
+    } else if (ctrl && e.altKey && !altGr && !e.shiftKey && key === 'h') {
+      e.preventDefault();
+      toggleHighlight();
+    } else if (ctrl && !e.altKey && !e.shiftKey && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+      // (Word) one point bigger or smaller
+      e.preventDefault();
+      const by = e.code === 'BracketRight' ? 1 : -1;
+      format({ size: (v) => Math.max(1, Math.min(999, (v || 10) + by)) });
+    } else if (ctrl && !e.altKey && !e.shiftKey && ['1', '2', '5'].includes(e.key)) {
+      // (Word) single, double and one-and-a-half line spacing
+      e.preventDefault();
+      setSpacing(e.key === '5' ? 1.5 : +e.key);
+    } else if (ctrl && !e.altKey && e.code === 'Space') {
+      e.preventDefault();
+      clearLook();
+    } else if (ctrl && !e.altKey && e.code === 'Equal') {
+      // (Word) Ctrl+= subscript, Ctrl+Shift+= superscript
+      e.preventDefault();
+      toggleScript(e.shiftKey ? 1 : 2);
+    } else if (ctrl && !e.altKey && key === 'm') {
+      e.preventDefault();
+      indent(e.shiftKey ? -1 : 1);
     } else if (ctrl && 'biu'.includes(key) && key.length === 1) {
       e.preventDefault();
       format({ [{ b: 'bold', i: 'italic', u: 'underline' }[key]]: 'toggle' });
@@ -1933,8 +2011,188 @@
   }
   function onEditPaste(e) {
     e.preventDefault();
-    const t = (e.clipboardData || window.clipboardData).getData('text/plain');
-    if (t) insertPiece(t.replace(/\r\n?/g, '\n'));
+    hidePasteChip();
+    const cd = e.clipboardData || window.clipboardData;
+    const plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    // with its look where the clipboard has one (text copied in OpenPub, Word, a web page)
+    let got = null;
+    try { got = pastedLook(cd); } catch (err) { got = null; }
+    if (got && pasteFormatted(got, plain || got.plain)) return;
+    if (plain) insertPiece(plain);
+  }
+
+  // ---- pasting text with its look -----------------------------------------------------------------
+  // Text copied in OpenPub comes back exactly as it was (its paragraphs travel on the clipboard,
+  // and are checked again on the way in). Text from Word, a web page or Google Docs comes as
+  // HTML, which web/paste.js reads without ever putting it into the page: bold, italic, sizes,
+  // colours, highlighting, links, lists and alignment are kept and everything else is left
+  // behind. A small button offers "Keep text only" straight after.
+  const numIn = (v, lo, hi, or) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : or);
+  const cleanText = (t, max) => String(t).slice(0, max).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029\ufeff]/g, '');
+  /** A run from the clipboard, made of known things only (null if it isn't one). */
+  function safeRun(r) {
+    if (!r || typeof r !== 'object' || typeof r.text !== 'string') return null;
+    const o = { text: cleanText(r.text, 200000), font: typeof r.font === 'string' && r.font.trim() ? r.font.slice(0, 64) : DEFAULT_RUN.font, size: numIn(r.size, 1, 999, 11), color: isHex(r.color) ? r.color : '#000000' };
+    for (const k of ['bold', 'italic', 'underline', 'strike']) if (r[k] === true) o[k] = true;
+    if (r.script === 1 || r.script === 2) o.script = r.script;
+    if ([1, 2, 3].includes(r.effect)) o.effect = r.effect;
+    if (r.caps === 1 || r.caps === 2) o.caps = r.caps;
+    if (numIn(r.tracking, 0.1, 6, 0)) o.tracking = numIn(r.tracking, 0.1, 6, 0);
+    if (numIn(r.kerning, -200, 200, 0)) o.kerning = numIn(r.kerning, -200, 200, 0);
+    if (numIn(r.scale, 0.01, 6, 0)) o.scale = numIn(r.scale, 0.01, 6, 0);
+    if (Number.isInteger(r.lang) && r.lang > 0 && r.lang < 65536) o.lang = r.lang;
+    if (isHex(r.highlight)) o.highlight = r.highlight.toLowerCase();
+    const link = OpenPubPaste.linkOf(r.link);
+    if (link) o.link = link;
+    if (r.field === 'page') { o.field = 'page'; o.text = '#'; }
+    return o;
+  }
+  /** A paragraph from the clipboard, likewise. */
+  function safePara(p) {
+    if (!p || typeof p !== 'object' || !Array.isArray(p.runs)) return null;
+    const o = Object.assign({}, DEFAULT_PARA);
+    if (['left', 'center', 'right', 'justify'].includes(p.align)) o.align = p.align;
+    for (const k of ['left', 'right', 'first', 'before', 'after']) o[k] = numIn(p[k], -2000, 2000, 0);
+    o.spacing = numIn(p.spacing, 0.1, 1600, 1);
+    if (p.spacing_exact === true) o.spacing_exact = true;
+    const b = p.bullet;
+    if (b && typeof b === 'object') {
+      o.bullet = { text: typeof b.text === 'string' ? b.text.slice(0, 4) : '' };
+      if (typeof b.font === 'string') o.bullet.font = b.font.slice(0, 64);
+      if (Number.isInteger(b.number) && b.number >= 0 && b.number <= 20) o.bullet.number = b.number;
+      if (Number.isInteger(b.start) && b.start >= 1 && b.start <= 32767) o.bullet.start = b.start;
+      if (['.', ')', '()', ':', ''].includes(b.separator)) o.bullet.separator = b.separator;
+    }
+    if (Array.isArray(p.tabs)) {
+      o.tabs = p.tabs.slice(0, 50).filter((t) => t && typeof t === 'object').map((t) => ({ pos: numIn(t.pos, 0, 14400, 0), align: ['left', 'center', 'right', 'decimal'].includes(t.align) ? t.align : 'left' }));
+      if (!o.tabs.length) delete o.tabs;
+    }
+    o.runs = p.runs.slice(0, 5000).map(safeRun).filter(Boolean);
+    return o;
+  }
+  /**
+   * What the clipboard holds as text with a look: { build(baseRun, basePara) -> paragraphs,
+   * plain, styled } - or null when it has only plain text (or more than is read).
+   */
+  function pastedLook(cd) {
+    let own = null;
+    try { own = JSON.parse(cd.getData(TEXT_CLIP) || 'null'); } catch (e) { own = null; }
+    if (own && own.v === 1 && Array.isArray(own.paras) && own.paras.length && own.paras.length <= 5000) {
+      const paras = own.paras.map(safePara).filter(Boolean);
+      if (paras.length) return { build: () => clone(paras), plain: paras.map((p) => p.runs.map((r) => r.text).join('')).join('\n'), styled: true };
+    }
+    const html = cd.getData('text/html');
+    const got = html ? OpenPubPaste.fromHtml(html, { fonts: systemFonts || [] }) : null;
+    if (!got) return null;
+    const styled = got.paras.some((p) => p.align || p.list || p.runs.some((r) => Object.keys(r.look).length));
+    const build = (baseRun, basePara) => got.paras.map((p) => {
+      const st = Object.assign({}, DEFAULT_PARA, styleOf(basePara || {}));
+      if (p.align) st.align = p.align;
+      if (p.list) {
+        const had = !!st.bullet;
+        st.bullet = p.list === 'number' ? { text: '', number: lastNumber || 0 } : { text: lastBullet || '\u2022' };
+        if (p.start > 1) st.bullet.start = p.start;
+        if (!had) listIndent(st);
+      }
+      const base = Object.assign({}, DEFAULT_RUN, baseRun);
+      for (const k of ['text', 'object', 'field', 'link', 'highlight', 'inline']) delete base[k];
+      const runs = p.runs.map((r) => safeRun(Object.assign({}, base, r.look, { text: r.text }))).filter(Boolean);
+      return Object.assign(st, { runs: runs.length ? runs : [safeRun(Object.assign({}, base, { text: '' }))] });
+    });
+    return { build, plain: got.plain, styled };
+  }
+  /** The run at (or just before) a place in a text body: its look is what typing there would get. */
+  function runAt(owner, pos) {
+    const para = owner.paras[Math.min(pos.p, owner.paras.length - 1)];
+    if (!para) return null;
+    let at = 0, run = para.runs.find((r) => !r.object) || null;
+    for (const r of para.runs) {
+      const n = visLen(r);
+      if (at >= pos.o && n > 0) break;
+      if (!r.object) run = r;
+      at += n;
+    }
+    return run;
+  }
+  /** Puts paragraphs in place of a range of a text body; returns where they end. */
+  function insertParas(owner, a, b, add) {
+    const ps = owner.paras;
+    const pa = Math.min(a.p, ps.length - 1), pb = Math.min(Math.max(b.p, pa), ps.length - 1);
+    const first = ps[pa], last = ps[pb];
+    const head = fullRuns(splitRuns(first.runs, a.o)[0]), tail = fullRuns(splitRuns(last.runs, pb === pa && b.o < a.o ? a.o : b.o)[1]);
+    const blank = Object.assign({}, runAt(owner, a) || first.runs[0] || DEFAULT_RUN, { text: '' });
+    delete blank.object;
+    delete blank.field;
+    const fill = (runs) => (runs.length ? runs : [blank]);
+    const len = (runs) => runs.reduce((n, r) => n + visLen(r), 0);
+    let out, end;
+    if (add.length === 1) {
+      // (one line, pasted into an empty paragraph: the paragraph takes its look - a bullet, centring)
+      const style = !head.length && !tail.length ? styleOf(add[0]) : styleOf(first);
+      out = [Object.assign(style, { runs: fill(fullRuns([...head, ...add[0].runs, ...tail])) })];
+      end = { p: pa, o: len(head) + len(add[0].runs) };
+    } else {
+      out = add.map((p) => Object.assign({}, p, { runs: p.runs.slice() }));
+      const L = out.length - 1;
+      // the first joins what stood before the cursor, the last what stood after (whose
+      // paragraph it stays, as in Word)
+      if (head.length) out[0] = Object.assign(styleOf(first), { runs: [...head, ...out[0].runs] });
+      end = { p: pa + L, o: len(fullRuns(out[L].runs)) };
+      if (tail.length) out[L] = Object.assign(styleOf(last), { runs: [...out[L].runs, ...tail] });
+      for (const p of out) p.runs = fill(fullRuns(p.runs));
+    }
+    ps.splice(pa, pb - pa + 1, ...out);
+    return end;
+  }
+  /** Pastes text with its look at the cursor (over the selection), as one step for Undo. Says
+   * whether it did: not in linked boxes or on the master page, where plain text is typed in. */
+  function pasteFormatted(got, plain) {
+    if (!editing || editing.owner._commit || masterMode) return false;
+    const m = editMark();
+    if (!m || !m.sel) return false;
+    commitEdit(); // (what was typed so far is its own step)
+    const shape = doc.pages[m.page].shapes[m.i], owner = shape && owners(shape)[m.n];
+    if (!owner) return false;
+    const add = got.build(runAt(owner, m.sel.a), owner.paras[Math.min(m.sel.a.p, owner.paras.length - 1)]);
+    if (!add.length) return false;
+    pushUndo(m.page);
+    undoStack[undoStack.length - 1].edit = m;
+    const end = insertParas(owner, m.sel.a, m.sel.b, add);
+    rerender(m.page);
+    resumeEdit({ page: m.page, i: m.i, n: m.n, sel: { a: end, b: end } });
+    if (got.styled && plain) showPasteChip(plain);
+    return true;
+  }
+  // "Keep text only": shown by the cursor after a paste that brought a look with it
+  const pasteChip = { plain: null, timer: 0 };
+  function showPasteChip(plain) {
+    const c = $('pastechip');
+    pasteChip.plain = plain;
+    c.hidden = false;
+    const s = window.getSelection();
+    let r = s.rangeCount ? s.getRangeAt(0).getClientRects()[0] : null;
+    if (!r && editing) r = editing.flow.getBoundingClientRect();
+    const w = c.offsetWidth, h = c.offsetHeight;
+    const x = r ? r.left + 8 : 100, y = r ? r.bottom + 8 : 100;
+    c.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
+    c.style.top = (y + h > window.innerHeight - 8 && r ? Math.max(6, r.top - h - 8) : y) + 'px';
+    clearTimeout(pasteChip.timer);
+    pasteChip.timer = setTimeout(hidePasteChip, 12000);
+  }
+  function hidePasteChip() {
+    clearTimeout(pasteChip.timer);
+    pasteChip.plain = null;
+    if ($('pastechip')) $('pastechip').hidden = true;
+  }
+  /** Takes the last paste back and puts its words in without their look. */
+  function keepTextOnly() {
+    const plain = pasteChip.plain;
+    hidePasteChip();
+    if (plain == null || !editing) return false;
+    restore(undoStack, redoStack); // (the paste was one step: the cursor and selection come back)
+    if (!editing) return false;
+    insertPiece(plain);
+    return true;
   }
 
   // ---- Undo while typing ---------------------------------------------------------------------
@@ -2207,6 +2465,132 @@
   function toggleScript(v) {
     const st = currentStyle();
     format({ script: st && st.script === v ? 0 : v });
+  }
+  /** Highlighting behind the selected words ("#rrggbb"; nothing takes it off). */
+  let lastHighlight = '#ffff00';
+  function setHighlight(c) {
+    c = isHex(c) ? c.toLowerCase() : null;
+    if (c) lastHighlight = c;
+    format({ highlight: c });
+  }
+  function toggleHighlight() {
+    const st = currentStyle();
+    setHighlight(st && st.highlight ? null : lastHighlight);
+  }
+  /** (Ctrl+Space, as in Word) the plain look: the font and size stay, everything else goes. */
+  function clearLook() {
+    format({ bold: false, italic: false, underline: false, strike: false, script: 0, effect: 0, caps: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, link: null, color: '#000000' });
+  }
+
+  // ---- links on words ----------------------------------------------------------------------------
+  // Ctrl+K (or Insert > Link) turns the selected words into a link to a web or e-mail address:
+  // they are underlined in blue, Ctrl+click opens the address (after asking), and PDFs and Word
+  // documents keep the link. With an object selected instead, the link goes on the object.
+  const LINK_BLUE = '#0563c1';
+  const LINK_HELP = 'Type or paste a web address, or an e-mail address. Ctrl+click opens a link.';
+  let linkFor = null;
+  const linkAskOpen = () => !$('linkask').hidden;
+  /** The stretch of a paragraph around `pos` that has the link `link`. */
+  function linkExtent(owner, pos, link) {
+    const para = owner.paras[Math.min(pos.p, owner.paras.length - 1)];
+    let at = 0, a = null, b = null;
+    for (const r of para.runs) {
+      const n = visLen(r);
+      if (r.link === link) {
+        if (a == null) a = at;
+        b = at + n;
+      } else if (a != null) {
+        if (b >= pos.o) break;
+        a = null;
+        b = null;
+      }
+      at += n;
+    }
+    return a == null || b < pos.o ? null : { a: { p: pos.p, o: a }, b: { p: pos.p, o: b } };
+  }
+  function linkCommand() {
+    if (!doc || busy) return;
+    let resume = null;
+    if (editing) {
+      captureSelection();
+      resume = editMark();
+      commitEdit();
+    }
+    let text = null, was = '';
+    if (textSel) {
+      const owner = liveOwner(textSel.page, textSel.shape, textSel.owner);
+      let a = textSel.a, b = textSel.b;
+      const ranged = a.p !== b.p || b.o > a.o;
+      const cur = runAt(owner, { p: a.p, o: a.o + (ranged ? 1 : 0) });
+      was = (cur && cur.link) || '';
+      if (!ranged) {
+        const ext = was ? linkExtent(owner, a, was) : null;
+        if (!ext) {
+          showNotes(['Select the words to turn into a link first (drag over them), then press Ctrl+K.'], 7000);
+          if (resume) resumeEdit(resume);
+          return;
+        }
+        a = ext.a;
+        b = ext.b;
+      }
+      text = { owner, shape: textSel.shape, page: textSel.page, a, b };
+    } else if (sel) {
+      const linked = sel.shapes.find((s) => s.link);
+      was = linked ? linked.link : '';
+    } else {
+      showNotes(['Select some words or an object first, then press Ctrl+K to link them to a web page.'], 7000);
+      return;
+    }
+    closeMenus();
+    hideCtx();
+    linkFor = { text, resume, back: document.activeElement };
+    $('linkq').textContent = text ? 'Link these words' : 'Link this object';
+    $('linkd').textContent = LINK_HELP;
+    $('linkd').classList.remove('bad');
+    $('linkaddr').value = was;
+    $('linkaskdel').hidden = !was;
+    $('linkask').hidden = false;
+    $('linkaddr').focus();
+    $('linkaddr').select();
+  }
+  function answerLink(kind) {
+    const f = linkFor;
+    if (!f || !linkAskOpen()) return;
+    const u = kind === 'set' ? normalLink($('linkaddr').value) : null;
+    if (kind === 'set' && !u) {
+      // (it stays open: the address can be put right)
+      $('linkd').textContent = 'That isn\u2019t a web address or an e-mail address. Try one like https://www.bbc.co.uk or name@school.org.';
+      $('linkd').classList.add('bad');
+      $('linkaddr').focus();
+      return;
+    }
+    linkFor = null;
+    $('linkask').hidden = true;
+    if (kind !== 'cancel') {
+      if (f.text) {
+        textSel = { owner: liveOwner(f.text.page, f.text.shape, f.text.owner), shape: f.text.shape, page: f.text.page, a: f.text.a, b: f.text.b };
+        if (u) format({ link: u, underline: true, color: LINK_BLUE });
+        else format({ link: null, underline: false, color: (c) => (String(c).toLowerCase() === LINK_BLUE ? '#000000' : c) });
+      } else setLink(u);
+    }
+    if (f.resume) resumeEdit(Object.assign({}, f.resume, f.text ? { sel: { a: f.text.b, b: f.text.b } } : {}));
+    else if (f.back && f.back.isConnected && f.back !== document.body) f.back.focus();
+    else view.focus();
+  }
+  function linkKey(e) {
+    const stops = ['linkaddr', 'linkaskok', 'linkaskdel', 'linkaskcancel'].map($).filter((b) => !b.hidden);
+    if (e.key === 'Escape') { e.preventDefault(); answerLink('cancel'); }
+    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerLink('set'); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+  /** The address of the linked words under a point of the page, if any. */
+  function linkAt(t) {
+    for (let n = t; n && n.nodeType === 1 && !n.classList.contains('op-flow'); n = n.parentElement) if (n.opLink) return n.opLink;
+    return null;
   }
   // the sizes of Publisher's font size list
   const SIZES = [6, 7, 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72, 96, 144];
@@ -4035,7 +4419,7 @@
       run = para && para.runs.find((r) => !r.object);
     }
     if (!run) return null;
-    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, align: para.align, para };
+    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, align: para.align, para };
   }
 
   const fmtCm = (v) => String(Math.round((v / CM) * 100) / 100);
@@ -5155,8 +5539,8 @@
     updateButtons();
     syncToolbar();
   }
-  /** Text from another program becomes a new text box. */
-  function pasteText(text) {
+  /** Text from another program becomes a new text box (`paras`: with its look, when it has one). */
+  function pasteText(text, paras) {
     text = String(text).replace(/\r\n?/g, '\n').replace(/\n+$/, '');
     if (!text.trim() || !doc) return;
     const lines = text.split('\n');
@@ -5166,13 +5550,16 @@
     const n = lines.reduce((a, l) => a + Math.max(1, Math.ceil(l.length / perLine)), 0);
     const h = Math.min(doc.height * 0.8, n * 15 + 10);
     const p = visibleSpot(w, h);
-    addShape({ kind: 'text', shape_type: 202, x: p.x, y: p.y, w, h, text: newTextBody(text) }, false);
+    const body = newTextBody(text);
+    if (paras && paras.length) body.paras = paras;
+    addShape({ kind: 'text', shape_type: 202, x: p.x, y: p.y, w, h, text: body }, false);
   }
-  /** Ctrl+V outside text: shapes copied in OpenPub since the clipboard last changed elsewhere, else text. */
-  function handlePaste(text) {
+  /** Ctrl+V outside text: shapes copied in OpenPub since the clipboard last changed elsewhere, else
+   * text (`look`: with its look, from pastedLook). */
+  function handlePaste(text, look) {
     if (editing || !doc) return;
     if (clip && clip.time > extClipTime) pasteClip();
-    else if (text && text.trim()) pasteText(text);
+    else if (text && text.trim()) pasteText(text, look ? look.build(Object.assign({}, DEFAULT_RUN, { size: 12 }), null) : null);
     else if (clip) pasteClip();
   }
   let pasteTimer = 0;
@@ -5204,7 +5591,9 @@
     // a picture (a screenshot, a picture copied from a web page): when there's no text with it
     const pic = !text.trim() && doc && !(clip && clip.time > extClipTime) && [...(cd.files || [])].find((f) => /^image\//.test(f.type));
     if (pic) { pastePicture(pic); return; }
-    handlePaste(text);
+    let look = null;
+    try { look = pastedLook(cd); } catch (err) { look = null; }
+    handlePaste(text || (look && look.plain) || '', look && look.styled ? look : null);
   });
   window.addEventListener('blur', () => { extClipTime = Date.now(); });
   function pasteButton() {
@@ -6180,6 +6569,17 @@
       a.addEventListener('click', (e) => e.preventDefault());
       el.appendChild(a);
     }
+    // linked words: each run's letters go inside a link of their own (the look doesn't change)
+    for (const sp of root.querySelectorAll('.op-flow span')) {
+      if (!sp.opLink || sp.querySelector('a')) continue;
+      const a = document.createElement('a');
+      a.href = sp.opLink;
+      a.className = 'op-printlink';
+      a.style.cssText = 'color:inherit;text-decoration:inherit';
+      a.addEventListener('click', (e) => e.preventDefault());
+      while (sp.firstChild) a.appendChild(sp.firstChild);
+      sp.appendChild(a);
+    }
   }
   function printAll() {
     if (!doc || busy) return;
@@ -6633,6 +7033,16 @@
   });
 
   $('color').addEventListener('change', (e) => format({ color: e.target.value }));
+  for (const b of document.querySelectorAll('#hilitepop [data-hl]')) b.addEventListener('click', () => { closeMenus(); setHighlight(b.dataset.hl || null); });
+  on('addlink', linkCommand);
+  on('linkaskok', () => answerLink('set'));
+  on('linkaskdel', () => answerLink('remove'));
+  on('linkaskcancel', () => answerLink('cancel'));
+  on('pastechipplain', keepTextOnly);
+  on('pastechipx', hidePasteChip);
+  $('pastechip').addEventListener('mousedown', (e) => e.preventDefault()); // (the typing keeps the cursor)
+  document.addEventListener('mousedown', (e) => { if (pasteChip.plain != null && !$('pastechip').contains(e.target)) hidePasteChip(); }, true);
+  window.addEventListener('wheel', () => { if (pasteChip.plain != null) hidePasteChip(); }, { passive: true, capture: true });
   $('pageno').addEventListener('change', (e) => {
     const v = parseInt(e.target.value, 10);
     if (v >= 1) goTo(v - 1); else setCurrent(current);
@@ -6667,7 +7077,7 @@
   on('addpagenum', insertPageNumber);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -6722,6 +7132,7 @@
   for (const [id, answer] of [['asksave', 'save'], ['askdont', 'dont'], ['askcancel', 'cancel']]) on(id, () => answerUnsaved(answer));
   window.addEventListener('keydown', (e) => {
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
+    if (linkAskOpen()) { linkKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
@@ -6749,6 +7160,7 @@
     if (ctrl && key === 'z') { e.preventDefault(); restore(e.shiftKey ? redoStack : undoStack, e.shiftKey ? undoStack : redoStack); return; }
     if (ctrl && key === 'y') { e.preventDefault(); restore(redoStack, undoStack); return; }
     if (ctrl && key === 'd') { e.preventDefault(); duplicate(); return; }
+    if (ctrl && !e.altKey && !e.shiftKey && key === 'k') { e.preventDefault(); linkCommand(); return; }
     // (as in PowerPoint) Ctrl+] forward, Ctrl+[ backward; with Shift, to the front or the back
     if (ctrl && !e.altKey && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
       e.preventDefault();
@@ -6910,7 +7322,8 @@
       setBullet, setNumbering, clearList, toggleBullets, toggleNumbering, indent, setSpacing, setParaSpace,
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
-      alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize, setPageBackground, addPageBorder,
+      alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
+      setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
       quiet: (v) => { quiet = !!v; }, toLocal, gridHit, rowEdges,

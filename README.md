@@ -117,11 +117,26 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     cursor back where it was.
   * Tab while typing makes a tab (Esc leaves the text); in a table it goes to the next cell,
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
+  * Paste with its look (0.3.51): text from Word, a web page or Google Docs keeps bold, italic,
+    underline, sizes, colours, highlighting, links, bullets, numbers and alignment, and its font
+    when that font is installed; a table comes as lines with tabs. A "Keep text only" button
+    appears by the cursor straight after (Ctrl+Alt+V). Text copied in OpenPub is pasted back
+    exactly as it was, in the same window or another, and goes to other programs as HTML.
+  * Highlighting (Home > the "ab" highlighter, Ctrl+Alt+H) and links on words (Ctrl+K or
+    Insert > Link: the words turn blue and underlined, Ctrl+click opens the address after
+    asking, and PDFs and Word documents keep the link).
+  * Word's keys while typing: Ctrl+] / Ctrl+[ a point bigger or smaller, Ctrl+1 / 5 / 2 line
+    spacing, Ctrl+= and Ctrl+Shift+= subscript and superscript, Ctrl+M / Ctrl+Shift+M indent,
+    Ctrl+Space the plain look.
 * **Unsaved changes**: New and Open ask "Save the changes first?" with Save, Don't save and
   Cancel. Something that went wrong (a save that failed) stays on the screen until it is
   closed, says what to do in plain words and gives the computer's reason as Details.
 * **Save** to OpenPub's own format, `.opub` (a zip with `document.json` and the pictures).
-  OpenPub does not write `.pub` files: the original is never modified.
+  OpenPub does not write `.pub` files: the original is never modified. A publication carries
+  a format number, the lowest that holds what is in it (2 when it has highlighting or links
+  on words, from 0.3.51; otherwise 1). An OpenPub that doesn't know the number (0.3.47 or
+  later) opens the publication with a warning and saves under a new name, so that what it
+  can't read isn't lost from the original.
 * **Shared folders**: saving over a publication that someone else (or another OpenPub window)
   saved after it was opened asks first: keep both (yours is saved as "name (2).opub" next to
   it) or replace theirs - nobody's changes disappear without a word.
@@ -224,6 +239,14 @@ OpenPub opens files other people made, so it treats them as untrusted:
   makes no network connections.
 * Text from a document is put on the page as text, never as HTML. Colours read from `.opub`
   files must be plain `#rrggbb` values.
+* Pasted text: the clipboard's HTML is never put into the page either. `web/paste.js` reads it
+  into a document of its own that is not shown - its scripts don't run and its pictures and
+  style sheets aren't fetched - and takes from it only words and a short list of looks (bold,
+  italic, underline, strikethrough, super- and subscript, size, colour, an installed font,
+  highlighting, alignment, lists, and links to `http`, `https` and `mailto` addresses). Text
+  that says it was copied in OpenPub is cut down to the same list. `tools/pastetest.js` pastes
+  HTML with scripts, pictures, frames, forms and `javascript:` links and checks that nothing
+  runs, nothing is fetched and nothing but text reaches the page.
 * Links on objects open only after a question, and only `http`, `https` and `mailto` addresses.
   Nothing embedded in a document is ever run.
 * WebView2 keeps its working files in `%LOCALAPPDATA%\OpenPub\WebView2`, the recent-files list
@@ -286,7 +309,7 @@ setup, `tools/extratest.js` for WordArt, effects, links, table styles, picture a
 the page picture and the designs, `tools/wraptest.js` for editing text that flows round a
 shape, `tools/safetytest.js` for not losing unsaved work, `tools/linktest.js` for linked text boxes
 and text positions, `tools/texttest.js` for the font and size lists, WordArt typed on the page and
-text that doesn't fit). `tools/booktest.js` covers pattern fills and booklets; `tools/bordertest.js` picture borders and 3-D WordArt; `tools/gaptest.js` the marker on turned boxes, PDF links and pictures in shapes in Word; `tools/holetest.js` (on the Cymru textbook) text carried on past boxes in the middle of a line, freeform shapes and unhyphenated Welsh text; `tools/a11ytest.js` accessibility: names for screen readers, WCAG AA contrast and focus styles on every ribbon tab, the File screen and Help, and working the page with the keyboard (Tab / Shift+Tab step through the objects, Esc then Tab leaves the page); `tools/pdftest.js` (Year 7 booklet) pictures asked for at the size they are shown while a PDF is made (the PDF must come out under 5 MB), and a PDF booklet that `tools/bookpdf.py` checks half by half against the plain PDF (every page where it belongs and drawn the same, only the padding pages blank); `tools/sharetest.js` saving over a publication someone else has saved since (keep both / replace). `tools/screentest.js` checks that every drop-down list, ribbon menu and folded group opens at its button, with real clicks and key presses (debug builds can send them through the web view, and say where the program's windows are: `app/src/testaid.rs`). The suites run it where the test window is; on a PC with two screens set to different sizes of text, `OPENPUB_TEST_SCREENS="100,100;2300,100;1900,150;2580,60;max"` (places in screen pixels) moves the window to each screen, across both, and maximises it - which is how the drop-down lists were found opening 512 pixels to the left (0.3.48). `tools/oldfilestest.js` opens the publications in `app/fixtures/` - saved by OpenPub 0.2.3, 0.3.14, 0.3.43 and 0.3.47 with `tools/fixture.js`, from OpenPub's own designs and one of each thing the editor adds - and checks that every page and object is still drawn, and that a publication made to look as if a newer OpenPub saved it opens with the warning and is saved under a new name; `cargo test -p openpub` compares what is read from each fixture with a stored copy of its model (`app/fixtures/<release>.json`). `python tools/modelsnap.py` does the same for the model read from each sample `.pub` (copies in `out/modelsnap/`, stored with `--bless`), so a change to the reader that alters what a Publisher file opens as is seen at once. `tools/docx-inside.py` checks what is inside the Word documents `gaptest` and `wrapuitest` export. `python tools/licences.py` checks that every crate built in has a permissive licence and, with `--notices`, gathers their licence texts into `THIRD-PARTY-LICENSES.txt` (shown under File > Options > Licences); the PDF checks read PDFs with pypdfium2 (`tools/pdfpages.py`). `tools/easetest.js` (also: Table and Shapes on the Home tab open their menus there, 0.3.50) types with real key presses: Tab in text and from cell to cell, Undo and Redo of typing a piece at a time, forward and backward, spacing evenly, lining up with the margins, error messages that stay, and Save / Don't save / Cancel before New and Open. `tools/smalltest.js` (run in a 1024x700 window: debug builds take OPENPUB_TEST_SIZE=w,h) every ribbon tab on one row inside the window, and folded groups opening, staying open while their lists and menus are used, and closing. `tools/helptest.js` covers the help page, the table grid, the designs (all their text must
+text that doesn't fit). `tools/booktest.js` covers pattern fills and booklets; `tools/bordertest.js` picture borders and 3-D WordArt; `tools/gaptest.js` the marker on turned boxes, PDF links and pictures in shapes in Word; `tools/holetest.js` (on the Cymru textbook) text carried on past boxes in the middle of a line, freeform shapes and unhyphenated Welsh text; `tools/a11ytest.js` accessibility: names for screen readers, WCAG AA contrast and focus styles on every ribbon tab, the File screen and Help, and working the page with the keyboard (Tab / Shift+Tab step through the objects, Esc then Tab leaves the page); `tools/pdftest.js` (Year 7 booklet) pictures asked for at the size they are shown while a PDF is made (the PDF must come out under 5 MB), and a PDF booklet that `tools/bookpdf.py` checks half by half against the plain PDF (every page where it belongs and drawn the same, only the padding pages blank); `tools/sharetest.js` saving over a publication someone else has saved since (keep both / replace). `tools/screentest.js` checks that every drop-down list, ribbon menu and folded group opens at its button, with real clicks and key presses (debug builds can send them through the web view, and say where the program's windows are: `app/src/testaid.rs`). The suites run it where the test window is; on a PC with two screens set to different sizes of text, `OPENPUB_TEST_SCREENS="100,100;2300,100;1900,150;2580,60;max"` (places in screen pixels) moves the window to each screen, across both, and maximises it - which is how the drop-down lists were found opening 512 pixels to the left (0.3.48). `tools/oldfilestest.js` opens the publications in `app/fixtures/` - saved by OpenPub 0.2.3, 0.3.14, 0.3.43 and 0.3.47 with `tools/fixture.js`, from OpenPub's own designs and one of each thing the editor adds - and checks that every page and object is still drawn, and that a publication made to look as if a newer OpenPub saved it opens with the warning and is saved under a new name; `cargo test -p openpub` compares what is read from each fixture with a stored copy of its model (`app/fixtures/<release>.json`). `python tools/modelsnap.py` does the same for the model read from each sample `.pub` (copies in `out/modelsnap/`, stored with `--bless`), so a change to the reader that alters what a Publisher file opens as is seen at once. `tools/docx-inside.py` checks what is inside the Word documents `gaptest` and `wrapuitest` export. `python tools/licences.py` checks that every crate built in has a permissive licence and, with `--notices`, gathers their licence texts into `THIRD-PARTY-LICENSES.txt` (shown under File > Options > Licences); the PDF checks read PDFs with pypdfium2 (`tools/pdfpages.py`). `tools/pastetest.js` reads Word, web and Google Docs clipboard HTML, pastes it into text (and hostile HTML: see Security), copies and pastes inside OpenPub, highlights, links words with Ctrl+K and tries Word's keys; the runner then looks into the Word document and the PDF it exported (`tools/docx-inside.py textlook`, `tools/pdflinks.py`) for the links and the highlighting. `tools/easetest.js` (also: Table and Shapes on the Home tab open their menus there, 0.3.50) types with real key presses: Tab in text and from cell to cell, Undo and Redo of typing a piece at a time, forward and backward, spacing evenly, lining up with the margins, error messages that stay, and Save / Don't save / Cancel before New and Open. `tools/smalltest.js` (run in a 1024x700 window: debug builds take OPENPUB_TEST_SIZE=w,h) every ribbon tab on one row inside the window, and folded groups opening, staying open while their lists and menus are used, and closing. `tools/helptest.js` covers the help page, the table grid, the designs (all their text must
 fit), the page sizes and the tooltips. `tools/drawtest.js` covers drawing with the mouse, snapping,
 the right-click menu, colour swatches, arrowheads and pictures by paste and drop.
 `tools/rectest.ps1` checks recovery copies: a window is killed mid-work
@@ -395,6 +418,11 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   The lists work as before (click, arrow keys, a letter, Enter, Esc, Space / F4 / Alt+Down to
   open). The small tips that appear when the pointer rests on a button are still drawn by the
   web view; whether they are misplaced the same way couldn't be measured.
+* Pasting: in linked text boxes and on the master page pasted text comes as plain text.
+  Pictures in what is pasted are left out, and a table becomes lines with tabs between the
+  cells. With only a cursor in the text (nothing selected), bold, highlighting and the other
+  looks apply to the whole box, as before; a link needs words selected. Links that Publisher
+  stored in a `.pub` are still not read.
 * Editing: text in linked text boxes and on the master page is still undone a whole visit at
   a time (it shows on several pages, which change together). The margins that Align and Space
   evenly use are the 1.27 cm ones objects snap to; a publication has no margins of its own

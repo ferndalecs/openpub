@@ -890,10 +890,7 @@ impl<'a> Exporter<'a> {
     /// Appends the `<w:drawing>` elements for a shape (groups are flattened).
     fn shape(&mut self, s: &Shape, page: u32, out: &mut Vec<String>) {
         // a link on the object: web and e-mail addresses only
-        self.link = s.link.as_deref().map(str::trim).filter(|u| {
-            let l = u.to_ascii_lowercase();
-            (l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:")) && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace())
-        }).map(|u| {
+        self.link = s.link.as_deref().and_then(web_link).map(|u| {
             self.links.push(u.to_string());
             self.links.len() - 1
         });
@@ -1533,6 +1530,18 @@ impl<'a> Exporter<'a> {
             if r.text.is_empty() {
                 continue;
             }
+            // linked words: a hyperlink around the run (web and e-mail addresses only)
+            if let Some(u) = r.link.as_deref().and_then(web_link) {
+                self.links.push(u.to_string());
+                let _ = write!(
+                    runs,
+                    "<w:hyperlink xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{}\" w:history=\"1\"><w:r>{}{}</w:r></w:hyperlink>",
+                    self.links.len() - 1,
+                    rpr(r, hide),
+                    text_xml(&r.text, &r.font)
+                );
+                continue;
+            }
             let _ = write!(runs, "<w:r>{}{}</w:r>", rpr(r, hide), text_xml(&r.text, &r.font));
         }
         if !runs.is_empty() || !emitted_table {
@@ -1743,6 +1752,19 @@ fn spacer(height: f64) -> String {
     )
 }
 
+/// A link's address if it is a web or e-mail address that can go in a document (else None).
+fn web_link(u: &str) -> Option<&str> {
+    let u = u.trim();
+    let l = u.to_ascii_lowercase();
+    ((l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:")) && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace())).then_some(u)
+}
+
+/// "RRGGBB" from "#rrggbb" (None for anything else).
+fn hex6(c: &str) -> Option<String> {
+    let h = c.strip_prefix('#')?;
+    (h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| h.to_ascii_uppercase())
+}
+
 fn rpr(r: &Run, hide: bool) -> String {
     let mut o = String::from("<w:rPr>");
     if !r.font.is_empty() {
@@ -1767,6 +1789,10 @@ fn rpr(r: &Run, hide: bool) -> String {
     }
     if r.underline {
         o.push_str("<w:u w:val=\"single\"/>");
+    }
+    // highlighting: as shading, which takes any colour (Word's own highlight has 16)
+    if let Some(h) = r.highlight.as_deref().and_then(hex6) {
+        let _ = write!(o, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{h}\"/>");
     }
     if r.strike {
         o.push_str("<w:strike/>");
@@ -2461,7 +2487,24 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::over_white;
+    use super::{hex6, over_white, rpr, web_link};
+    use crate::model::Run;
+
+    #[test]
+    fn links_and_highlight() {
+        assert_eq!(web_link(" https://example.org/a?b=1 "), Some("https://example.org/a?b=1"));
+        assert_eq!(web_link("mailto:someone@example.org"), Some("mailto:someone@example.org"));
+        assert_eq!(web_link("javascript:alert(1)"), None);
+        assert_eq!(web_link("file:///c:/windows"), None);
+        assert_eq!(web_link("https://exa mple.org"), None);
+        assert_eq!(hex6("#ffFF00").as_deref(), Some("FFFF00"));
+        assert_eq!(hex6("yellow"), None);
+        assert_eq!(hex6("#ffff0\""), None);
+        let r = Run { text: "x".into(), font: "Arial".into(), size: 12.0, highlight: Some("#ffff00".into()), ..Default::default() };
+        assert!(rpr(&r, false).contains("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/>"));
+        let bad = Run { highlight: Some("\"/><w:evil/>".into()), ..r };
+        assert!(!rpr(&bad, false).contains("evil"));
+    }
 
     #[test]
     fn see_through_fill_over_white() {

@@ -208,6 +208,10 @@
     if (run.caps === 1) s.fontVariantCaps = 'small-caps';
     if (run.caps === 2) s.textTransform = 'uppercase';
     s.color = run.color;
+    if (HEX6.test(run.highlight || '')) s.backgroundColor = run.highlight; // highlighting (0.3.51)
+    // linked words (0.3.51): Ctrl+click opens the address; printing makes them real links (app.js)
+    const link = runLink(run);
+    if (link) { span.opLink = link; span.title = 'Ctrl+click to open ' + link; }
     const em = lineEm(run.font, run.bold, run.italic);
     const lh = para.spacing_exact ? para.spacing : para.spacing * em * run.size;
     s.lineHeight = pt(lh);
@@ -316,8 +320,11 @@
   }
 
   // Editing support: formatting is kept on the elements so edited text can be read back.
+  const HEX6 = /^#[0-9a-f]{6}$/i;
+  /** A run's link when it is a web or e-mail address (the only kinds that are followed). */
+  const runLink = (run) => (typeof run.link === 'string' && /^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
-    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0 });
+    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '' });
   }
   function paraKey(p) {
     const o = Object.assign({}, p);

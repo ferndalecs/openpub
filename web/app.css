@@ -374,8 +374,20 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #notes .nwhy { margin-top: 5px; color: #cfcabf; overflow-wrap: anywhere; }
 #notes .nclose { position: absolute; top: 5px; right: 6px; width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: #f1efe9; font-size: 18px; line-height: 1; cursor: pointer; }
 #notes .nclose:hover, #notes .nclose:focus-visible { background: rgba(255,255,255,.18); }
-#ask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
-#ask[hidden] { display: none; }
+#ask, #linkask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+#ask[hidden], #linkask[hidden] { display: none; }
+.askbox p.bad { color: #a4262c; font-weight: 600; }
+.askfield { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; font-size: 13.5px; color: var(--ink); }
+.askfield input { flex: 1; min-width: 0; font: inherit; height: 30px; padding: 0 8px; border: 1px solid #8a8578; border-radius: 5px; color: var(--ink); background: #fff; }
+.askfield input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#pastechip { position: fixed; z-index: 70; display: flex; align-items: center; gap: 8px; background: #2c2a26; color: #f1efe9; padding: 6px 6px 6px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.4); font-size: 12.5px; white-space: nowrap; }
+#pastechip[hidden] { display: none; }
+#pastechip button { font: inherit; height: 26px; padding: 0 10px; border-radius: 5px; border: 1px solid #6f6a5f; background: #45423c; color: #fff; cursor: pointer; }
+#pastechip button:hover, #pastechip button:focus-visible { background: #5a564e; }
+#pastechip #pastechipx { width: 26px; padding: 0; border-color: transparent; background: transparent; font-size: 16px; line-height: 1; }
+#hilite .hl { background: #ffff00; color: #000; padding: 0 3px; border-radius: 2px; font-weight: 600; }
+#bar .pop.grid.hilitegrid button { border: 1px solid #8a8578; }
+#bar .pop.grid.hilitegrid button.wide { border-color: transparent; }
 .askbox { background: #fff; color: var(--ink); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.4); padding: 20px 22px 16px; max-width: 460px; width: calc(100% - 40px); box-sizing: border-box; }
 .askbox h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .askbox p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
@@ -455,7 +467,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #notes, #ask, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #notes, #ask, #linkask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }

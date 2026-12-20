@@ -498,6 +498,8 @@ impl TextCtx<'_> {
                     },
                     field: if rp.field == Some(5) { Some("page".into()) } else { None },
                     lang: rp.lang.filter(|l| *l > 0 && *l < 0x10000).unwrap_or(0),
+                    highlight: None,
+                    link: None,
                     object: None,
                     inline,
                 };

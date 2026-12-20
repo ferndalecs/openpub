@@ -58,6 +58,20 @@ elif what == 'wrap':
     # (20 twips to the point: text beside the object starts well to the right of the rest)
     check('with "square", text beside the object is moved clear of it', bool(a) and bool(b) and max(a) > max(b) + 1000, [max(a, default=0), max(b, default=0)])
     check('with "in front of text", no text is moved', bool(b) and not (set(b) - set(a)) and len(a) == len(b), sorted(set(b) - set(a)))
+elif what == 'textlook':
+    # (tools/pastetest.js) linked words are a hyperlink, highlighting is shading
+    xml = body(files[0])
+    with zipfile.ZipFile(files[0]) as z:
+        rels = z.read('word/_rels/document.xml.rels').decode('utf-8')
+    links = re.findall(r'<w:hyperlink [^>]*r:id="(\w+)"[^>]*>(.*?)</w:hyperlink>', xml, re.S)
+    words = [(i, ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', inner))) for i, inner in links]
+    check('the linked words are a hyperlink in the document', any(t == 'two' for _, t in words), words)
+    ids = [i for i, t in words if t == 'two']
+    target = re.search(r'<Relationship Id="%s"[^>]*Target="([^"]*)"[^>]*TargetMode="External"' % ids[0], rels) if ids else None
+    check('...to their address', bool(target) and target.group(1) == 'https://www.example.org/words', target.group(1) if target else rels[-300:])
+    check('the linked object keeps its link too', 'https://example.org/object' in rels)
+    check('highlighting is in the document as shading', '<w:shd w:val="clear" w:color="auto" w:fill="00FFFF"/>' in xml, re.findall(r'<w:shd [^>]*>', xml)[:5])
+    check('no address other than the two links is in the document\'s links', sorted(set(re.findall(r'Target="(https?:[^"]*)"', rels))) == ['https://example.org/object', 'https://www.example.org/words'], re.findall(r'Target="(https?:[^"]*)"', rels))
 else:
     sys.exit('unknown check ' + what)
 print(f'SUMMARY {okN} OK, {failN} FAIL')

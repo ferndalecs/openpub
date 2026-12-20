@@ -7,6 +7,25 @@ use std::path::Path;
 use openpub_core::export::image_ext;
 use openpub_core::model::{Document, OPUB_FORMAT};
 
+/// The lowest format number that holds everything in a document (given as JSON): an OpenPub
+/// that knows only an older format warns about a publication with a higher number, so only
+/// publications that use something it would lose get the higher number.
+fn format_needed(doc: &serde_json::Value) -> u32 {
+    // (format 2) highlighting or a link on words: a run with `highlight` or `link`
+    fn in_runs(v: &serde_json::Value, run: bool) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(|x| in_runs(x, run)),
+            serde_json::Value::Object(o) => {
+                let has = |k: &str| o.get(k).is_some_and(|x| !x.is_null());
+                (run && (has("highlight") || has("link"))) || o.iter().any(|(k, x)| in_runs(x, k == "runs"))
+            }
+            _ => false,
+        }
+    }
+    let needed = if in_runs(doc, false) { 2 } else { 1 };
+    needed.min(OPUB_FORMAT)
+}
+
 pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
     // write next to the target first so a failure can't destroy an existing file
     let tmp = path.with_extension("opub.tmp");
@@ -17,7 +36,7 @@ pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("document.json", deflate).map_err(|e| e.to_string())?;
         let mut value = serde_json::to_value(doc).map_err(|e| e.to_string())?;
-        value["format"] = OPUB_FORMAT.into();
+        value["format"] = format_needed(&value).into();
         zip.write_all(value.to_string().as_bytes()).map_err(|e| e.to_string())?;
         // which OpenPub wrote it (files without this are from 0.3.14 or older: see `read`)
         zip.start_file(VERSION_FILE, deflate).map_err(|e| e.to_string())?;
@@ -218,7 +237,23 @@ mod tests {
         let now = dir.join("now.opub");
         write(&doc_with_wordart(136), &now).unwrap();
         let doc = read(&now).unwrap();
-        assert_eq!((doc.format, doc.newer), (OPUB_FORMAT, None));
+        assert_eq!((doc.format, doc.newer), (1, None));
+        // a publication that uses something newer gets the number of the format that has it:
+        // highlighting on words is format 2 (an older OpenPub warns before saving over it)
+        let mut marked = doc_with_wordart(136);
+        let run = openpub_core::model::Run { text: "x".into(), highlight: Some("#ffff00".into()), ..Default::default() };
+        let para = openpub_core::model::Para { runs: vec![run], ..Default::default() };
+        marked.pages[0].shapes[0].text = Some(openpub_core::model::TextBody { paras: vec![para], ..Default::default() });
+        let hl = dir.join("marked.opub");
+        write(&marked, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.newer.clone()), (2, None));
+        assert_eq!(back.pages[0].shapes[0].text.as_ref().unwrap().paras[0].runs[0].highlight.as_deref(), Some("#ffff00"));
+        // (a link on an object is as old as format 1)
+        let mut linked = doc_with_wordart(136);
+        linked.pages[0].shapes[0].link = Some("https://example.org/".into());
+        write(&linked, &hl).unwrap();
+        assert_eq!(read(&hl).unwrap().format, 1);
         // from a later OpenPub with a higher format number and a field this one doesn't know
         let later = dir.join("later.opub");
         {

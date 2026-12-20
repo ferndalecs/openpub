@@ -36,10 +36,14 @@ pub struct Document {
     pub newer: Option<String>,
 }
 
-/// The `.opub` format this OpenPub writes. Raise it when a change means an older OpenPub would
-/// draw a publication wrongly, or lose part of it when saving: that OpenPub then warns, and
-/// saves under a new name. (New fields an older version can simply leave out don't need it.)
-pub const OPUB_FORMAT: u32 = 1;
+/// The newest `.opub` format this OpenPub reads and writes. Raise it when a change means an
+/// older OpenPub would draw a publication wrongly, or lose part of it when saving: that OpenPub
+/// then warns, and saves under a new name. (New fields an older version can simply leave out
+/// don't need it.) A publication is written with the lowest number that holds what is in it
+/// (app `opub::format_needed`), so only publications that use something new get the warning.
+///   1  (0.3.47)
+///   2  (0.3.51) highlighting and links on words (`Run::highlight`, `Run::link`)
+pub const OPUB_FORMAT: u32 = 2;
 
 /// A font's ascent, descent and line gap, as fractions of the font size.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
@@ -475,6 +479,12 @@ pub struct Run {
     /// 0 = not stored.
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub lang: u32,
+    /// Highlighting behind the text, "#rrggbb" (0.3.51).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+    /// A web or e-mail address the text links to (0.3.51).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// A shape (table, picture, ...) that sits in the line like a character.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object: Option<Box<Shape>>,
