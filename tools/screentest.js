@@ -170,7 +170,7 @@ function beside(pop, btn) {
         // Windows' drop-down lists that are in view
         for (const sel of [...panel.querySelectorAll('select')].filter(shown)) await tryList(sel, tab);
         // OpenPub's own menus
-        for (const [b, m] of [['shapesbtn', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['linkbtn', 'linkpop']]) {
+        for (const [b, m] of [['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['h-addtable', 'tblpop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['linkbtn', 'linkpop']]) {
           const btn = $(b), pop = $(m);
           if (!btn || !panel.contains(btn) || !shown(btn) || btn.disabled) continue;
           await click(btn);

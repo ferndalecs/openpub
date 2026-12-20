@@ -243,6 +243,48 @@ const caretAtEnd = () => {
     check('...and the list shows the choice', pick.value === 'auto');
     T.showTab('home');
 
+    // ---- Table and Shapes on the Home tab open their menus there (0.3.50)
+    log('--- Home menus');
+    const under = (pop, btn) => { const p = pop.getBoundingClientRect(), b = btn.getBoundingClientRect(); return p.height > 20 && Math.abs(p.top - b.bottom) < 14 && p.left < b.right && p.right > b.left && p.right <= innerWidth + 1 && p.left >= -1; };
+    T.select(page, null);
+    T.showTab('home');
+    await wait(200);
+    $('h-shapes').click();
+    await wait(200);
+    check('Shapes on the Home tab opens the shapes there, without changing tab', T.state().tab === 'home' && !$('shapepop').hidden && under($('shapepop'), $('h-shapes')), [T.state().tab, $('shapepop').hidden]);
+    check('...and says so to a screen reader', $('h-shapes').getAttribute('aria-expanded') === 'true' && $('h-shapes').getAttribute('aria-controls') === 'shapepop');
+    $('shapepop').querySelector('.cells button').click();
+    await wait(200);
+    check('choosing a shape there picks up the drawing tool, still on Home', !!T.tool() && T.state().tab === 'home' && $('shapepop').hidden, [T.tool(), T.state().tab]);
+    T.cancelTool();
+    $('h-addtable').click();
+    await wait(200);
+    check('Table on the Home tab opens the table grid there', T.state().tab === 'home' && !$('tblpop').hidden && under($('tblpop'), $('h-addtable')) && $('shapepop').hidden, T.state().tab);
+    $('h-addtable').click();
+    await wait(100);
+    check('...and a second click closes it', $('tblpop').hidden && $('h-addtable').getAttribute('aria-expanded') === 'false');
+    $('h-addtable').click();
+    await wait(150);
+    const tables0 = shapes().filter((s) => s.table).length;
+    $('tblrows').value = '2'; $('tblcols').value = '2';
+    $('tblinsert').click();
+    await wait(400);
+    check('a table can be inserted from there', shapes().filter((s) => s.table).length === tables0 + 1);
+    T.undo();
+    await wait(200);
+    T.select(page, null);
+    T.showTab('insert');
+    await wait(200);
+    $('shapesbtn').click();
+    await wait(200);
+    check('the Insert tab\'s own Shapes button still opens them under itself', !$('shapepop').hidden && under($('shapepop'), $('shapesbtn')));
+    $('addtable').click();
+    await wait(200);
+    check('...and its Table button the grid', !$('tblpop').hidden && under($('tblpop'), $('addtable')) && $('shapepop').hidden);
+    document.body.click();
+    T.showTab('home');
+    await wait(150);
+
     // ---- an error stays, in plain words
     log('--- errors');
     OpenPubApp.note('An ordinary message', 400);

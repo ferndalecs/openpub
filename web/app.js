@@ -6552,8 +6552,6 @@
   // open there (after this click has finished, or closing menus on the click would shut them)
   on('h-addtext', () => armTool('text'));
   on('h-addpic', insertPicture);
-  on('h-addtable', () => { showTab('insert'); setTimeout(() => $('addtable').click(), 0); });
-  on('h-shapes', () => { showTab('insert'); setTimeout(() => $('shapesbtn').click(), 0); });
   on('toolcancel', () => { cancelTool(); view.focus({ preventScroll: true }); });
   onChange('arrows', setArrows);
   // Page
@@ -6667,15 +6665,27 @@
   // (the symbols list shows the recently used ones as of now)
   $('addsym').addEventListener('click', buildSymbolPop);
   on('addpagenum', insertPageNumber);
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop']]) {
+  // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
+  // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
-      const open = $(menu).hidden;
+      const m = $(menu), home = $(btn).parentNode;
+      const open = m.hidden || m.parentNode !== home;
       closeMenus($(btn));
-      $(menu).hidden = !open;
+      if (m.parentNode !== home) home.appendChild(m);
+      m.hidden = !open;
       $(btn).setAttribute('aria-expanded', String(open));
-      if (open) syncToolbar();
+      if (open) { syncToolbar(); keepMenuInWindow(m); }
     });
+  }
+  /** A menu opens with its left edge under its button; one that would stick out of the window
+   * on the right (a wide menu under a button near the edge) is moved left to fit. */
+  function keepMenuInWindow(m) {
+    if (m.classList.contains('right')) return;
+    m.style.left = '';
+    const over = m.getBoundingClientRect().right - (window.innerWidth - 6);
+    if (over > 0) m.style.left = -Math.min(over, Math.max(0, m.getBoundingClientRect().left - 6)) + 'px';
   }
   /** Closes the drop-down menus and folded ribbon groups (but not the folded group holding `keep`). */
   function closeMenus(keep) {
