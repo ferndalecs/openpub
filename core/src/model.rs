@@ -121,6 +121,11 @@ pub struct Shape {
     pub line: Option<Line>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<usize>,
+    /// A picture of the shape as the page draws it (without its text), with the box the picture
+    /// covers: set by the page, for the Word export that looks the same, on shapes Word can't
+    /// draw alike (WordArt, pattern fills). Never saved.
+    #[serde(skip_serializing)]
+    pub as_picture: Option<AsPicture>,
     /// A border made of small pictures (Publisher's BorderArt).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_art: Option<BorderArt>,
@@ -392,6 +397,20 @@ pub struct TextBody {
     /// The shape (by `seq`) each `wrap` rectangle belongs to.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub wrap_seq: Vec<u32>,
+}
+
+/// A picture standing in for a shape: which of the document's pictures, and the box it covers
+/// on the page (in points; it may be larger than the shape - a shadow, the depth of 3-D letters).
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct AsPicture {
+    pub image: usize,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// What it shows, for a screen reader (a WordArt's words).
+    pub words: String,
 }
 
 /// The lines of a text frame as OpenPub laid them out on the page, measured by the page for

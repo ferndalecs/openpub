@@ -80,6 +80,20 @@ const textOf = (line) => line.pieces.map((p) => p.t).join('');
     document.execCommand('insertText', false, 'Bottom right');
     T.commitEdit();
     await wait(300);
+    // shapes Word can't draw alike: WordArt, and a shape filled with a pattern
+    T.addWordArt();
+    await wait(300);
+    T.endWordArt();
+    await wait(200);
+    const wa = T.state().sel.shapes[0].seq;
+    T.select(page, bySeq(wa));
+    T.setGeom('x', 360); T.setGeom('y', 300); T.setGeom('w', 180); T.setGeom('h', 60);
+    T.addBasic(1);
+    await wait(150);
+    const patt = T.state().sel.shapes[0].seq;
+    T.setGeom('x', 360); T.setGeom('y', 400); T.setGeom('w', 160); T.setGeom('h', 70);
+    T.setPattern('aa55aa55aa55aa55');
+    await wait(50);
     T.select(page, null);
     const before = JSON.stringify(T.doc().pages[page]);
     const dirty0 = T.state().dirty;
@@ -134,10 +148,36 @@ const textOf = (line) => line.pieces.map((p) => p.t).join('');
     check('...a cell\'s words a margin in from its corner (not from the table\'s)', near(c11.exact.lines[0].pieces[0].x, c00.exact.lines[0].pieces[0].x, 1.0) && c11.exact.lines[0].pieces[0].x < 15 && c11.exact.lines[0].y < tb.exact_rows[1], [c00.exact.lines[0].pieces[0], c11.exact.lines[0].pieces[0]]);
     check('every text box and table of the page was measured', touched.length >= 8 + 4 + 1, touched.length);
     // put away again, as the export does
-    for (const t of touched) { if (t.table) delete t.table.exact_rows; else delete t.exact; }
+    // ---- pictures of what Word can't draw alike
+    const pics = await T.shapePictures(touched);
+    const wp = bySeq(wa).as_picture, pp = bySeq(patt).as_picture;
+    check('WordArt and a pattern-filled shape each get a picture of themselves', pics.length === 2 && !!wp && !!pp && wp.image !== pp.image && pics.every((p) => typeof p === 'string' && p.startsWith('iVBOR') && p.length > 400), [pics.length, wp, pp]);
+    check('...covering the shape with room around it (a shadow, letters turned in space)', !!wp && wp.x < 360 && wp.y < 300 && wp.x + wp.w > 540 && wp.y + wp.h > 360 && !!pp && pp.x < 360 && pp.x + pp.w > 520 && pp.w < 190, [wp, pp]);
+    check('...the WordArt\'s with its words, for a screen reader', !!wp && wp.words === 'Your text' && !!pp && pp.words === '', [wp && wp.words, pp && pp.words]);
+    // the picture has see-through paper: its corner is clear, its middle isn't
+    const im = new Image();
+    im.src = 'data:image/png;base64,' + pics[wp ? wp.image : 0];
+    await im.decode();
+    const cvs = document.createElement('canvas');
+    cvs.width = im.width; cvs.height = im.height;
+    const g2 = cvs.getContext('2d');
+    g2.drawImage(im, 0, 0);
+    const corner = g2.getImageData(2, 2, 1, 1).data[3];
+    const all = g2.getImageData(0, 0, im.width, im.height).data;
+    let inked = 0;
+    for (let q = 3; q < all.length; q += 4) if (all[q] > 200) inked++;
+    check('...drawn on clear paper, not white', corner === 0 && inked > 500 && inked < all.length / 4 * 0.9, [corner, inked, im.width, im.height]);
+    T.clearExact(touched);
     T.printRestore();
     await wait(500);
     check('measuring leaves the publication as it was', JSON.stringify(T.doc().pages[page]) === before && T.state().dirty === dirty0);
+
+    // ---- fonts other computers may not have (Check the publication)
+    log('--- fonts');
+    check('the fonts that come with Windows and Office are known', ['Arial', 'calibri', 'Segoe UI Semibold', 'Century Gothic', 'Gill Sans MT Condensed', 'Comic Sans MS', 'Times New Roman'].every((f) => T.commonFont(f)) && !T.commonFont('Zzyzx Not A Font') && !T.commonFont('Architects Daughter') && !T.commonFont('Arialish'));
+    const found = await T.checkFindings();
+    const said = found.filter((f) => /Font/.test(f.what)).map((f) => f.what + ': ' + f.detail);
+    check('Check the publication lists the font that isn\'t installed, and warns of none that every computer has', said.some((t) => /^Font not installed: Zzyzx Not A Font/.test(t)) && !said.some((t) => /other computers.*(Arial|Calibri)\b/.test(t)), said);
 
     // ---- the export
     log('--- export');

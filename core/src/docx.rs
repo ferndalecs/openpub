@@ -86,6 +86,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         image_colors: HashMap::new(),
         links: Vec::new(),
         link: None,
+        descr: None,
     };
     let body = ex.body();
 
@@ -152,6 +153,22 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     if numbering.is_some() {
         types.push_str("<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>");
     }
+    // Fonts this computer hasn't got: OpenPub draws their text in Calibri, so Word is told to
+    // do the same (a font's "alternate name" is what Word falls back to) - else it picks a
+    // stand-in of its own and every line breaks differently. On a computer that has the font,
+    // Word uses the font.
+    let missing: Vec<String> = if cfg!(windows) { crate::fonts::used(doc).into_iter().filter(|f| !f.is_empty() && !ex.m.installed(f)).collect() } else { Vec::new() };
+    let font_table = (!missing.is_empty()).then(|| {
+        let mut o = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:fonts xmlns:w=\"{NS_W}\">");
+        for f in &missing {
+            let _ = write!(o, "<w:font w:name=\"{}\"><w:altName w:val=\"Calibri\"/></w:font>", esc(f));
+        }
+        o.push_str("</w:fonts>");
+        o
+    });
+    if font_table.is_some() {
+        types.push_str("<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/>");
+    }
     types.push_str("</Types>");
 
     let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
@@ -175,10 +192,17 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     if numbering.is_some() {
         doc_rels.push_str("<Relationship Id=\"rIdNum\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>");
     }
+    if font_table.is_some() {
+        doc_rels.push_str("<Relationship Id=\"rIdFonts\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable\" Target=\"fontTable.xml\"/>");
+    }
     doc_rels.push_str("</Relationships>");
 
+    // Kerning, as OpenPub kerns its letters: lines then break where OpenPub breaks them far
+    // more often (62% -> 73% of words in place on nine samples). Not where text was placed
+    // line by line (the export that looks the same), which allows for Word not kerning.
+    let kern = if has_exact(doc) { "" } else { "<w:kern w:val=\"1\"/>" };
     let styles = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"{NS_W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/><w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl w:val=\"0\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:uiPriority w:val=\"99\"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/><w:tblCellMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"0\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style></w:styles>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"{NS_W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/>{kern}<w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/><w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl w:val=\"0\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:uiPriority w:val=\"99\"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/><w:tblCellMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"0\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style></w:styles>"
     );
 
     let default_tab = if doc.default_tab > 1.0 { doc.default_tab } else { 36.0 };
@@ -210,6 +234,10 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     if let Some(n) = &numbering {
         zw.start_file("word/numbering.xml", deflate).map_err(err)?;
         zw.write_all(n.as_bytes()).map_err(ioerr)?;
+    }
+    if let Some(f) = &font_table {
+        zw.start_file("word/fontTable.xml", deflate).map_err(err)?;
+        zw.write_all(f.as_bytes()).map_err(ioerr)?;
     }
     for (i, e) in &media {
         // png/jpeg/gif are already compressed
@@ -441,6 +469,9 @@ struct FontM {
     line: f64,
     /// Single-spaced line height as Word spaces lines, in em.
     word: f64,
+    /// Where Word puts the baseline below the top of a single-spaced line, in em: the font's
+    /// leading and its ascent, as Windows gives them (tools/wordprobe.py). 0: not known.
+    top: f64,
     /// Fallback character width, in em.
     avg: f64,
     widths: std::collections::HashMap<char, f64>,
@@ -452,6 +483,9 @@ struct Metrics {
     fonts: std::collections::HashMap<(String, bool, bool), FontM>,
     /// Publisher's line spacing of the document's fonts (Document::fonts).
     publisher: HashMap<String, f64>,
+    /// Where Publisher puts a font's baseline below the top of a line, in em: the ascent and
+    /// most of the line gap (as render.js draws it).
+    baseline: HashMap<String, f64>,
     #[cfg(windows)]
     dc: *mut core::ffi::c_void,
 }
@@ -464,6 +498,7 @@ impl Metrics {
         Metrics {
             fonts: Default::default(),
             publisher: fonts.iter().map(|(k, m)| (k.to_ascii_lowercase(), m.ascent + m.descent + m.gap)).filter(|(_, v)| *v > 0.3 && *v < 4.0).collect(),
+            baseline: fonts.iter().map(|(k, m)| (k.to_ascii_lowercase(), m.ascent + 0.85 * m.gap)).filter(|(_, v)| *v > 0.3 && *v < 2.0).collect(),
             #[cfg(windows)]
             dc: unsafe { windows_sys::Win32::Graphics::Gdi::CreateCompatibleDC(std::ptr::null_mut()) },
         }
@@ -496,6 +531,7 @@ impl Metrics {
             let mut f = FontM {
                 line,
                 word: line,
+                top: 0.0,
                 avg: avg * if bold { 1.06 } else { 1.0 },
                 widths: Default::default(),
                 #[cfg(windows)]
@@ -517,6 +553,7 @@ impl Metrics {
                         if got.eq_ignore_ascii_case(name) && GetTextMetricsW(self.dc, &mut tm) != 0 && tm.tmHeight > 0 {
                             f.line = (tm.tmHeight + tm.tmExternalLeading) as f64 / GDI_EM as f64;
                             f.word = f.line;
+                            f.top = (tm.tmExternalLeading + tm.tmAscent) as f64 / GDI_EM as f64;
                             f.handle = h;
                         } else {
                             DeleteObject(h);
@@ -718,6 +755,8 @@ struct Exporter<'a> {
     links: Vec<String>,
     /// The link of the object being written.
     link: Option<usize>,
+    /// A description for the next object written (what a picture shows, for a screen reader).
+    descr: Option<String>,
 }
 
 /// One numbered list: its number format and how its numbers look.
@@ -894,6 +933,20 @@ impl<'a> Exporter<'a> {
             self.links.push(u.to_string());
             self.links.len() - 1
         });
+        // A shape Word can't draw alike (WordArt turned in space, a pattern fill), in the export
+        // that looks the same: the picture the page made of it, where the page has it - and
+        // its text, placed line by line, over it.
+        if let Some(ap) = s.as_picture.as_ref().filter(|ap| ap.image < self.used.len() && [ap.x, ap.y, ap.w, ap.h].iter().all(|v| v.is_finite()) && ap.w > 0.0 && ap.h > 0.0) {
+            let f = Frame { x: ap.x, y: ap.y, w: ap.w, h: ap.h, rotation: 0.0, flip_h: false, flip_v: false };
+            let stand_in = Shape { kind: "picture".into(), shape_type: 75, x: ap.x, y: ap.y, w: ap.w, h: ap.h, image: Some(ap.image), ..Default::default() };
+            let g = self.pic(&stand_in, &f);
+            self.descr = Some(ap.words.chars().filter(|c| !c.is_control()).take(500).collect::<String>()).filter(|w| !w.trim().is_empty());
+            out.push(self.anchor(&f, &format!("{} {}", if s.wordart.is_some() { "WordArt" } else { "Shape" }, s.seq), NS_PIC, &g));
+            if let Some(ex) = s.text.as_ref().and_then(|t| t.exact.as_ref()) {
+                self.exact_text(s, ex, page, out);
+            }
+            return;
+        }
         match s.kind.as_str() {
             "group" => {
                 for c in &s.children {
@@ -1198,7 +1251,9 @@ impl<'a> Exporter<'a> {
             );
             for (k, seg) in segments.iter().enumerate() {
                 if k > 0 {
-                    let _ = write!(o, "<w:r>{}<w:tab/></w:r>", rpr(&ex.styles[seg[0].s], false));
+                    // (the gap itself has no underline, highlight or link: nothing is drawn across it)
+                    let plain = Run { underline: false, strike: false, highlight: None, link: None, ..ex.styles[seg[0].s].clone() };
+                    let _ = write!(o, "<w:r>{}<w:tab/></w:r>", rpr(&plain, false));
                 }
                 self.segment(ex, seg, dx, &mut o);
             }
@@ -1215,14 +1270,20 @@ impl<'a> Exporter<'a> {
     fn segment(&mut self, ex: &ExactText, seg: &[&VisPiece], dx: f64, o: &mut String) {
         let is_space = |p: &VisPiece| !p.t.is_empty() && p.t.chars().all(|c| c == ' ' || c == '\u{a0}');
         // Word's width of a piece, in twentieths of a point
-        let mut natural = |p: &VisPiece, m: &mut Metrics| -> i64 {
+        let natural = |p: &VisPiece, m: &mut Metrics| -> i64 {
             let run = &ex.styles[p.s];
             let scale = if run.scale > 0.0 { run.scale } else { 1.0 };
             let extra = run.kerning + if run.tracking > 0.0 { (run.tracking - 1.0) * 0.5 * run.size } else { 0.0 };
             let mut w = 0.0;
             for c in p.t.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t')) {
-                let shown = if run.caps == 2 { c.to_uppercase().next().unwrap_or(c) } else { c };
-                w += m.char_width(run, shown) * scale + extra;
+                // capitals: all, or - small capitals - Word draws small letters as capitals four fifths the size
+                let upper = c.to_uppercase().next().unwrap_or(c);
+                let (shown, k) = match run.caps {
+                    2 => (upper, 1.0),
+                    1 if c.is_lowercase() => (upper, 0.8),
+                    _ => (c, 1.0),
+                };
+                w += m.char_width(run, shown) * k * scale + extra;
             }
             (w * 20.0).round() as i64
         };
@@ -1477,7 +1538,11 @@ impl<'a> Exporter<'a> {
         let mut ins = t.margins;
         let content = if t.rotate == 0.0 && t.columns <= 1 {
             let area = [ins[0] + extra, ins[1] + extra, ins[2] + extra, ins[3] + extra];
-            let (paras, hidden) = self.layout_text(t, s.w, s.h, area, linked);
+            let (mut paras, hidden) = self.layout_text(t, s.w, s.h, area, linked);
+            // Word stands a line's text lower in the line than Publisher does, by an amount
+            // that goes with the font (`lower`): the frame's top margin takes that up for the
+            // first paragraph, and the space before each later one the change from the one before
+            ins[1] = (ins[1] - self.settle(&mut paras, &hidden)).max(0.0);
             self.flow(&paras, page, &hidden)
         } else {
             self.flow(&t.paras, page, &[])
@@ -1635,7 +1700,7 @@ impl<'a> Exporter<'a> {
         self.z += 1;
         let (x, y) = (f.x, f.y);
         format!(
-            "<w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{}\" name=\"{}\">{}</wp:docPr><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri=\"{}\">{}</a:graphicData></a:graphic></wp:anchor></w:drawing>",
+            "<w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{}\" name=\"{}\"{}>{}</wp:docPr><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri=\"{}\">{}</a:graphicData></a:graphic></wp:anchor></w:drawing>",
             z * 1024,
             emu(x),
             emu(y),
@@ -1643,6 +1708,7 @@ impl<'a> Exporter<'a> {
             emu(f.h),
             id,
             esc(name),
+            self.descr.take().map(|d| format!(" descr=\"{}\"", esc(&d))).unwrap_or_default(),
             self.link.map(|i| format!("<a:hlinkClick xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{i}\"/>")).unwrap_or_default(),
             uri,
             graphic
@@ -1756,6 +1822,61 @@ impl<'a> Exporter<'a> {
         Some(o)
     }
 
+    /// Allows for where Word stands text in its lines (`lower`): returns how much to take off
+    /// the margin above the first paragraph that shows, and changes the space before each later
+    /// one by the difference from the paragraph before it.
+    fn settle(&mut self, paras: &mut [Para], hidden: &[bool]) -> f64 {
+        let (mut first, mut last): (f64, Option<f64>) = (0.0, None);
+        for (j, p) in paras.iter_mut().enumerate() {
+            if hidden.get(j).copied().unwrap_or(false) {
+                continue;
+            }
+            let d = self.lower(p);
+            match last {
+                None => first = d,
+                Some(before) => p.before = (p.before + before - d).max(0.0),
+            }
+            last = Some(d);
+        }
+        first
+    }
+
+    /// How much lower (in points) Word stands the text of a paragraph's lines than Publisher
+    /// does. Word puts the baseline the font's leading and ascent below the line's top - less,
+    /// in proportion, when lines are set closer than single - and Publisher the ascent and most
+    /// of the line gap of the font's own (typographic) measurements: for Arial 12 pt, 1 pt
+    /// higher. 0 where it can't be told (a font this computer hasn't got), and for "exactly"
+    /// spaced paragraphs, whose text is raised instead (`raise`).
+    fn lower(&mut self, p: &Para) -> f64 {
+        if p.spacing_exact || p.runs.iter().any(|r| r.object.is_some()) || std::env::var_os("OPENPUB_DOCX_NOLOWER").is_some() {
+            return 0.0;
+        }
+        // the text the line's height comes from: the largest
+        let texty = p.runs.iter().filter(|r| (!r.text.is_empty() || r.field.is_some()) && r.size > 0.0).max_by(|a, b| a.size.total_cmp(&b.size));
+        let Some(r) = texty.or_else(|| p.runs.last().filter(|r| r.size > 0.0)) else { return 0.0 };
+        let Some(base) = self.m.baseline.get(&r.font.to_ascii_lowercase()).copied() else { return 0.0 };
+        let multiple = p.spacing.max(0.1) * self.m.line_factor(p);
+        let top = self.m.font(&r.font, r.bold, r.italic).top;
+        if top <= 0.0 {
+            return 0.0;
+        }
+        ((if multiple < 1.0 { multiple * top } else { top }) - base) * r.size
+    }
+
+    /// How far (in half points) a run's text is raised in a paragraph with "exactly" line
+    /// spacing, to stand where Publisher has it: Word puts the baseline 0.8 of the line height
+    /// below the line's top (tools/wordprobe.py), Publisher the font's ascent and most of its
+    /// line gap below it - in the "Naked mole-rat" article Word's lines were 1.7 pt low.
+    fn raise(&self, p: &Para, r: &Run) -> i64 {
+        if !p.spacing_exact || r.size <= 0.0 || r.script != 0 || std::env::var_os("OPENPUB_DOCX_NORAISE").is_some() {
+            return 0;
+        }
+        match self.m.baseline.get(&r.font.to_ascii_lowercase()) {
+            Some(b) => (((0.8 * p.spacing - b * r.size) * 2.0).round() as i64).clamp(-40, 40),
+            None => 0,
+        }
+    }
+
     fn para(&mut self, p: &Para, page: u32, hide: bool, num: Option<u32>, out: &mut String, ends_with_table: &mut bool) {
         let mark = p.runs.last();
         let mut runs = String::new();
@@ -1819,9 +1940,9 @@ impl<'a> Exporter<'a> {
             }
             if r.field.as_deref() == Some("page") {
                 if self.page_field {
-                    let _ = write!(runs, "<w:fldSimple w:instr=\" PAGE \"><w:r>{}<w:t>{}</w:t></w:r></w:fldSimple>", rpr(r, hide), page);
+                    let _ = write!(runs, "<w:fldSimple w:instr=\" PAGE \"><w:r>{}<w:t>{}</w:t></w:r></w:fldSimple>", rpr_raised(r, hide, self.raise(p, r)), page);
                 } else {
-                    let _ = write!(runs, "<w:r>{}<w:t>{}</w:t></w:r>", rpr(r, hide), page);
+                    let _ = write!(runs, "<w:r>{}<w:t>{}</w:t></w:r>", rpr_raised(r, hide, self.raise(p, r)), page);
                 }
                 continue;
             }
@@ -1840,7 +1961,7 @@ impl<'a> Exporter<'a> {
                 );
                 continue;
             }
-            let _ = write!(runs, "<w:r>{}{}</w:r>", rpr(r, hide), text_xml(&r.text, &r.font));
+            let _ = write!(runs, "<w:r>{}{}</w:r>", rpr_raised(r, hide, self.raise(p, r)), text_xml(&r.text, &r.font));
         }
         if !runs.is_empty() || !emitted_table {
             out.push_str(&para_xml(p, mark, &runs, piece, hide, num));
@@ -1984,6 +2105,7 @@ impl<'a> Exporter<'a> {
                 // text measured on the page: placed line by line from the cell's corner, in a
                 // cell with no margins that never wraps a line
                 let exact = cell.and_then(|c| c.exact.as_ref()).filter(|_| laid.is_some());
+                let mut settled: Option<Vec<Para>> = None;
                 if let Some(c) = cell {
                     if let Some(f) = &c.fill {
                         if f.opacity > 0.0 {
@@ -1995,7 +2117,11 @@ impl<'a> Exporter<'a> {
                 if exact.is_some() {
                     o.push_str("<w:noWrap/><w:tcMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"0\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tcMar>");
                 } else if let Some(c) = cell {
-                    let m = c.margins;
+                    let mut m = c.margins;
+                    // (where Word stands text in its lines: `settle`, as in a text frame)
+                    let mut paras = c.paras.clone();
+                    m[1] = (m[1] - self.settle(&mut paras, &[])).max(0.0);
+                    settled = Some(paras);
                     let _ = write!(
                         o,
                         "<w:tcMar><w:top w:w=\"{}\" w:type=\"dxa\"/><w:left w:w=\"{}\" w:type=\"dxa\"/><w:bottom w:w=\"{}\" w:type=\"dxa\"/><w:right w:w=\"{}\" w:type=\"dxa\"/></w:tcMar>",
@@ -2044,15 +2170,13 @@ impl<'a> Exporter<'a> {
                             }
                             _ => false,
                         };
+                        let mut paras = settled.take().unwrap_or_else(|| c.paras.clone());
                         if single {
-                            let mut paras = c.paras.clone();
                             if let Some(p) = paras.last_mut() {
                                 p.spacing = 1.0;
                             }
-                            o.push_str(&self.flow(&paras, page, &[]));
-                        } else {
-                            o.push_str(&self.flow(&c.paras, page, &[]));
                         }
+                        o.push_str(&self.flow(&paras, page, &[]));
                     }
                     _ => o.push_str(TINY_PARA),
                 }
@@ -2113,6 +2237,16 @@ fn exact_spacing(base: &[i64], own: &[i64]) -> Vec<(i64, i64)> {
         .collect()
 }
 
+/// Whether any text of the document was measured on the page (the export that looks the same).
+fn has_exact(doc: &Document) -> bool {
+    fn shape(s: &Shape) -> bool {
+        s.text.as_ref().is_some_and(|t| t.exact.is_some() || t.paras.iter().any(|p| p.runs.iter().any(|r| r.object.as_deref().is_some_and(shape))))
+            || s.table.as_ref().is_some_and(|t| t.exact_rows.is_some() || t.cells.iter().any(|c| c.exact.is_some()))
+            || s.children.iter().any(shape)
+    }
+    doc.pages.iter().any(|p| p.shapes.iter().any(shape))
+}
+
 /// Moves a shape, and the shapes grouped in it.
 fn move_shape(s: &mut Shape, dx: f64, dy: f64) {
     s.x += dx;
@@ -2147,6 +2281,15 @@ fn hex6(c: &str) -> Option<String> {
 
 fn rpr(r: &Run, hide: bool) -> String {
     rpr_spaced(r, hide, 0)
+}
+
+/// Run properties, with the text raised by `raise` half points (lowered if negative).
+fn rpr_raised(r: &Run, hide: bool, raise: i64) -> String {
+    let mut o = rpr_spaced(r, hide, 0);
+    if raise != 0 {
+        o.insert_str(o.len() - "</w:rPr>".len(), &format!("<w:position w:val=\"{raise}\"/>"));
+    }
+    o
 }
 
 /// Run properties, with `add` twentieths of a point more space after each character than the
@@ -2874,7 +3017,84 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, exact_spacing, hex6, over_white, rpr, rpr_spaced, web_link};
+    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, over_white, rpr, rpr_spaced, web_link};
+    use crate::model::{AsPicture, Document, ExactText, Image, Page, Para, Shape, TextBody, VisLine, VisPiece};
+    use std::io::Read as _;
+
+    fn part(path: &std::path::Path, name: &str) -> Option<String> {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let mut s = String::new();
+        zip.by_name(name).ok()?.read_to_string(&mut s).ok()?;
+        Some(s)
+    }
+
+    fn text_box(font: &str, words: &str) -> Shape {
+        let run = Run { text: words.into(), font: font.into(), size: 12.0, color: "#000000".into(), ..Default::default() };
+        let para = Para { align: "left".into(), spacing: 1.0, runs: vec![run], ..Default::default() };
+        Shape { kind: "text".into(), shape_type: 202, x: 50.0, y: 50.0, w: 200.0, h: 60.0, text: Some(TextBody { margins: [2.88; 4], valign: "top".into(), columns: 1, paras: vec![para], ..Default::default() }), ..Default::default() }
+    }
+
+    #[test]
+    fn the_document_to_edit_kerns_and_names_a_stand_in_for_a_missing_font() {
+        let dir = std::env::temp_dir().join(format!("opub-docx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = Document { width: 595.0, height: 842.0, pages: vec![Page { shapes: vec![text_box("Zzyzx Not A Font", "Hello there"), text_box("Arial", "And here")], ..Default::default() }], ..Default::default() };
+        assert!(!has_exact(&doc));
+        let out = dir.join("edit.docx");
+        export_docx(&doc, &out).unwrap();
+        assert!(part(&out, "word/styles.xml").unwrap().contains("<w:kern w:val=\"1\"/>"));
+        // (which fonts are installed can only be told on Windows)
+        if cfg!(windows) {
+            let fonts = part(&out, "word/fontTable.xml").expect("a font table");
+            assert!(fonts.contains("<w:font w:name=\"Zzyzx Not A Font\"><w:altName w:val=\"Calibri\"/></w:font>"), "{fonts}");
+            assert!(!fonts.contains("\"Arial\""), "{fonts}");
+            assert!(part(&out, "[Content_Types].xml").unwrap().contains("/word/fontTable.xml"));
+            assert!(part(&out, "word/_rels/document.xml.rels").unwrap().contains("fontTable.xml"));
+        }
+        // the words are still in the font the publication names
+        assert!(part(&out, "word/document.xml").unwrap().contains("w:ascii=\"Zzyzx Not A Font\""));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_document_that_looks_the_same_places_lines_and_pictures() {
+        let dir = std::env::temp_dir().join(format!("opub-docx-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a text box whose two lines were measured, and a shape that comes as a picture of itself
+        let mut boxed = text_box("Arial", "One two three");
+        let style = Run { font: "Arial".into(), size: 12.0, color: "#000000".into(), ..Default::default() };
+        let piece = |t: &str, x: f64, w: f64| VisPiece { s: 0, t: t.into(), x, w };
+        boxed.text.as_mut().unwrap().exact = Some(ExactText {
+            styles: vec![style],
+            lines: vec![
+                VisLine { y: 14.0, col: 0, pieces: vec![piece("One", 2.88, 22.0), piece(" ", 24.88, 3.3), piece("two", 28.2, 20.0)] },
+                VisLine { y: 27.8, col: 0, pieces: vec![piece("three", 2.88, 28.0)] },
+            ],
+            objects: Vec::new(),
+        });
+        let art = Shape { kind: "shape".into(), shape_type: 136, x: 300.0, y: 100.0, w: 100.0, h: 40.0, as_picture: Some(AsPicture { image: 0, x: 290.0, y: 90.0, w: 120.0, h: 60.0, words: "Sports \"day\"".into() }), ..Default::default() };
+        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+        let doc = Document { width: 595.0, height: 842.0, images: vec![Image { mime: "image/png".into(), orientation: 1, bytes: png }], pages: vec![Page { shapes: vec![boxed, art], ..Default::default() }], ..Default::default() };
+        assert!(has_exact(&doc));
+        let out = dir.join("same.docx");
+        export_docx(&doc, &out).unwrap();
+        // (no kerning: the words were fitted to their widths without it)
+        assert!(!part(&out, "word/styles.xml").unwrap().contains("w:kern"));
+        let xml = part(&out, "word/document.xml").unwrap();
+        // two paragraphs of one line each: the first baseline 14 pt down (a line of 276 twentieths
+        // - Arial's - has it 221 down: 59 before), the second 13.8 pt (276) on
+        let spacing: Vec<&str> = xml.match_indices("<w:spacing w:before=").filter_map(|(i, _)| xml[i..].split("/>").next()).filter(|s| s.contains("exact") && !s.contains("w:line=\"20\"")).collect();
+        assert_eq!(spacing.len(), 2, "{spacing:?}");
+        assert!(spacing.iter().all(|s| s.contains("w:lineRule=\"exact\"")));
+        assert!(xml.contains("<w:ind w:left=\"58\" w:right=\"0\" w:firstLine=\"0\"/>"), "the lines start 2.88 pt in");
+        let words: String = xml.split("<w:t xml:space=\"preserve\">").skip(1).filter_map(|s| s.split("</w:t>").next()).collect();
+        assert_eq!(words, "One twothree");
+        // the picture: where the page had it, described by the shape's words
+        assert!(xml.contains("descr=\"Sports &quot;day&quot;\""), "{}", &xml[xml.len().saturating_sub(1500)..]);
+        assert!(xml.contains(&format!("<wp:extent cx=\"{}\" cy=\"{}\"/>", 120 * 12700, 60 * 12700)));
+        assert!(!xml.contains("prstTxWarp"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// Where Word puts the baselines of lines given these spaces before and "exactly" heights
     /// (0.8 of the height below each line's top: tools/wordprobe.py).

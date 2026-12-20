@@ -6284,9 +6284,12 @@
   /** Above this size (base64 characters, about 0.9 MB) a page's PNG is tried as a JPG too. */
   const AUTO_JPG = 1200000;
   /** A page as a picture (base64): 'png', or 'jpg' for a smaller file. */
-  async function pagePicture(index, dpi, kind) {
+  async function pagePicture(index, dpi, kind, part) {
+    // (`part`: a piece of a page - { from: the publication to draw, crop: { x, y, w, h } in
+    // points, clear: no white paper behind it } - for a picture of one shape: shapePictures)
     const scale = dpi / 96;
-    const wrap = OpenPub.renderPage(doc, index, { scale, imageUrl });
+    const wrap = OpenPub.renderPage((part && part.from) || doc, index, { scale, imageUrl });
+    if (part && part.clear) for (const pg of wrap.querySelectorAll('.op-page')) pg.style.background = 'transparent';
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-100000px;top:0;';
     document.body.appendChild(host);
@@ -6314,12 +6317,15 @@
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
       await img.decode();
       const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
+      const crop = part && part.crop;
+      canvas.width = crop ? Math.max(1, Math.round(crop.w * PX * scale)) : w;
+      canvas.height = crop ? Math.max(1, Math.round(crop.h * PX * scale)) : h;
       const c2 = canvas.getContext('2d');
-      c2.fillStyle = '#ffffff';
-      c2.fillRect(0, 0, w, h);
-      c2.drawImage(img, 0, 0, w, h);
+      if (!(part && part.clear)) {
+        c2.fillStyle = '#ffffff';
+        c2.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      c2.drawImage(img, crop ? -Math.round(crop.x * PX * scale) : 0, crop ? -Math.round(crop.y * PX * scale) : 0, w, h);
       if (kind === 'jpg') return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
       const png = canvas.toDataURL('image/png').split(',')[1];
       if (kind !== 'auto' || png.length < AUTO_JPG) return png;
@@ -6541,7 +6547,12 @@
       };
       walk(pg.shapes);
     });
-    for (const [f, at] of firstUse) if (!fontInstalled(f)) add(at.page, at.shape, 'Font not installed', `${f} isn't on this computer: it prints with a similar font`);
+    for (const [f, at] of firstUse) {
+      if (!fontInstalled(f)) add(at.page, at.shape, 'Font not installed', `${f} isn't on this computer: it prints with a similar font`);
+      // (a font someone put on this computer: it prints and makes a PDF well - but a Word file
+      // opened on another computer has to make do with another font)
+      else if (!commonFont(f)) add(at.page, at.shape, 'Font other computers may not have', `${f} doesn't come with Windows or Word: a Word file opened on another computer may show another font there (a PDF, or a Word file of pages as pictures, always looks the same)`);
+    }
     found.sort((a, b) => a.page - b.page);
     return found;
   }
@@ -6940,6 +6951,74 @@
       }
     }
   }
+  /** A shape Word can't draw as OpenPub does: WordArt (Word has its own, flatter, kind), and a
+   * shape filled with a pattern (Word gets a plain colour). */
+  const needsPicture = (s) => !!s.wordart || !!(s.fill && s.fill.pattern);
+  /**
+   * For the Word export that looks the same: a picture of each such shape as the page draws
+   * it - without its text, which is placed line by line over it - on clear paper. Returns the
+   * pictures (PNG, base64); each shape is given `as_picture` (which picture, and the box it
+   * covers on the page) and noted in `touched` for taking it off again.
+   */
+  async function shapePictures(touched) {
+    const pics = [];
+    for (let i = 0; i < doc.pages.length; i++) {
+      const list = [];
+      const walk = (s) => {
+        // (the members of a turned or flipped group are left to the ordinary export)
+        if (s.kind === 'group') { if (!s.rotation && !s.flip_h && !s.flip_v) (s.children || []).forEach(walk); return; }
+        if (needsPicture(s) && s.w > 0 && s.h > 0) list.push(s);
+      };
+      doc.pages[i].shapes.forEach(walk);
+      for (const s of list) {
+        if (pics.length >= 300) break;
+        const copy = clone(s);
+        if (!copy.wordart) delete copy.text;
+        delete copy.link;
+        delete copy.as_picture;
+        const b = aabb(s);
+        // room around it: a shadow, an outline, the depth of letters turned in space
+        const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + 6 : 0;
+        const m = Math.ceil(Math.max(6, shadow, s.wordart ? Math.min(160, 0.35 * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2));
+        const crop = { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m };
+        const dpi = Math.max(72, Math.min(200, 4000 * 72 / Math.max(crop.w, crop.h)));
+        const alone = Object.assign({}, doc, { pages: [Object.assign({}, doc.pages[i], { shapes: [copy], background: null, background_fill: null })] });
+        let data = null;
+        try { data = await pagePicture(0, dpi, 'png', { from: alone, crop, clear: true }); } catch (e) { data = null; }
+        if (!data) continue;
+        s.as_picture = { image: pics.length, x: crop.x, y: crop.y, w: crop.w, h: crop.h, words: s.wordart ? String(s.wordart.text || '').replace(/\s+/g, ' ').trim().slice(0, 300) : '' };
+        pics.push(data);
+        touched.push({ picture: s });
+      }
+    }
+    return pics;
+  }
+  /** Takes off what measureExact and shapePictures put on the publication. */
+  function clearExact(touched) {
+    for (const t of touched) {
+      if (t.table) delete t.table.exact_rows;
+      else if (t.picture) delete t.picture.as_picture;
+      else delete t.exact;
+    }
+  }
+  // The fonts that come with Windows 10 and 11 and with Microsoft Office: text in any other font
+  // may be shown in a different one when a Word file is opened on another computer. (Names in
+  // lower case; a family's other weights and widths begin with its name.)
+  const COMMON_FONTS = ('arial|arial black|arial narrow|arial rounded mt bold|aptos|bahnschrift|calibri|calibri light|cambria|cambria math|candara|comic sans ms|consolas|constantia|corbel|courier new|ebrima|'
+    + 'franklin gothic|gabriola|gadugi|georgia|impact|ink free|javanese text|leelawadee ui|lucida console|lucida sans unicode|malgun gothic|microsoft sans serif|mongolian baiti|ms gothic|mv boli|myanmar text|'
+    + 'nirmala ui|palatino linotype|segoe print|segoe script|segoe ui|simsun|sitka|sylfaen|symbol|tahoma|times new roman|trebuchet ms|verdana|webdings|wingdings|wingdings 2|wingdings 3|'
+    + 'algerian|baskerville old face|bauhaus 93|bell mt|berlin sans fb|bernard mt condensed|blackadder itc|bodoni mt|book antiqua|bookman old style|bookshelf symbol 7|bradley hand itc|britannic bold|broadway|'
+    + 'brush script mt|californian fb|calisto mt|castellar|centaur|century|century gothic|century schoolbook|chiller|colonna mt|cooper black|copperplate gothic|curlz mt|edwardian script itc|elephant|engravers mt|'
+    + 'eras bold itc|eras demi itc|eras light itc|eras medium itc|felix titling|footlight mt light|forte|freestyle script|french script mt|garamond|gigi|gill sans mt|gill sans ultra bold|gloucester mt extra condensed|'
+    + 'goudy old style|goudy stout|haettenschweiler|harlow solid italic|harrington|high tower text|imprint mt shadow|informal roman|jokerman|juice itc|kristen itc|kunstler script|lucida bright|lucida calligraphy|'
+    + 'lucida fax|lucida handwriting|lucida sans|lucida sans typewriter|magneto|maiandra gd|matura mt script capitals|mistral|modern no. 20|monotype corsiva|ms outlook|ms reference sans serif|ms reference specialty|'
+    + 'mt extra|niagara engraved|niagara solid|ocr a extended|old english text mt|onyx|palace script mt|papyrus|parchment|perpetua|perpetua titling mt|playbill|poor richard|pristina|rage italic|ravie|rockwell|'
+    + 'script mt bold|showcard gothic|snap itc|stencil|tempus sans itc|tw cen mt|viner hand itc|vivaldi|vladimir script|wide latin').split('|');
+  /** Whether a font comes with Windows or Microsoft Office (so another computer will have it too). */
+  function commonFont(name) {
+    const n = String(name || '').trim().toLowerCase();
+    return !n || COMMON_FONTS.some((f) => n === f || n.startsWith(f + ' '));
+  }
   /** File > Export > Word document: `same` for the one whose pages look as they do here. */
   async function exportDocx(same) {
     if (!doc || busy) return;
@@ -6947,20 +7026,22 @@
     commitEdit();
     showNotes(['Making the Word document\u2026'], 120000);
     const touched = [];
-    let json = null;
+    let json = null, pictures = [];
     try {
       await preparePrint(true);
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
       await new Promise((r) => setTimeout(r, 30));
       measureExact(touched);
+      pictures = await shapePictures(touched);
       json = JSON.stringify(doc);
     } catch (e) {
+      json = null;
       showNotes(['The Word document could not be made: ' + e], 0, true);
     } finally {
-      for (const t of touched) { if (t.table) delete t.table.exact_rows; else delete t.exact; }
+      clearExact(touched);
       if (printRestore) printRestore();
     }
-    if (json) send({ cmd: 'docx', doc: json, path: exportDocx.path });
+    if (json) send({ cmd: 'docx', doc: json, extra: pictures, path: exportDocx.path });
   }
   /**
    * Before printing or making a PDF: waits until every picture in `root` has loaded - pictures,
@@ -7810,7 +7891,7 @@
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
-      exportDocx, flowLines, measureExact,
+      exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,

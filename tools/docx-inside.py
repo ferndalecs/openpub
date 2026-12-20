@@ -113,6 +113,12 @@ elif what == 'same':
     check('a table\'s rows are exactly as tall as on the page, and its cells never wrap', 'w:hRule="exact"' in xml and xml.count('<w:noWrap/>') >= 4 and 'Topleft' in ''.join(lines).replace(' ', ''))
     check('words in a font that isn\'t installed are written in the font they were drawn in', 'Zzyzx' not in xml and any('Calibri' in p and words(p).replace(' ', '') == 'Nosuchfont' for p in exact))
     check('the turned box\'s text is in a turned frame of its own', bool(re.search(r'<a:xfrm rot="1800000">', xml)))
+    # WordArt and the pattern-filled shape: pictures, described for a screen reader; no WordArt of Word's own
+    described = re.findall(r'<wp:docPr [^>]*name="(WordArt|Shape) \d+"[^>]*descr="([^"]*)"', xml)
+    check('WordArt is in the document as a picture of itself, with its words as the description', ('WordArt', 'Your text') in described and 'fromWordArt' not in xml and 'prstTxWarp' not in xml, described)
+    with zipfile.ZipFile(files[0]) as z:
+        pngs = [n for n in z.namelist() if n.startswith('word/media/') and n.endswith('.png')]
+    check('...and so is the shape filled with a pattern (two pictures in the file)', len(pngs) >= 2 and len(re.findall(r'<pic:pic\b', xml)) >= 2, pngs)
     spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
     check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
 else:

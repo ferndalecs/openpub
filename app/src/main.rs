@@ -167,7 +167,9 @@ enum UserEvent {
     New { width: f64, height: f64, template: Option<String>, asked: bool },
     Loaded { path: PathBuf, result: Result<(String, Vec<Image>), String> },
     Save { doc: String, ask: bool, then: Then, forced: Option<PathBuf> },
-    ExportDocx { doc: String, forced: Option<PathBuf> },
+    /// `extra`: pictures the page made for this export only (PNG), which shapes' `as_picture`
+    /// name by their place in the list.
+    ExportDocx { doc: String, forced: Option<PathBuf>, extra: Vec<Vec<u8>> },
     ExportPdf { width: f64, height: f64, forced: Option<PathBuf> },
     Quit,
     /// A test asks for something only the program can do (debug builds; see testaid.rs).
@@ -997,11 +999,23 @@ fn main() -> wry::Result<()> {
                     }
                 }
             }
-            Event::UserEvent(UserEvent::ExportDocx { doc, forced }) => {
+            Event::UserEvent(UserEvent::ExportDocx { doc, forced, extra }) => {
                 let Some(target) = forced.or_else(|| export_target(&state, &window, "Export as a Word document", "Word documents", "docx")) else { return };
                 let result = {
                     let st = state.lock().unwrap();
-                    document_from(&doc, &st.images).and_then(|d| openpub_core::docx::export_docx(&d, &target))
+                    document_from(&doc, &st.images).and_then(|mut d| {
+                        // the pictures made for this export follow the publication's own, in
+                        // this copy only; the shapes that use them name them by their place
+                        let base = d.images.len();
+                        let count = extra.len();
+                        d.images.extend(extra.into_iter().map(|bytes| Image { mime: "image/png".into(), orientation: 1, bytes }));
+                        for p in &mut d.pages {
+                            for s in &mut p.shapes {
+                                stand_ins(s, base, count);
+                            }
+                        }
+                        openpub_core::docx::export_docx(&d, &target)
+                    })
                 };
                 match result {
                     Ok(()) => note(&webview, &format!("Exported {}", file_name(&target))),
@@ -1496,6 +1510,22 @@ fn safe_link(url: &str) -> Result<String, String> {
     Ok(u.to_string())
 }
 
+/// Points a shape's stand-in picture (and those of the shapes in it) at its place among the
+/// document's pictures: the page numbers them from 0, and they follow `base` pictures. One that
+/// names a picture that didn't come is dropped (the shape is exported as itself).
+fn stand_ins(s: &mut openpub_core::model::Shape, base: usize, count: usize) {
+    if let Some(ap) = s.as_picture.as_mut() {
+        if ap.image < count {
+            ap.image += base;
+        } else {
+            s.as_picture = None;
+        }
+    }
+    for c in &mut s.children {
+        stand_ins(c, base, count);
+    }
+}
+
 /// Asks where to export to, suggesting the document's name with the new extension.
 fn export_target(state: &Mutex<State>, window: &tao::window::Window, title: &str, kind: &str, ext: &str) -> Option<PathBuf> {
     let current = state.lock().unwrap().path.clone();
@@ -1641,7 +1671,15 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         },
         Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "close" { Then::Close } else if msg["then"] == "go" { Then::Go } else { Then::Nothing }, forced: forced() },
         Some("saveAs") => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: forced() },
-        Some("docx") => UserEvent::ExportDocx { doc: doc(), forced: forced() },
+        Some("docx") => {
+            use base64::Engine;
+            // (pictures of shapes Word can't draw alike: PNGs only, and not without end)
+            let extra: Vec<Vec<u8>> = msg["extra"]
+                .as_array()
+                .map(|list| list.iter().take(400).filter_map(|v| v.as_str()).filter_map(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).filter(|d| d.starts_with(&[0x89, b'P', b'N', b'G']) && d.len() <= 40 * 1024 * 1024).collect())
+                .unwrap_or_default();
+            UserEvent::ExportDocx { doc: doc(), forced: forced(), extra }
+        }
         Some("pdf") => UserEvent::ExportPdf { width: msg["width"].as_f64().unwrap_or(595.0), height: msg["height"].as_f64().unwrap_or(842.0), forced: forced() },
         Some("log") if cfg!(debug_assertions) => {
             println!("[page] {}", msg["text"].as_str().unwrap_or(""));
