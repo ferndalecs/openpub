@@ -2258,6 +2258,13 @@
     const box = el('div', 'op-shadow');
     box.setAttribute('aria-hidden', 'true');
     box.style.cssText = `position:absolute;left:${pt(dx)};top:${pt(dy)};width:100%;height:100%;pointer-events:none` + (op < 1 ? `;opacity:${op}` : '');
+    // a stretched or slanted shadow (0.3.63, model.rs Shadow::matrix)
+    const m = Array.isArray(sh.matrix) && sh.matrix.length === 4 && sh.matrix.every((v) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= 8) ? sh.matrix : null;
+    if (m) {
+      const o = Array.isArray(sh.origin) && sh.origin.length === 2 && sh.origin.every((v) => v >= 0 && v <= 1) ? sh.origin : [0.5, 0.5];
+      box.style.transformOrigin = `${o[0] * 100}% ${o[1] * 100}%`;
+      box.style.transform = `matrix(${m[0]}, ${m[2]}, ${m[1]}, ${m[3]}, 0, 0)`;
+    }
     for (const s of copies) {
       s.setAttribute('class', 'op-shadow-svg');
       s.style.position = 'absolute';

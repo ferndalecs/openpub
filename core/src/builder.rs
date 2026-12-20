@@ -858,11 +858,22 @@ impl<'a> Conv<'a> {
             return None;
         }
         let color = s.props.get(&0x201).and_then(|v| self.color(*v)).unwrap_or_else(|| "#808080".into());
+        // a "rich" shadow (type 2): the shape's copy stretched and slanted by four numbers in
+        // 65536ths (0x209-0x20c: x from x, x from y, y from x, y from y) about a fixed point
+        // (0x210, 0x211: -0.5 to 0.5 of the shape from its middle). Measured on Publisher's
+        // WordArt gallery (tools/makeprobe.ps1, page 1).
+        let fixed = |id: u16, default: f64| s.props.get(&id).map(|v| *v as i32 as f64 / 65536.0).filter(|v| v.abs() <= 8.0).unwrap_or(default);
+        let rich = s.props.get(&0x200).copied() == Some(2);
+        let m = [fixed(0x209, 1.0), fixed(0x20a, 0.0), fixed(0x20b, 0.0), fixed(0x20c, 1.0)];
+        let matrix = (rich && m != [1.0, 0.0, 0.0, 1.0]).then_some(m);
+        let origin = matrix.map(|_| [(fixed(0x210, 0.0) + 0.5).clamp(0.0, 1.0), (fixed(0x211, 0.0) + 0.5).clamp(0.0, 1.0)]);
         Some(Shadow {
             color,
             opacity: s.props.get(&0x204).map(|v| (*v as f64 / 65536.0).clamp(0.0, 1.0)).unwrap_or(1.0),
             dx: s.props.get(&0x205).map(|v| emu(*v)).unwrap_or(2.0),
             dy: s.props.get(&0x206).map(|v| emu(*v)).unwrap_or(2.0),
+            matrix,
+            origin,
         })
     }
 
@@ -1267,8 +1278,9 @@ impl<'a> Conv<'a> {
         } else if on(0x2bf, 3) {
             lost.push("shape_3d");
         }
-        // (shadow type 0 is the plain offset shadow OpenPub draws)
-        if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0) {
+        // (shadow type 0 is the plain offset shadow OpenPub draws, and 2 the stretched or slanted
+        // one it draws for WordArt since 0.3.63)
+        if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0 && !(*v == 2 && sh.wordart.is_some())) {
             lost.push("shadow_kind");
         }
         if s.flags & 0x10 != 0 {

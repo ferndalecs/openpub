@@ -41,12 +41,15 @@ const check = (name, cond, detail) => {
 
     // ---- what isn't drawn as in Publisher is counted and said (0.3.47): this file's WordArt
     // has three shadows of Publisher's slanted kind
-    check('the differences from Publisher are counted when the file is read', T.doc().losses && T.doc().losses.shadow_kind === 3 && Object.keys(T.doc().losses).length === 1, T.doc().losses);
+    // (since 0.3.63 those three are drawn, and nothing in this file is counted: the list under
+    // File > Info is shown what two ring-shaped WordArt headings would give it)
+    check('nothing in this file is counted as different from Publisher any more', !T.doc().losses || Object.keys(T.doc().losses).length === 0, T.doc().losses);
+    T.doc().losses = { wordart_plain: 2 };
     $('filebtn').click();
     await wait(300);
     [...document.querySelectorAll('#filenav button')].find((b) => /Info/.test(b.textContent)).click();
     await wait(300);
-    check('...and listed in words under File > Info', !$('infonotes').hidden && /3 shadows are drawn as a plain shadow/.test($('infonotelist').textContent), $('infonotelist').textContent);
+    check('...and listed in words under File > Info', !$('infonotes').hidden && /2 WordArt headings have a shape OpenPub doesn't draw yet/.test($('infonotelist').textContent), $('infonotelist').textContent);
     $('fileback').click();
     await wait(200);
 

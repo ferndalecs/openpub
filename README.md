@@ -432,7 +432,10 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     (`tools/celltext.py`, on the pictures check.py makes) agrees to about half a point on most
     tables; on one (Cymru textbook p43: bold Comic Sans, 2.25pt borders, no cell margins)
     Publisher's text is a point higher, for a reason not found.
-  * Not drawn as in Publisher, and counted for each file (File > Info, `--survey`): soft, slanted and double shadows are drawn as a plain offset shadow; 3-D effects on shapes
+  * Not drawn as in Publisher, and counted for each file (File > Info, `--survey`): soft and double shadows, and slanted ones on anything but WordArt, are drawn as a plain
+    offset shadow (the stretched and slanted shadows of Publisher's WordArt gallery are drawn
+    since 0.3.63: the copy of the letters is put through the four numbers Publisher stores,
+    about its fixed point; format 6); 3-D effects on shapes
     other than WordArt aren't drawn; WordArt in the two ring shapes is drawn straight, circle,
     button and pour as arches, and the deflate-inflate shapes (made for two or three lines) as
     one small line where Publisher puts it (stop and the chevrons are drawn since 0.3.62,
@@ -558,7 +561,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   A publication is written with the lowest number that holds what is in it: 2 with highlighting
   or links on words (so also a Publisher file that has such links, once saved as `.opub`), 3
   with a see-through picture, 4 with a kind of underline other than a single line, 5 with a
-  picture made lighter, darker or stronger in Publisher.
+  picture made lighter, darker or stronger in Publisher, 6 with a stretched or slanted shadow.
   OpenPub 0.3.46 and older can't give that warning: they open such a file and drop what they
   don't know when saving.
 * Saving back to `.pub` is not supported.

@@ -46,7 +46,17 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
-    let needed = if lum(doc) {
+    // (format 6) a stretched or slanted shadow: `matrix` in an object's `shadow`
+    fn rich_shadow(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(rich_shadow),
+            serde_json::Value::Object(o) => o.get("shadow").and_then(|s| s.get("matrix")).is_some_and(|m| m.is_array()) || o.values().any(rich_shadow),
+            _ => false,
+        }
+    }
+    let needed = if rich_shadow(doc) {
+        6
+    } else if lum(doc) {
         5
     } else if underlines(doc) {
         4
@@ -305,6 +315,12 @@ mod tests {
         write(&washed, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.newer.clone(), back.pages[0].shapes[0].lum_contrast, back.pages[0].shapes[0].lum_bright), (5, None, 0.3, 0.35));
+        // a slanted shadow is format 6
+        let mut slanted = doc_with_wordart(136);
+        slanted.pages[0].shapes[0].shadow = Some(openpub_core::model::Shadow { matrix: Some([1.0, 0.7, 0.0, 0.5]), origin: Some([0.0, 1.0]), ..Default::default() });
+        write(&slanted, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].shadow.as_ref().unwrap().matrix), (6, Some([1.0, 0.7, 0.0, 0.5])));
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

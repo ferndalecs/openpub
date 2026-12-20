@@ -47,7 +47,8 @@ pub struct Document {
 ///   4  (0.3.57) kinds of underline (`Run::underline_style`)
 ///   5  (0.3.60) pictures made lighter, darker or stronger in Publisher (`Shape::lum_contrast`,
 ///      `Shape::lum_bright`)
-pub const OPUB_FORMAT: u32 = 5;
+///   6  (0.3.63) stretched or slanted shadows (`Shadow::matrix`)
+pub const OPUB_FORMAT: u32 = 6;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -187,11 +188,20 @@ pub struct Shadow {
     /// Offset in points (right and down are positive).
     pub dx: f64,
     pub dy: f64,
+    /// A shadow that is a stretched or slanted copy of the shape (0.3.63: Publisher's WordArt
+    /// styles with a shadow lying on the ground, or a bigger one behind): [x from x, x from y,
+    /// y from x, y from y] - a point (x, y) of the shape, measured from `origin`, is drawn at
+    /// (m0 x + m1 y, m2 x + m3 y) - and the fixed point, in fractions of the shape's width and
+    /// height from its top left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matrix: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[f64; 2]>,
 }
 
 impl Default for Shadow {
     fn default() -> Self {
-        Shadow { color: "#808080".into(), opacity: 1.0, dx: 2.0, dy: 2.0 }
+        Shadow { color: "#808080".into(), opacity: 1.0, dx: 2.0, dy: 2.0, matrix: None, origin: None }
     }
 }
 

@@ -46,6 +46,23 @@ const kind = (e) => {
       .filter((r) => r.media && /print/.test(r.media.mediaText)).flatMap((r) => [...r.cssRules]).map((r) => r.cssText);
     check('print styles only undo filters in the master-page view', css.filter((t) => /filter:\s*none/.test(t)).every((t) => /master-mode/.test(t)), css.filter((t) => /filter/.test(t)));
     T.printRestore();
+    await new Promise((r) => setTimeout(r, 400));
+    // shadows that are a stretched or slanted copy of the WordArt (0.3.63): Publisher's gallery
+    // styles with a shadow lying on the ground, and a bigger one behind
+    const rich = T.doc().pages[0].shapes.filter((s) => s.wordart && s.shadow && s.shadow.matrix);
+    check('three WordArt styles of the gallery have a stretched or slanted shadow', rich.length === 3 && rich.every((s) => s.shadow.matrix.length === 4 && s.shadow.origin.length === 2), rich.map((s) => [s.wordart.text, s.shadow.matrix, s.shadow.origin]));
+    const ground = rich.find((s) => Math.abs(s.shadow.matrix[3] - 0.5) < 0.01 && Math.abs(s.shadow.matrix[1]) > 0.5);
+    const big = rich.find((s) => Math.abs(s.shadow.matrix[0] - 1.25) < 0.01);
+    T.goTo(0);
+    await new Promise((r) => setTimeout(r, 400));
+    const boxOf = (s) => [...T.shapeEl(0, s).children].find((c) => c.classList.contains('op-shadow'));
+    if (ground && big) {
+      const g = boxOf(ground), b = boxOf(big), e = T.shapeEl(0, ground).getBoundingClientRect(), gr = g.getBoundingClientRect();
+      check('a shadow on the ground is half as tall, slanted, and starts at the foot of the letters', /matrix/.test(getComputedStyle(g).transform) && gr.height < 0.62 * e.height && gr.width > 1.05 * e.width && Math.abs(gr.bottom - e.bottom) < 0.12 * e.height, [gr.width, gr.height, e.width, e.height, gr.bottom - e.bottom]);
+      const br = b.getBoundingClientRect(), be = T.shapeEl(0, big).getBoundingClientRect();
+      check('a bigger shadow behind is a quarter bigger', Math.abs(br.width / be.width - 1.25) < 0.02 && Math.abs(br.height / be.height - 1.25) < 0.02, [br.width / be.width, br.height / be.height]);
+    } else check('the ground shadow and the bigger shadow are found', false, rich.map((s) => s.shadow.matrix));
+    check('no shadow of the gallery is listed as drawn plain', !(T.doc().losses && T.doc().losses.shadow_kind), T.doc().losses);
   } catch (err) {
     check('no error', false, String(err && err.stack || err));
   }
