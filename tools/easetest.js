@@ -285,6 +285,58 @@ const caretAtEnd = () => {
     T.showTab('home');
     await wait(150);
 
+    // ---- the language of text (0.3.53)
+    log('--- language');
+    check('Windows\' language numbers become language tags', OpenPub.langTag(0x452) === 'cy-GB' && OpenPub.langTag(0x809) === 'en-GB' && OpenPub.langTag(0x40c) === 'fr-FR' && OpenPub.langTag(0x0c0c) === 'fr' && OpenPub.langTag(0) === '' && OpenPub.langTag(0x7fff) === '', [OpenPub.langTag(0x452), OpenPub.langTag(0x0c0c)]);
+    const prefers = (p) => (navigator.languages || []).some((l) => l.toLowerCase().split('-')[0] === p);
+    check('English is always spell-checked; another language only if Windows is set up for it', OpenPub.spellChecked('en-GB') && OpenPub.spellChecked('cy-GB') === prefers('cy') && OpenPub.spellChecked('fr-FR') === prefers('fr') && !OpenPub.spellChecked('xx'), [navigator.languages, OpenPub.spellChecked('cy-GB')]);
+    T.select(page, null);
+    T.syncToolbar();
+    check('with no text selected the status bar has no Language list', $('langbox').hidden);
+    T.addText();
+    await wait(300);
+    const lseq = T.state().sel.shapes[0].seq;
+    T.setGeom('w', 90);
+    T.startEdit(page, bySeq(lseq), T.shapeEl(page, bySeq(lseq)).querySelector('.op-flow'));
+    await wait(200);
+    document.execCommand('insertText', false, 'Rhyngwladoli internationalisation cydweithrediad');
+    T.commitEdit();
+    await wait(300);
+    T.select(page, bySeq(lseq));
+    T.syncToolbar();
+    const ll = $('textlang');
+    check('with a text box selected the Language list shows, on English (UK)', !$('langbox').hidden && ll.value === '2057' && ll.options.length === 5, [$('langbox').hidden, ll.value]);
+    const softHyphens = () => (T.shapeEl(page, bySeq(lseq)).querySelector('.op-flow').textContent.match(/\u00ad/g) || []).length;
+    const english = softHyphens();
+    check('English words in a narrow box may be broken with a hyphen', english > 0, english);
+    ll.value = '1106';
+    ll.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(300);
+    const lruns = bySeq(lseq).text.paras[0].runs;
+    check('choosing Cymraeg marks the text as Welsh', lruns.every((r) => r.lang === 0x452), lruns.map((r) => r.lang));
+    const lspans = [...T.shapeEl(page, bySeq(lseq)).querySelectorAll('.op-flow span')].filter((s) => s.textContent.trim());
+    check('...on the page too (for screen readers)', lspans.length > 0 && lspans.every((s) => s.lang === 'cy-GB'), lspans.map((s) => s.lang));
+    check('...its words are not underlined as misspelt English where Windows has no Welsh', lspans.every((s) => (s.getAttribute('spellcheck') === 'false') === !OpenPub.spellChecked('cy-GB')), lspans.map((s) => s.getAttribute('spellcheck')));
+    check('...and are not broken with hyphens (Publisher hyphenates English only)', softHyphens() === 0, softHyphens());
+    T.select(page, bySeq(lseq));
+    T.syncToolbar();
+    check('the list shows Cymraeg for it', ll.value === '1106');
+    T.undo();
+    await wait(200);
+    check('one Undo takes the language back', bySeq(lseq).text.paras[0].runs.every((r) => !r.lang));
+    T.select(page, bySeq(lseq));
+    T.format({ lang: 0x410 });
+    await wait(200);
+    T.syncToolbar();
+    check('a language that isn\'t in the list is shown as "Another language"', ll.value === String(0x410) && /Another language \(it-IT\)/.test(ll.options[ll.selectedIndex].textContent) && ll.options.length === 6, ll.options[ll.selectedIndex].textContent);
+    T.setTextLang(0x809);
+    await wait(200);
+    T.syncToolbar();
+    check('...and goes from the list once the text is English again', ll.value === '2057' && ll.options.length === 5 && bySeq(lseq).text.paras[0].runs.every((r) => r.lang === 0x809));
+    T.select(page, bySeq(A));
+    T.syncToolbar();
+    check('a shape with no words has no Language list', $('langbox').hidden);
+
     // ---- an error stays, in plain words
     log('--- errors');
     OpenPubApp.note('An ordinary message', 400);

@@ -732,10 +732,12 @@
               <label class="fld" title="Cut off the left edge (% of the picture)">L<input id="crl" type="number" min="0" max="95" step="1" aria-label="Crop left in percent"></label>
               <label class="fld" title="Cut off the top edge (% of the picture)">T<input id="crt" type="number" min="0" max="95" step="1" aria-label="Crop top in percent"></label>
               <button id="resetcrop" class="ib" title="Show the whole picture again"><svg class="i"><use href="#i-nocrop"/></svg>Reset</button>
+              <button id="picfit" class="ib" title="Fit: put a squashed or stretched picture right - the frame takes the picture's proportions and shows all of it">Fit</button>
             </div>
             <div class="r">
               <label class="fld" title="Cut off the right edge (% of the picture)">R<input id="crr" type="number" min="0" max="95" step="1" aria-label="Crop right in percent"></label>
               <label class="fld" title="Cut off the bottom edge (% of the picture)">B<input id="crb" type="number" min="0" max="95" step="1" aria-label="Crop bottom in percent"></label>
+              <button id="picfill" class="ib" title="Fill: put a squashed or stretched picture right - the frame stays as it is and the picture's edges are cut off to fill it">Fill</button>
             </div>
           </div>
         </div>
@@ -746,9 +748,11 @@
           <div class="r">
             <label class="fld" title="Brightness, -100 to 100">Brightness<input id="picbri" type="number" min="-100" max="100" step="10" aria-label="Brightness"></label>
             <label class="fld" title="Contrast, -100 to 100">Contrast<input id="piccon" type="number" min="-100" max="100" step="10" aria-label="Contrast"></label>
+            <label class="fld" title="How see-through the picture is (0% = solid, 80% = a watermark)">See-through<input id="pictransp" type="number" min="0" max="95" step="10" aria-label="Picture transparency in percent">%</label>
           </div>
           <div class="r">
             <button id="picgray" class="tog" title="Show the picture in black and white">Grayscale</button>
+            <button id="picmark" class="tog" title="Watermark: make the picture faint, for putting behind text (then Shape Format > Wrap text > Behind text)">Watermark</button>
             <select id="picshape" title="Show the picture inside a shape" aria-label="Picture shape">
               <option value="75">Rectangle</option>
               <option value="2">Rounded</option>
@@ -796,6 +800,15 @@
   <span id="selinfo" role="status"></span>
   <span id="selgeom"></span>
   <span class="grow"></span>
+  <label class="toggle" id="langbox" hidden title="The language of the selected text. Words in Welsh, French, Spanish or German are then not underlined as misspelt English, and Word checks them in their own language.">
+    <select id="textlang" aria-label="Language of the selected text, for spelling" title="The language of the selected text (for spelling)">
+      <option value="2057">English (UK)</option>
+      <option value="1106">Cymraeg (Welsh)</option>
+      <option value="1036">Français (French)</option>
+      <option value="3082">Español (Spanish)</option>
+      <option value="1031">Deutsch (German)</option>
+    </select>
+  </label>
   <label class="toggle" title="Show rulers (centimetres) along the top and left of the pages"><input id="rulers" type="checkbox" checked> Rulers</label>
   <label class="toggle" title="Show facing pages side by side"><input id="spread" type="checkbox"> Two pages</label>
   <span class="sep"></span>
@@ -867,6 +880,8 @@
         <button id="pdf" class="rowbtn" title="Save every page as a PDF"><b>PDF</b><span>Every page at its real size, with real text. Best for sharing and printing.</span></button>
         <button id="pdfbook" class="rowbtn" title="Save a PDF laid out as a folded booklet"><b>PDF booklet</b><span id="pdfbookinfo">The pages two to a side, ready to print on both sides and fold (see File &gt; Print).</span></button>
         <button id="png" class="rowbtn"><b>Picture of this page</b><span>The page you are on as a PNG picture (150 dots per inch), for a website, an e-mail or a slide.</span></button>
+        <button id="pngall" class="rowbtn" title="Save every page as a PNG picture, in a new folder"><b>Pictures of every page (PNG)</b><span>Each page as its own picture, in a new folder you choose the place for. Sharp text; best for posters on a screen.</span></button>
+        <button id="jpgall" class="rowbtn" title="Save every page as a JPG picture, in a new folder"><b>Pictures of every page (JPG)</b><span>The same as smaller files: best for pages with photos, for websites and for slides.</span></button>
         <button id="docx" class="rowbtn"><b>Word document</b><span>Editable text boxes, tables and pictures in a .docx file. Word lays text out itself, so line breaks can differ.</span></button>
       </div>
     </section>
@@ -921,6 +936,10 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>. To number every page, do it on the master page (<b>Page</b> &gt; <b>Master page</b>).</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again.</p></div>
+        <div><h3>Typing in Welsh, French, Spanish or German</h3><p>Select the text (or its box) and choose the language in the <b>Language</b> list at the bottom of the window. OpenPub then stops underlining those words as misspelt English, and Word checks them in the right language.</p></div>
+        <div><h3>A faint picture behind text (watermark)</h3><p>Select the picture, <b>Picture</b> &gt; <b>Watermark</b>, then <b>Shape Format</b> &gt; <b>Wrap text</b> &gt; <b>Behind text</b>. <b>See-through</b> sets how faint.</p></div>
+        <div><h3>A squashed or stretched picture</h3><p>Select it, then <b>Picture</b> &gt; <b>Fit</b> (the frame takes the picture's shape) or <b>Fill</b> (the frame stays and the edges are cut off).</p></div>
+        <div><h3>Pages as pictures</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>Pictures of every page</b> saves each page as a PNG or JPG picture in a new folder, for a website, a slide show or a screen.</p></div>
         <div><h3>Paste from Word or a web page</h3><p><kbd>Ctrl+V</kbd> keeps bold, italic, sizes, colours, highlighting, links and bullet lists. If you only wanted the words, click <b>Keep text only</b> on the small bar that appears (or press <kbd>Ctrl+Alt+V</kbd>).</p></div>
         <div><h3>Highlight words</h3><p>Select the words, then <b>Home</b> &gt; the <b>ab</b> highlighter and pick a colour. <b>No highlight</b> takes it off.</p></div>
         <div><h3>Make words a link</h3><p>Select the words and press <kbd>Ctrl+K</kbd> (or <b>Insert</b> &gt; <b>Link</b>), then type the web address. <kbd>Ctrl</kbd>+click the words to open it. Links still work in a PDF or Word file.</p></div>

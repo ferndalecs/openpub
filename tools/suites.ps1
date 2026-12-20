@@ -41,6 +41,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'easetest', 240),
   @('samples\Worksheet_8.pub', 'pastetest', 300),
   # (cliptest2 pastes, in another window, what cliptest copied: keep them together, in this order)
+  @('samples\Worksheet_8.pub', 'pictest', 300),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
 )
@@ -59,6 +60,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx, out\gap-links.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pastetest') { Remove-Item out\paste-look.docx, out\paste-look.pdf -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'pictest') { Remove-Item out\pic-look.docx -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force out\pagepics -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'converttest') {
     Remove-Item -Recurse -Force out\conv -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force 'out\conv\src\Year 7', out\conv\empty | Out-Null
@@ -83,6 +85,12 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'gaptest') {
     python tools\docx-inside.py picshape out\gap-picshape.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
     python tools\pdflinks.py out\gap-links.pdf https://example.org/openpub-test | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pdflinks] ' + $_.Line }
+  }
+  # (the see-through picture in the Word document, and the pictures of the pages, that pictest wrote)
+  if ($t[1] -eq 'pictest') {
+    python tools\docx-inside.py piclook out\pic-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
+    $n = (Select-String -Path out\log-pictest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
+    python tools\pagepics.py out\pagepics Worksheet_8 $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pagepics] ' + $_.Line }
   }
   # (linked and highlighted words in the Word document and the PDF that pastetest wrote)
   if ($t[1] -eq 'pastetest') {

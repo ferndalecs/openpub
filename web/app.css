@@ -187,6 +187,9 @@ kbd { font: inherit; color: var(--muted); }
 body:not(.has-doc) #status { visibility: hidden; }
 #status button, #status select, #status input[type=text] { font: inherit; color: inherit; height: 22px; border: 1px solid transparent; border-radius: 4px; background: none; padding: 0 6px; }
 #status button { cursor: pointer; min-width: 24px; font-size: 15px; line-height: 1; }
+#langbox[hidden] { display: none; }
+#langbox select { max-width: 150px; }
+#status #langbox select { border-color: var(--bar-line); }
 #status button:hover:not(:disabled), #status select:hover { background: var(--hover); border-color: var(--bar-line); }
 #status button:disabled { opacity: .42; cursor: default; }
 #status button:focus-visible, #status select:focus-visible, #status input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

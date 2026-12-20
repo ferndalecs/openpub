@@ -2854,8 +2854,89 @@
       if (s.image == null) return;
       for (const k of ['brightness', 'contrast']) if (k in change) { if (change[k]) s[k] = change[k]; else delete s[k]; }
       if ('gray' in change) { if (change.gray) s.gray = true; else delete s.gray; }
+      if ('transparency' in change) {
+        const t = Math.max(0, Math.min(0.95, +change.transparency || 0));
+        if (t > 0) s.transparency = Math.round(t * 100) / 100; else delete s.transparency;
+      }
       if ('shape_type' in change && change.shape_type) s.shape_type = change.shape_type;
     });
+  }
+  /** How see-through a watermark is. */
+  const WATERMARK = 0.8;
+  /** Makes the selected picture a watermark (faint, for putting behind text) - or, if it is one, solid again. */
+  function toggleWatermark() {
+    const p = selPicture();
+    if (p) setPicture({ transparency: p.transparency >= 0.5 ? 0 : WATERMARK });
+  }
+  /**
+   * Puts a squashed or stretched picture right, without redrawing it: 'fit' shows the whole
+   * picture inside its frame (the frame gets the picture's proportions), 'fill' keeps the
+   * frame and cuts off what sticks out of it. Says how many pictures were changed.
+   */
+  function fitPicture(mode) {
+    if (!sel) return 0;
+    const jobs = new Map();
+    for (const s of sel.shapes) {
+      if (s.image == null || s.kind === 'group') continue;
+      const el = shapeEl(sel.page, s), img = el && el.querySelector('.op-pic img');
+      if (!img || !img.naturalWidth || !img.naturalHeight || !(s.w > 0) || !(s.h > 0)) continue;
+      // (a photo taken with the camera on its side is stored turned: render.js)
+      const info = (doc.images || [])[s.image] || {};
+      const turned = (info.orientation || 1) >= 5;
+      jobs.set(s, (turned ? img.naturalHeight / img.naturalWidth : img.naturalWidth / img.naturalHeight));
+    }
+    if (!jobs.size) {
+      showNotes(['Select a picture first.'], 5000);
+      return 0;
+    }
+    editShapes((s) => {
+      const a = jobs.get(s);
+      if (!a) return;
+      const f = s.w / s.h;
+      if (mode === 'fill') {
+        // the middle of the picture, in the frame's proportions
+        const cut = f > a ? [0, (1 - a / f) / 2, 0, (1 - a / f) / 2] : [(1 - f / a) / 2, 0, (1 - f / a) / 2, 0];
+        if (cut.some((v) => v > 0.0005)) s.crop = cut.map((v) => Math.round(v * 10000) / 10000); else delete s.crop;
+      } else {
+        delete s.crop;
+        const w = f > a ? s.h * a : s.w, h = f > a ? s.h : s.w / a;
+        s.x += (s.w - w) / 2;
+        s.y += (s.h - h) / 2;
+        s.w = w;
+        s.h = h;
+      }
+    }, true);
+    return jobs.size;
+  }
+
+  // ---- the language of text ----------------------------------------------------------------------
+  // Words are marked with their language (a run's `lang`, Windows' number for it). Words in a
+  // language Windows isn't set up to check here are not underlined as misspelt English
+  // (render.js spellChecked); Publisher's rule that only English is hyphenated follows the same
+  // mark; and Word checks an exported document's words in their own language.
+  const TEXT_LANGS = [[0x809, 'English (UK)'], [0x452, 'Cymraeg (Welsh)'], [0x40c, 'Fran\u00e7ais (French)'], [0xc0a, 'Espa\u00f1ol (Spanish)'], [0x407, 'Deutsch (German)']];
+  function setTextLang(lcid) {
+    lcid = Math.round(+lcid) || 0;
+    if (lcid <= 0 || lcid > 65535) return;
+    format({ lang: lcid });
+  }
+  /** Shows the language of the selected text in the status bar's list (there only for text). */
+  function syncTextLang(st, shown) {
+    const box = $('langbox'), list = $('textlang');
+    box.hidden = !shown || !st;
+    if (box.hidden) return;
+    // English (UK) for text that has no language stored; one that isn't in the list is added
+    const cur = st.lang || 0x809;
+    const known = TEXT_LANGS.some(([n]) => n === cur) || (cur === 0x40a && TEXT_LANGS.some(([n]) => n === 0xc0a));
+    for (const o of [...list.options]) if (o.dataset.other) o.remove();
+    if (!known) {
+      const o = document.createElement('option');
+      o.value = String(cur);
+      o.dataset.other = '1';
+      o.textContent = 'Another language' + (OpenPub.langTag(cur) ? ' (' + OpenPub.langTag(cur) + ')' : '');
+      list.appendChild(o);
+    }
+    if (list !== document.activeElement) list.value = String(cur === 0x40a ? 0xc0a : cur);
   }
 
   /** What Align and Distribute line things up with ("Line up with" on Shape Format): 'auto' -
@@ -4419,7 +4500,7 @@
       run = para && para.runs.find((r) => !r.object);
     }
     if (!run) return null;
-    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, align: para.align, para };
+    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, lang: run.lang || 0, align: para.align, para };
   }
 
   const fmtCm = (v) => String(Math.round((v / CM) * 100) / 100);
@@ -4512,6 +4593,9 @@
     setv('picbri', picSel ? Math.round(picSel.brightness || 0) : '');
     setv('piccon', picSel ? Math.round(picSel.contrast || 0) : '');
     tog('picgray', picSel && picSel.gray);
+    setv('pictransp', picSel ? Math.round((picSel.transparency || 0) * 100) : '');
+    tog('picmark', picSel && picSel.transparency >= 0.5);
+    syncTextLang(st, !!editing || !!textSel || (!!sel && targetOwners().length > 0));
     if (picSel) { setv('picshape', String(picSel.shape_type)); if ($('picshape').selectedIndex < 0) $('picshape').value = '75'; }
     if (sel) {
       const lw = l ? l.line.width : 0;
@@ -6196,7 +6280,9 @@
   // ---- save a page as a picture ---------------------------------------------------------------
 
   /** Draws a page into a PNG (base64), at `dpi` dots per inch. */
-  async function pagePng(index, dpi) {
+  const pagePng = (index, dpi) => pagePicture(index, dpi, 'png');
+  /** A page as a picture (base64): 'png', or 'jpg' for a smaller file. */
+  async function pagePicture(index, dpi, kind) {
     const scale = dpi / 96;
     const wrap = OpenPub.renderPage(doc, index, { scale, imageUrl });
     const host = document.createElement('div');
@@ -6232,9 +6318,46 @@
       c2.fillStyle = '#ffffff';
       c2.fillRect(0, 0, w, h);
       c2.drawImage(img, 0, 0, w, h);
-      return canvas.toDataURL('image/png').split(',')[1];
+      return (kind === 'jpg' ? canvas.toDataURL('image/jpeg', 0.92) : canvas.toDataURL('image/png')).split(',')[1];
     } finally {
       host.remove();
+    }
+  }
+  // Every page as a picture: the program asks where, makes a folder there for them, and the
+  // pages are drawn and handed over one at a time ("Poster - page 01.png", ...).
+  let pagesJob = null;
+  function exportPages(kind) {
+    if (!doc || busy || pagesJob) return;
+    commitEdit();
+    const base = String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '');
+    pagesJob = { kind: kind === 'jpg' ? 'jpg' : 'png', total: doc.pages.length, running: false };
+    send({ cmd: 'pagesStart', name: base, total: pagesJob.total, kind: pagesJob.kind, path: exportPages.path });
+  }
+  /** The program's answer: go ahead (a folder is ready) - or stop (none chosen, or a file couldn't be written). */
+  async function pagesGo(ok) {
+    const job = pagesJob;
+    if (!job) return;
+    if (!ok) { pagesJob = null; return; }
+    if (job.running) return;
+    job.running = true;
+    busy = true;
+    updateButtons();
+    try {
+      for (let i = 0; i < job.total; i++) {
+        if (pagesJob !== job) return; // (stopped)
+        showNotes([`Making picture ${i + 1} of ${job.total}\u2026`], 120000);
+        const data = await pagePicture(i, 150, job.kind);
+        if (pagesJob !== job) return;
+        send({ cmd: 'savePage', n: i + 1, data });
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    } catch (e) {
+      send({ cmd: 'pagesStop' });
+      showNotes(['The pictures could not be made: ' + e], 0, true);
+    } finally {
+      busy = false;
+      if (pagesJob === job) pagesJob = null;
+      updateButtons();
     }
   }
   async function exportPng() {
@@ -6950,7 +7073,14 @@
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
-  on('picreset', () => setPicture({ brightness: 0, contrast: 0, gray: false, shape_type: 75 }));
+  on('picreset', () => setPicture({ brightness: 0, contrast: 0, gray: false, transparency: 0, shape_type: 75 }));
+  onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
+  on('picmark', toggleWatermark);
+  on('picfit', () => fitPicture('fit'));
+  on('picfill', () => fitPicture('fill'));
+  onChange('textlang', (v) => setTextLang(v));
+  on('pngall', () => { hideFile(); exportPages('png'); });
+  on('jpgall', () => { hideFile(); exportPages('jpg'); });
   // Shape Format: align and flip
   for (const [id, mode] of [['alnl', 'left'], ['alnc', 'center'], ['alnr', 'right'], ['alnt', 'top'], ['alnm', 'middle'], ['alnb', 'bottom']]) on(id, () => alignSel(mode));
   on('fliph', () => flipSel('h'));
@@ -7363,6 +7493,7 @@
     imagesAdded,
     error: (msg) => showNotes([msg], 0, true),
     clipAnswer,
+    pagesGo,
     askUnsaved,
     note: (msg, ms) => showNotes([msg], ms || 6000),
     saved: (name, path) => {
@@ -7415,6 +7546,7 @@
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
+      fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,

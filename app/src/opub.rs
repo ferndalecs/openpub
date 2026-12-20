@@ -22,7 +22,21 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
-    let needed = if in_runs(doc, false) { 2 } else { 1 };
+    // (format 3) a see-through picture: `transparency` on an object
+    fn see_through(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(see_through),
+            serde_json::Value::Object(o) => o.get("transparency").and_then(|t| t.as_f64()).is_some_and(|t| t > 0.0) || o.values().any(see_through),
+            _ => false,
+        }
+    }
+    let needed = if see_through(doc) {
+        3
+    } else if in_runs(doc, false) {
+        2
+    } else {
+        1
+    };
     needed.min(OPUB_FORMAT)
 }
 
@@ -249,6 +263,12 @@ mod tests {
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.newer.clone()), (2, None));
         assert_eq!(back.pages[0].shapes[0].text.as_ref().unwrap().paras[0].runs[0].highlight.as_deref(), Some("#ffff00"));
+        // a see-through picture is format 3
+        let mut faded = doc_with_wordart(136);
+        faded.pages[0].shapes[0].transparency = 0.8;
+        write(&faded, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.newer.clone(), back.pages[0].shapes[0].transparency), (3, None, 0.8));
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

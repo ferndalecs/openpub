@@ -61,6 +61,8 @@ struct State {
     test_answer: bool,
     /// While testing: ask in the page all the same (a test presses the buttons).
     test_ask: bool,
+    /// Pictures of every page are being saved (File > Export): where, and how far it has got.
+    pages_out: Option<PagesOut>,
     /// What was asked for while there were unsaved changes: it waits for the answer to
     /// "Save the changes first?" (Save / Don't save / Cancel, asked in the page).
     pending: Option<Pending>,
@@ -116,6 +118,32 @@ enum Then {
     Go,
 }
 
+/// Where the pictures of every page are going (File > Export > Pictures of every page).
+struct PagesOut {
+    dir: PathBuf,
+    /// The publication's name, for the files' names.
+    base: String,
+    jpg: bool,
+    total: u32,
+    done: u32,
+}
+
+/// A folder to make for the pictures of a publication's pages: "<name> pictures" in `parent`,
+/// with a number after it if that is taken, so that nothing already there is written over.
+fn pictures_folder(parent: &Path, name: &str) -> PathBuf {
+    let first = parent.join(format!("{name} pictures"));
+    if !first.exists() {
+        return first;
+    }
+    (2..1000).map(|n| parent.join(format!("{name} pictures ({n})"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+/// The file for one page's picture: "<name> - page 07.png" (as many digits as the last page has, two at least).
+fn page_picture_name(base: &str, n: u32, total: u32, jpg: bool) -> String {
+    let width = total.to_string().len().max(2);
+    format!("{base} - page {n:0width$}.{}", if jpg { "jpg" } else { "png" })
+}
+
 /// Something that replaces the publication in the window.
 enum Pending {
     Choose,
@@ -163,6 +191,12 @@ enum UserEvent {
     OpenLink(String),
     /// Save a picture of a page (PNG data from the page) where the person chooses.
     SavePng { data: Vec<u8>, name: String, forced: Option<PathBuf> },
+    /// Pictures of every page are wanted: ask for a folder, make one inside it for them.
+    PagesStart { name: String, total: u32, jpg: bool, forced: Option<PathBuf> },
+    /// The picture of page `n` (PNG or JPEG data from the page), for that folder.
+    SavePage { n: u32, data: Vec<u8> },
+    /// The page has given up making the pictures.
+    PagesStop,
     /// Files are being dragged over the window: 0 none, 1 to open, 2 pictures to add.
     Drag(u8),
     /// Picture files to add (dropped on the window), at a point of the window (physical pixels).
@@ -1131,6 +1165,63 @@ fn main() -> wry::Result<()> {
                     Err(e) => error(&webview, &format!("Couldn't save the picture: {e}")),
                 }
             }
+            Event::UserEvent(UserEvent::PagesStart { name, total, jpg, forced }) => {
+                let go = |webview: &wry::WebView, ok: bool| {
+                    let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.pagesGo({ok})"));
+                };
+                let parent = forced.or_else(|| {
+                    let mut dlg = rfd::FileDialog::new().set_title("Choose where to put the folder of pictures").set_parent(&window);
+                    if let Some(dir) = state.lock().unwrap().path.as_deref().and_then(|p| p.parent()) {
+                        dlg = dlg.set_directory(dir);
+                    }
+                    dlg.pick_folder()
+                });
+                let Some(parent) = parent else { return go(&webview, false) };
+                let dir = pictures_folder(&parent, &name);
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    error(&webview, &format!("Couldn't save the picture: {e}"));
+                    return go(&webview, false);
+                }
+                state.lock().unwrap().pages_out = Some(PagesOut { dir, base: name, jpg, total, done: 0 });
+                go(&webview, true);
+            }
+            Event::UserEvent(UserEvent::SavePage { n, data }) => {
+                let mut st = state.lock().unwrap();
+                let Some(out) = st.pages_out.as_mut() else { return };
+                // the pages come one after another; a picture of the kind that was asked for
+                let right_kind = if out.jpg { data.starts_with(&[0xff, 0xd8, 0xff]) } else { data.starts_with(&[0x89, b'P', b'N', b'G']) };
+                if n != out.done + 1 || n > out.total || !right_kind {
+                    st.pages_out = None;
+                    drop(st);
+                    let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.pagesGo(false)");
+                    return;
+                }
+                let target = out.dir.join(page_picture_name(&out.base, n, out.total, out.jpg));
+                match std::fs::write(&target, &data) {
+                    Ok(()) => {
+                        out.done = n;
+                        if n == out.total {
+                            let said = format!(
+                                "Saved {} picture{} in the folder \u{201c}{}\u{201d} (in {}).",
+                                out.total,
+                                if out.total == 1 { "" } else { "s" },
+                                file_name(&out.dir),
+                                out.dir.parent().map(|p| p.display().to_string()).unwrap_or_default()
+                            );
+                            st.pages_out = None;
+                            drop(st);
+                            let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.note({}, 15000)", js_string(&said)));
+                        }
+                    }
+                    Err(e) => {
+                        st.pages_out = None;
+                        drop(st);
+                        error(&webview, &format!("Couldn't save the picture: {e}"));
+                        let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.pagesGo(false)");
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::PagesStop) => state.lock().unwrap().pages_out = None,
             Event::UserEvent(UserEvent::Drag(kind)) => {
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.drag({kind})"));
             }
@@ -1536,6 +1627,22 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             let name: String = msg["name"].as_str().unwrap_or("Page").chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')).collect();
             UserEvent::SavePng { data, name, forced: forced() }
         }
+        // pictures of every page (File > Export)
+        Some("pagesStart") => {
+            let name: String = msg["name"].as_str().unwrap_or("Publication").chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()).take(120).collect();
+            let name = name.trim().trim_end_matches('.').to_string();
+            let total = msg["total"].as_u64().unwrap_or(0);
+            if !(1..=5000).contains(&total) {
+                return;
+            }
+            UserEvent::PagesStart { name: if name.is_empty() { "Publication".into() } else { name }, total: total as u32, jpg: msg["kind"] == "jpg", forced: forced() }
+        }
+        Some("savePage") => {
+            use base64::Engine;
+            let Ok(data) = base64::engine::general_purpose::STANDARD.decode(msg["data"].as_str().unwrap_or("")) else { return };
+            UserEvent::SavePage { n: msg["n"].as_u64().unwrap_or(0) as u32, data }
+        }
+        Some("pagesStop") => UserEvent::PagesStop,
         Some("dirty") => {
             state.lock().unwrap().dirty = msg["value"].as_bool().unwrap_or(false);
             return;
@@ -1548,6 +1655,23 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_of_pages_get_a_folder_and_names_of_their_own() {
+        let dir = std::env::temp_dir().join(format!("opub-pages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = pictures_folder(&dir, "Poster");
+        assert_eq!(a, dir.join("Poster pictures"));
+        std::fs::create_dir_all(&a).unwrap();
+        let b = pictures_folder(&dir, "Poster");
+        assert_eq!(b, dir.join("Poster pictures (2)"));
+        std::fs::create_dir_all(&b).unwrap();
+        assert_eq!(pictures_folder(&dir, "Poster"), dir.join("Poster pictures (3)"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(page_picture_name("Poster", 7, 12, false), "Poster - page 07.png");
+        assert_eq!(page_picture_name("Poster", 7, 120, true), "Poster - page 007.jpg");
+        assert_eq!(page_picture_name("Poster", 1, 1, false), "Poster - page 01.png");
+    }
 
     #[test]
     fn extension_added_not_replaced() {

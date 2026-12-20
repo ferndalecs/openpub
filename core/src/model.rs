@@ -43,7 +43,8 @@ pub struct Document {
 /// (app `opub::format_needed`), so only publications that use something new get the warning.
 ///   1  (0.3.47)
 ///   2  (0.3.51) highlighting and links on words (`Run::highlight`, `Run::link`)
-pub const OPUB_FORMAT: u32 = 2;
+///   3  (0.3.53) see-through pictures (`Shape::transparency`)
+pub const OPUB_FORMAT: u32 = 3;
 
 /// A font's ascent, descent and line gap, as fractions of the font size.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
@@ -111,6 +112,9 @@ pub struct Shape {
     pub contrast: f64,
     #[serde(skip_serializing_if = "is_false")]
     pub gray: bool,
+    /// How see-through a picture is: 0 (solid) to 0.95; 0.8 makes a watermark (0.3.53).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub transparency: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<Fill>,
     #[serde(skip_serializing_if = "Option::is_none")]

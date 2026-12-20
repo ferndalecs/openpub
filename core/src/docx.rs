@@ -970,6 +970,7 @@ impl<'a> Exporter<'a> {
                     let k = |v: f64| (v.clamp(-100.0, 100.0) * 1000.0).round() as i32;
                     let _ = write!(fx, "<a:lum bright=\"{}\" contrast=\"{}\"/>", k(s.brightness), k(s.contrast));
                 }
+                fx.insert_str(0, &alpha_xml(s.transparency));
                 fx
             },
             src_rect(s.crop.as_ref()),
@@ -1752,6 +1753,16 @@ fn spacer(height: f64) -> String {
     )
 }
 
+/// A see-through picture: how much of it shows, in thousandths of a percent (nothing for a
+/// solid one). It comes first among a picture's effects.
+fn alpha_xml(transparency: f64) -> String {
+    if transparency.is_finite() && transparency > 0.0 {
+        format!("<a:alphaModFix amt=\"{}\"/>", ((1.0 - transparency.min(0.95)) * 100_000.0).round() as i64)
+    } else {
+        String::new()
+    }
+}
+
 /// A link's address if it is a web or e-mail address that can go in a document (else None).
 fn web_link(u: &str) -> Option<&str> {
     let u = u.trim();
@@ -2487,7 +2498,15 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hex6, over_white, rpr, web_link};
+    use super::{alpha_xml, hex6, over_white, rpr, web_link};
+
+    #[test]
+    fn see_through_pictures() {
+        assert_eq!(alpha_xml(0.0), "");
+        assert_eq!(alpha_xml(0.8), "<a:alphaModFix amt=\"20000\"/>");
+        assert_eq!(alpha_xml(5.0), "<a:alphaModFix amt=\"5000\"/>");
+        assert_eq!(alpha_xml(f64::NAN), "");
+    }
     use crate::model::Run;
 
     #[test]

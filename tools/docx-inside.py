@@ -72,6 +72,11 @@ elif what == 'textlook':
     check('the linked object keeps its link too', 'https://example.org/object' in rels)
     check('highlighting is in the document as shading', '<w:shd w:val="clear" w:color="auto" w:fill="00FFFF"/>' in xml, re.findall(r'<w:shd [^>]*>', xml)[:5])
     check('no address other than the two links is in the document\'s links', sorted(set(re.findall(r'Target="(https?:[^"]*)"', rels))) == ['https://example.org/object', 'https://www.example.org/words'], re.findall(r'Target="(https?:[^"]*)"', rels))
+elif what == 'piclook':
+    # (tools/pictest.js) a see-through picture keeps its see-through in Word
+    xml = body(files[0])
+    blips = re.findall(r'<a:blip\b[^>]*>.*?</a:blip>', xml, re.S)
+    check('the watermark picture is in the document, 80% see-through', any('<a:alphaModFix amt="20000"/>' in b for b in blips), [b[:160] for b in blips][-3:])
 else:
     sys.exit('unknown check ' + what)
 print(f'SUMMARY {okN} OK, {failN} FAIL')

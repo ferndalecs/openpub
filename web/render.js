@@ -209,6 +209,13 @@
     if (run.caps === 2) s.textTransform = 'uppercase';
     s.color = run.color;
     if (HEX6.test(run.highlight || '')) s.backgroundColor = run.highlight; // highlighting (0.3.51)
+    // the words' language (0.3.53), for screen readers - and for spelling: words in a language
+    // Windows isn't set up to check here would all be underlined as misspelt English
+    const tag = langTag(run.lang);
+    if (tag) {
+      span.lang = tag;
+      if (!spellChecked(tag)) span.spellcheck = false;
+    }
     // linked words (0.3.51): Ctrl+click opens the address; printing makes them real links (app.js)
     const link = runLink(run);
     if (link) { span.opLink = link; span.title = 'Ctrl+click to open ' + link; }
@@ -321,6 +328,21 @@
 
   // Editing support: formatting is kept on the elements so edited text can be read back.
   const HEX6 = /^#[0-9a-f]{6}$/i;
+  // Windows' language numbers (a run's `lang`) as the web's language tags
+  const LANG_TAGS = { 0x452: 'cy-GB', 0x809: 'en-GB', 0x409: 'en-US', 0x40c: 'fr-FR', 0xc0a: 'es-ES', 0x40a: 'es-ES', 0x407: 'de-DE', 0x410: 'it-IT', 0x413: 'nl-NL', 0x816: 'pt-PT', 0x416: 'pt-BR', 0x415: 'pl-PL', 0x83c: 'ga-IE', 0x491: 'gd-GB' };
+  const LANG_PRIMARY = { 0x09: 'en', 0x52: 'cy', 0x0c: 'fr', 0x0a: 'es', 0x07: 'de', 0x10: 'it', 0x13: 'nl', 0x16: 'pt', 0x15: 'pl', 0x3c: 'ga', 0x91: 'gd', 0x19: 'ru', 0x1f: 'tr', 0x01: 'ar', 0x20: 'ur', 0x45: 'bn', 0x46: 'pa', 0x04: 'zh', 0x11: 'ja', 0x12: 'ko', 0x1d: 'sv', 0x06: 'da', 0x14: 'nb', 0x0b: 'fi', 0x08: 'el', 0x0d: 'he', 0x39: 'hi', 0x18: 'ro', 0x0e: 'hu', 0x05: 'cs', 0x1b: 'sk', 0x22: 'uk', 0x02: 'bg', 0x41: 'sw', 0x36: 'af', 0x77: 'so' };
+  /** The language tag for a run's language number ('' when it has none, or one not known). */
+  function langTag(lcid) {
+    return lcid ? LANG_TAGS[lcid] || LANG_PRIMARY[lcid & 0x3ff] || '' : '';
+  }
+  /** Whether Windows (and so the spelling checker here) is set up for this language: English
+   * always is; others when they are among the person's preferred languages. */
+  function spellChecked(tag) {
+    const p = String(tag).toLowerCase().split('-')[0];
+    if (!p || p === 'en') return true;
+    const list = (typeof navigator !== 'undefined' && (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language])) || [];
+    return list.some((l) => String(l || '').toLowerCase().split('-')[0] === p);
+  }
   /** A run's link when it is a web or e-mail address (the only kinds that are followed). */
   const runLink = (run) => (typeof run.link === 'string' && /^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
@@ -1989,6 +2011,8 @@
       if (shape.contrast) fl.push(`contrast(${Math.max(0, 1 + shape.contrast / 100)})`);
       if (shape.gray) fl.push('grayscale(1)');
       if (fl.length) img.style.filter = fl.join(' ');
+      // a see-through picture (a watermark behind text)
+      if (shape.transparency > 0) img.style.opacity = String(1 - Math.min(0.95, shape.transparency));
       // a picture given a shape (ellipse, star...) shows inside its outline
       const outline = ![0, 1, 75, 201, 202].includes(shape.shape_type) && geo.paths.find((p) => p.fill !== false);
       if (outline) {
@@ -3139,5 +3163,5 @@
     return wrap;
   }
 
-  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts };
+  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, langTag, spellChecked };
 })();
