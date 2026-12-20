@@ -122,6 +122,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
+  * **Guides** (0.3.66): the margins objects snap to (1.27 cm) are drawn on every page, and a
+    guide can be dragged out of a ruler - the top one gives a line across, the left one a line
+    down - that objects snap to. A guide is on every page of the publication, is moved by
+    dragging it and removed by dragging it off the page; the *Guides* box in the status bar
+    hides them and the margins (and switches snapping to guides off). They are kept in the
+    publication (`guides` in `document.json`) and never printed or exported. Not yet: guides
+    of one page only, column guides, and margins of another size.
   * **Text styles** (0.3.65): Home > Styles lists Title, Heading, Subheading, Body and Caption,
     each in its look. Picking one gives the paragraph the cursor is in (or every paragraph of a
     selected box) the style's size, weight and spacing, and its name; the font and colour stay

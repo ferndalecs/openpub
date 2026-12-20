@@ -45,6 +45,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'sametest', 300),
   @('samples\probe\probe-compat.pub', 'compattest', 300),
   @('samples\Worksheet_8.pub', 'styletest', 240),
+  @('samples\Worksheet_8.pub', 'guidetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
 )

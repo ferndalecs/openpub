@@ -116,6 +116,7 @@
       return;
     }
     markOverflow(s, wrap);
+    drawGuides(s);
     // page items fade out while the master page is edited
     const pg = wrap.querySelector('.op-page');
     if (pg) for (const e of pg.children) if (e.opShape && !e.opShape.from_master) e.classList.add('op-own');
@@ -452,6 +453,118 @@
       if (horiz) g.fillRect(Math.round(ptr), 0, 1, H); else g.fillRect(0, Math.round(ptr), W, 1);
     }
   }
+  // ---- guides (0.3.66) ---------------------------------------------------------------------
+  // The margins objects snap to are drawn on every page, and guides can be dragged out of the
+  // rulers: a line across every page of the publication that objects snap to. A guide is moved
+  // by dragging it and removed by dragging it off the page. None of this is ever printed or
+  // exported (the lines are laid over the sheets, not put in the pages).
+  const guidesOn = () => document.body.classList.contains('guides');
+  /** The publication's guides, known numbers only: { h: [points from the top], v: [from the left] }. */
+  function guidesOf() {
+    const g = doc && doc.guides && typeof doc.guides === 'object' ? doc.guides : {};
+    const list = (a, max) => (Array.isArray(a) ? a.filter((v) => typeof v === 'number' && isFinite(v) && v >= 0 && v <= max).slice(0, 100) : []);
+    return doc ? { h: list(g.h, doc.height), v: list(g.v, doc.width) } : { h: [], v: [] };
+  }
+  function setGuideList(g) {
+    if (g.h.length || g.v.length) doc.guides = g; else delete doc.guides;
+    setDirty(true);
+    for (const s of sheets) if (s && s.rendered) drawGuides(s);
+  }
+  /** Adds a guide (`axis` 'h' or 'v') `pos` points down or across the page; says whether it did. */
+  function addGuide(axis, pos) {
+    if (!doc || (axis !== 'h' && axis !== 'v') || !(pos >= 0) || pos > (axis === 'h' ? doc.height : doc.width)) return false;
+    const g = guidesOf();
+    if (g[axis].length >= 100) return false;
+    g[axis].push(Math.round(pos * 100) / 100);
+    setGuideList(g);
+    return true;
+  }
+  function removeGuide(axis, i) {
+    const g = guidesOf();
+    if (!(i >= 0 && i < g[axis].length)) return false;
+    g[axis].splice(i, 1);
+    setGuideList(g);
+    return true;
+  }
+  function removeAllGuides() {
+    if (doc && doc.guides) setGuideList({ h: [], v: [] });
+  }
+  /** Lays the margins and the guides over a sheet (or takes them off, when guides are hidden). */
+  function drawGuides(s) {
+    if (!s || !s.el) return;
+    for (const e of s.el.querySelectorAll(':scope > .guideline, :scope > .marginbox')) e.remove();
+    if (!doc || !guidesOn()) return;
+    const m = document.createElement('div');
+    m.className = 'marginbox';
+    m.style.cssText = `left:${SNAP_MARGIN * k()}px;top:${SNAP_MARGIN * k()}px;right:${SNAP_MARGIN * k()}px;bottom:${SNAP_MARGIN * k()}px`;
+    s.el.appendChild(m);
+    const g = guidesOf();
+    for (const axis of ['h', 'v']) {
+      g[axis].forEach((pos, i) => {
+        const e = document.createElement('div');
+        e.className = 'guideline ' + axis;
+        e.dataset.i = i;
+        e.title = 'A guide: drag it to move it, drag it off the page to remove it';
+        e.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
+        e.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { ev.preventDefault(); ev.stopPropagation(); dragGuide(axis, i, s, ev); } });
+        s.el.appendChild(e);
+      });
+    }
+  }
+  /** Dragging a guide: one being moved (`i`) or a new one out of a ruler (`i` null), over sheet `s`. */
+  function dragGuide(axis, i, s, ev) {
+    commitEdit();
+    const live = document.createElement('div');
+    live.className = 'guideline live ' + axis;
+    live.style.pointerEvents = 'none';
+    s.el.appendChild(live);
+    const old = i != null ? s.el.querySelector(`:scope > .guideline.${axis}[data-i="${i}"]`) : null;
+    if (old) old.style.visibility = 'hidden';
+    const max = axis === 'h' ? doc.height : doc.width;
+    const at = (e) => { const p = sheetPoint(s.el, e.clientX, e.clientY); return axis === 'h' ? p.y : p.x; };
+    const move = (e) => {
+      const pos = at(e), on = pos >= 0 && pos <= max;
+      live.style.display = on ? '' : 'none';
+      live.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
+    };
+    const up = (e) => {
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      live.remove();
+      const pos = at(e), on = pos >= 0 && pos <= max;
+      const g = guidesOf();
+      if (i != null) g[axis].splice(i, 1);
+      if (on) g[axis].push(Math.round(pos * 100) / 100);
+      setGuideList(g);
+    };
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    move(ev);
+  }
+  function setGuidesShown(on) {
+    document.body.classList.toggle('guides', on);
+    $('guides').checked = on;
+    try { localStorage.setItem('openpub.guides', on ? '1' : '0'); } catch (e) { /* not remembered */ }
+    for (const s of sheets) if (s && s.rendered) drawGuides(s);
+  }
+  {
+    let on = true;
+    try { on = localStorage.getItem('openpub.guides') !== '0'; } catch (e) { /* shown */ }
+    document.body.classList.toggle('guides', on);
+    $('guides').checked = on;
+    $('guides').addEventListener('change', (e) => setGuidesShown(e.target.checked));
+    // a guide is dragged out of a ruler: the top one gives a line across, the left one a line down
+    for (const [id, axis] of [['hruler', 'h'], ['vruler', 'v']]) {
+      $(id).addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !doc || !guidesOn() || masterMode) return;
+        const s = sheets[sel && sheets[sel.page] ? sel.page : current];
+        if (!s || !s.rendered) return;
+        e.preventDefault();
+        dragGuide(axis, null, s, e);
+      });
+    }
+  }
+
   function setRulers(on) {
     document.body.classList.toggle('rulers', on);
     $('rulers').checked = on;
@@ -3754,6 +3867,8 @@
   function snapTargets(page, skip) {
     const W = doc.width, H = doc.height;
     const xs = [0, W / 2, W, SNAP_MARGIN, W - SNAP_MARGIN], ys = [0, H / 2, H, SNAP_MARGIN, H - SNAP_MARGIN];
+    // (the guides dragged out of the rulers, while they are shown)
+    if (guidesOn()) { const g = guidesOf(); xs.push(...g.v); ys.push(...g.h); }
     for (const s of doc.pages[page].shapes) {
       if ((skip && skip.includes(s)) || !inMode(s)) continue;
       const b = aabb(s);
@@ -8044,6 +8159,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,

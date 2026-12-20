@@ -356,6 +356,18 @@ body.drawing .sheet, body.drawing .sheet * { cursor: crosshair !important; }
 #toolhint[hidden] { display: none; }
 #toolhint button { height: 26px; border-radius: 5px; border: 1px solid rgba(255,255,255,.6); background: transparent; color: #fff; font: inherit; padding: 0 10px; cursor: pointer; }
 /* guides shown while moving, sizing or drawing: lined up with the page or another object */
+/* guides (never printed): the margins objects snap to, and the guides dragged out of the rulers */
+.marginbox { position: absolute; z-index: 3; pointer-events: none; border: 1px dashed rgba(47,111,235,.55); box-sizing: border-box; }
+.guideline { position: absolute; z-index: 4; background: none; }
+.guideline::after { content: ""; position: absolute; background: #17a56b; }
+.guideline.h { left: 0; right: 0; height: 7px; margin-top: -3px; cursor: row-resize; }
+.guideline.h::after { left: 0; right: 0; top: 3px; height: 1px; }
+.guideline.v { top: 0; bottom: 0; width: 7px; margin-left: -3px; cursor: col-resize; }
+.guideline.v::after { top: 0; bottom: 0; left: 3px; width: 1px; }
+.guideline.live::after { background: #0b7a4b; box-shadow: 0 0 0 1px rgba(23,165,107,.35); }
+body.drawing .guideline, body.master-mode .guideline { pointer-events: none; }
+body.rulers.guides #hruler { cursor: row-resize; }
+body.rulers.guides #vruler { cursor: col-resize; }
 .snapline { position: absolute; z-index: 7; pointer-events: none; background: #ff2fa8; box-shadow: 0 0 0 1px rgba(255,255,255,.6); }
 .snapline.v { top: 0; bottom: 0; width: 2px; margin-left: -1px; }
 .snapline.h { left: 0; right: 0; height: 2px; margin-top: -1px; }
@@ -485,7 +497,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #notes, #ask, #linkask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #notes, #ask, #linkask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }

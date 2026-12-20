@@ -9,6 +9,10 @@ pub struct Document {
     pub width: f64,
     pub height: f64,
     pub pages: Vec<Page>,
+    /// Guides to line things up with (0.3.66): dragged out of the rulers, the same on every
+    /// page, never printed. Points from the page's top (`h`) and left (`v`).
+    #[serde(skip_serializing_if = "Guides::is_empty")]
+    pub guides: Guides,
     /// The publication's text styles where they differ from OpenPub's own (0.3.65): name ->
     /// the look. Kept as the page wrote it (web/app.js STYLES).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -61,6 +65,18 @@ pub fn web_address(u: &str) -> Option<&str> {
     let l = u.to_ascii_lowercase();
     let known = l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:");
     (known && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace() || "\"<>^`|\\".contains(c))).then_some(u)
+}
+
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Guides {
+    pub h: Vec<f64>,
+    pub v: Vec<f64>,
+}
+impl Guides {
+    fn is_empty(&self) -> bool {
+        self.h.is_empty() && self.v.is_empty()
+    }
 }
 
 /// The look of a text style (`Document::styles`): what is `None` is left as the text has it.
