@@ -122,6 +122,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Shift+Tab to the one before, and Tab in the last cell adds a row (Ctrl+Tab types a tab).
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
+  * **QR code** (0.3.70): Insert > QR code asks for a web address and adds the code to the page
+    as a picture (made by the `qrcode` crate, MIT or Apache-2.0; medium error correction, a
+    white edge of four squares). `tools/qrtest.js` puts one on a page and `tools/qrread.py`
+    reads it back from a picture of the page.
+  * **Save as a school template** (0.3.70): where the school's template folder is set and the
+    person may save into it (staff), File > Info has a name box and *Save as a school
+    template*. A name that is taken is replaced only when the button is clicked a second
+    time. Afterwards Save in that window changes the template.
   * **Fixes in Check the publication** (0.3.69): beside Show, three findings have a button that
     puts them right - *Make the box fit* for text that doesn't fit its box, *Move onto the
     page* for an object off the page or hanging over its edge, *Delete it* for an empty text

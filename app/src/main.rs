@@ -290,6 +290,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         }
         "about.json" => respond("application/json; charset=utf-8", format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")).into_bytes().into(), false),
         "licences.txt" => respond("text/plain; charset=utf-8", LICENCES.as_bytes().into(), false),
+        "templatefolder.json" => respond("application/json; charset=utf-8", templates::folder_json().into_bytes().into(), false),
         "templates.json" => respond("application/json; charset=utf-8", templates::json().into_bytes().into(), false),
         "recent.json" => respond("application/json; charset=utf-8", recent::json().into_bytes().into(), false),
         // the fonts installed on this computer, for the font list
@@ -1690,6 +1691,22 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         },
         Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "close" { Then::Close } else if msg["then"] == "go" { Then::Go } else { Then::Nothing }, forced: forced() },
         Some("saveAs") => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: forced() },
+        // (0.3.70) saved into the school's template folder under a name: a file there and nowhere else
+        Some("saveTemplate") => match msg["name"].as_str().and_then(templates::target) {
+            Some(path) => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: Some(path) },
+            None => return,
+        },
+        // (0.3.70) a QR code for some words (a web address, mostly), added as a picture
+        Some("addQr") => {
+            let text = msg["text"].as_str().unwrap_or("").trim();
+            if text.is_empty() || text.len() > 600 {
+                return;
+            }
+            let Ok(code) = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M) else { return };
+            let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+            let Some(png) = openpub_core::images::squares_png(code.width(), &dark, 8, 4) else { return };
+            UserEvent::PastePicture(png)
+        }
         Some("docx") => {
             use base64::Engine;
             // (pictures of shapes Word can't draw alike: PNGs only, and not without end)

@@ -2619,6 +2619,44 @@
   let linkFor = null;
   const linkAskOpen = () => !$('linkask').hidden;
 
+  // ---- QR code (0.3.70) --------------------------------------------------------------------
+  // Insert > QR code asks for a web address; the program makes the code (app/src/main.rs
+  // "addQr") and it arrives as a picture, as a pasted one does.
+  const qrAskOpen = () => !$('qrask').hidden;
+  function qrCommand() {
+    if (!doc || busy) return;
+    commitEdit();
+    $('qrtext').value = '';
+    $('qrask').hidden = false;
+    $('qrtext').focus();
+  }
+  /** Asks the program for a QR code of `text`; says whether there was anything to ask for. */
+  function addQr(text) {
+    const t = String(text == null ? '' : text).trim();
+    if (!doc || !t) return false;
+    if (t.length > 600) { showNotes(['That is too long for a QR code: 600 letters at most.'], 6000); return false; }
+    send({ cmd: 'addQr', text: t });
+    return true;
+  }
+  function answerQr(what) {
+    const t = $('qrtext').value.trim();
+    if (what === 'add' && !t) { $('qrtext').focus(); return; }
+    $('qrask').hidden = true;
+    // (a bare "www.school.wales" is made a web address, as for links)
+    if (what === 'add') addQr(/^[a-z][a-z0-9+.-]*:/i.test(t) || !/^[^\s@]+\.[^\s@]+$/.test(t) ? t : 'https://' + t);
+    view.focus();
+  }
+  function qrKey(e) {
+    const stops = ['qrtext', 'qrok', 'qrcancel'].map($);
+    if (e.key === 'Escape') { e.preventDefault(); answerQr('cancel'); }
+    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerQr('add'); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+
   // ---- header and footer (0.3.68) ----------------------------------------------------------
   // Words at the top and the foot of every page, and page numbers, from one question - without
   // the master-page view. They are two text boxes kept on every page as master-page items
@@ -6329,7 +6367,7 @@
     if (pane === 'open') fillRecent();
     if (pane === 'new') fillNew();
     if ((pane === 'open' || pane === 'new') && !doc) askAssoc(); else $('assocask').hidden = true;
-    if (pane === 'info') fillInfo();
+    if (pane === 'info') { fillInfo(); fillTemplateSave(); }
     if (pane === 'print' || pane === 'export') bookletInfo();
     $('file').hidden = false;
     $('filebody').scrollTop = 0;
@@ -6391,6 +6429,37 @@
     ['DL leaflet', 'portrait · 9.9 × 21 cm', 99 * MM, 210 * MM],
     ['Business card', 'landscape · 8.5 × 5.5 cm', 85 * MM, 55 * MM],
   ];
+  /** File > Info: "School template" is there for those who may save into the school's folder (staff). */
+  let tplAgain = '';
+  async function fillTemplateSave() {
+    let f = {};
+    try { f = await (await fetch('templatefolder.json?v=' + Date.now())).json(); } catch (e) { f = {}; }
+    const can = !!(doc && f && f.folder && f.writable);
+    $('tplsave').hidden = !can;
+    if (!can) return false;
+    $('tplname').value = String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '');
+    $('tplsaved').textContent = '';
+    tplAgain = '';
+    return true;
+  }
+  /** Saves the publication into the school's template folder under the name in the box. A name
+   * that is taken is only replaced when asked a second time. */
+  async function saveTemplate() {
+    const name = $('tplname').value.trim();
+    if (!doc || !name) { $('tplname').focus(); return false; }
+    let list = [];
+    try { list = await (await fetch('templates.json?v=' + Date.now())).json(); } catch (e) { list = []; }
+    const taken = list.some((t) => t && typeof t.name === 'string' && t.name.toLowerCase() === name.toLowerCase());
+    if (taken && tplAgain !== name.toLowerCase()) {
+      tplAgain = name.toLowerCase();
+      $('tplsaved').textContent = `There is already a template called "${name}". Click the button again to replace it, or change the name.`;
+      return false;
+    }
+    tplAgain = '';
+    send({ cmd: 'saveTemplate', name, doc: docJson() });
+    $('tplsaved').textContent = `Saving "${name}" as a school template. From now on, Save in this window changes the template.`;
+    return true;
+  }
   /** The school's template folder (set by IT: app/src/templates.rs) as cards on File > New. */
   async function fillSchool() {
     let list = [];
@@ -7836,6 +7905,10 @@
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
+  on('addqr', qrCommand);
+  on('qrok', () => answerQr('add'));
+  on('qrcancel', () => answerQr('cancel'));
+  on('tplsavebtn', saveTemplate);
   on('addhf', headerFooterCommand);
   on('hfok', () => answerHeaderFooter('set'));
   on('hfdel', () => answerHeaderFooter('remove'));
@@ -8126,6 +8199,7 @@
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
     if (hfAskOpen()) { hfKey(e); return; }
+    if (qrAskOpen()) { qrKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
@@ -8321,7 +8395,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
-      fixFinding,
+      fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, headerFooter, setHeaderFooter, headerFooterCommand, answerHeaderFooter,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,

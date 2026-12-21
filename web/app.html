@@ -311,6 +311,7 @@
             <div class="r">
               <button id="addpagenum" class="ib" title="Put the page number where the cursor is - or, with no text being typed, in a box at the foot of the page"><span class="fa">#</span>Page number</button>
               <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
+              <button id="addqr" class="ib" title="A QR code that a phone's camera opens as a web page"><span class="fa">▦</span>QR code</button>
               <button id="addhf" class="ib" title="Words at the top and the foot of every page, and page numbers"><span class="fa">▭</span>Header &amp; footer</button>
             </div>
           </div>
@@ -932,6 +933,13 @@
       <p class="lead">Looks for things that spoil a printout or a piece of work: text that doesn't fit, objects off the page, blurry pictures, empty boxes, placeholder text left in and fonts this computer doesn't have.</p>
       <p><button id="checkpub" class="primary" title="Look through every page for things to fix before printing">Check the publication</button></p>
       <div id="checklist" role="list" aria-live="polite"></div>
+      <div id="tplsave" hidden>
+        <h2>School template</h2>
+        <p class="lead">Save this publication into the school's template folder. It is then listed for everyone under File &gt; New &gt; From your school, and each person who chooses it gets a copy.</p>
+        <p><label class="askfield">Name <input id="tplname" type="text" maxlength="80" autocomplete="off" aria-label="Template name"></label>
+          <button id="tplsavebtn" title="Save into the school's template folder under this name">Save as a school template</button></p>
+        <p id="tplsaved" class="lead" aria-live="polite"></p>
+      </div>
       <h2>Fonts</h2>
       <p class="lead">Fonts this publication uses. A font that isn't installed on this computer is shown with a similar one, so text may break differently.</p>
       <div id="infofonts"></div>
@@ -1014,6 +1022,17 @@
 </div>
 <div id="notes" hidden role="status"></div>
 <div id="pastechip" hidden role="group" aria-label="Paste options"><span>Pasted with its look.</span><button id="pastechipplain" title="Take the pasted words' look away: they become like the text around them (Ctrl+Alt+V)">Keep text only</button><button id="pastechipx" title="Keep it as it is" aria-label="Keep it as it is">×</button></div>
+<div id="qrask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="qrq" aria-describedby="qrd">
+    <h2 id="qrq">QR code</h2>
+    <p id="qrd">Type or paste the web address the code should open. It is added to the page as a picture: keep it at least 2 cm wide so that phones can read it.</p>
+    <label class="askfield">Address <input id="qrtext" type="text" maxlength="600" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Web address for the QR code"></label>
+    <div class="askbtns">
+      <button id="qrok" class="primary" title="Add the code to the page (Enter)">Add</button>
+      <button id="qrcancel" title="Add nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="hfask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="hfq" aria-describedby="hfd">
     <h2 id="hfq">Header and footer</h2>

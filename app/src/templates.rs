@@ -83,6 +83,29 @@ pub fn json() -> String {
     serde_json::Value::Array(items).to_string()
 }
 
+/// For the page: where the folder is, and whether this user may save into it (staff).
+pub fn folder_json() -> String {
+    match folder() {
+        Some(d) => serde_json::json!({ "folder": d.to_string_lossy(), "writable": crate::recent::writable(&d) }).to_string(),
+        None => "{}".into(),
+    }
+}
+
+/// Where a template called `name` is saved: in the folder, as an .opub file. `None` if no
+/// folder is set or the name has nothing in it that a file name can keep.
+pub fn target(name: &str) -> Option<PathBuf> {
+    let clean = file_name_of(name)?;
+    Some(folder()?.join(format!("{clean}.opub")))
+}
+/// `name` as a file name: without what Windows doesn't allow, any ending, or a name it reserves.
+fn file_name_of(name: &str) -> Option<String> {
+    let stem = name.trim().trim_end_matches(".opub").trim_end_matches(".pub");
+    let clean: String = stem.chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()).take(80).collect();
+    let clean = clean.trim().trim_matches('.').trim().to_string();
+    let reserved = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "lpt1", "lpt2", "lpt3"];
+    (!clean.is_empty() && !reserved.contains(&clean.to_lowercase().as_str())).then_some(clean)
+}
+
 /// A template's name: its file name without the ending.
 pub fn name(p: &Path) -> String {
     p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())
@@ -120,6 +143,12 @@ mod tests {
         assert!(!contains_in(&dir, &dir.join("notes.txt")) && !contains_in(&dir, &dir.join("missing.opub")));
         assert!(!contains_in(&dir, &std::env::temp_dir().join("elsewhere.opub")));
         let _ = std::fs::remove_dir_all(&dir);
+        // names for "Save as a school template"
+        assert_eq!(file_name_of("  Year 7: newsletter?.opub ").as_deref(), Some("Year 7 newsletter"));
+        assert_eq!(file_name_of(r"..\..\Windows\win").as_deref(), Some("Windowswin"));
+        assert_eq!(file_name_of("<>|"), None);
+        assert_eq!(file_name_of("CON"), None);
+        assert_eq!(file_name_of(&"x".repeat(300)).map(|n| n.len()), Some(80));
         // environment variables in the setting
         let temp = std::env::var("TEMP").unwrap();
         assert_eq!(expand(r"%TEMP%\Templates"), format!(r"{temp}\Templates"));

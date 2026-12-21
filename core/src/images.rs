@@ -24,6 +24,23 @@ pub fn prepare(bytes: Vec<u8>) -> Result<(Image, u32, u32), String> {
 }
 
 /// The EXIF orientation tag of a JPEG (1 when there is none).
+/// A black and white picture as a PNG: `dark` says, row by row, which of its `side` x `side`
+/// squares are black; each square is `scale` pixels, with `margin` white squares all round.
+pub fn squares_png(side: usize, dark: &[bool], scale: u32, margin: u32) -> Option<Vec<u8>> {
+    if side == 0 || side > 400 || dark.len() != side * side || scale == 0 || scale > 64 || margin > 16 {
+        return None;
+    }
+    let px = (side as u32 + 2 * margin) * scale;
+    let img = image::GrayImage::from_fn(px, px, |x, y| {
+        let (cx, cy) = ((x / scale) as i64 - margin as i64, (y / scale) as i64 - margin as i64);
+        let on = cx >= 0 && cy >= 0 && (cx as usize) < side && (cy as usize) < side && dark[cy as usize * side + cx as usize];
+        image::Luma([if on { 0u8 } else { 255u8 }])
+    });
+    let mut png = Vec::new();
+    image::DynamicImage::ImageLuma8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(png)
+}
+
 pub fn jpeg_orientation(b: &[u8]) -> u8 {
     if b.len() < 4 || b[0] != 0xff || b[1] != 0xd8 {
         return 1;

@@ -35,7 +35,23 @@ const waitFor = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.no
     T.send({ cmd: 'openTemplate', path: 'C:\\Windows\\win.ini' });
     await wait(900);
     check('the page can\'t open a file outside the folder that way', T.doc().name === before && T.doc().pages.length === pagesBefore, T.doc().name);
-    cards[0].click();
+    // ---- staff: saving a publication as a template (0.3.70)
+    [...document.querySelectorAll('#filenav button')].find((b) => /^Info/.test(b.textContent.trim())).click();
+    await waitFor(() => !$('tplsave').hidden, 4000);
+    check('File > Info has "School template" for someone who may save into the folder', !$('tplsave').hidden && $('tplname').value === before.replace(/\.[a-z]+$/i, ''), [$('tplsave').hidden, $('tplname').value]);
+    $('tplname').value = 'School newsletter';
+    $('tplsavebtn').click();
+    await wait(600);
+    check('a name that is taken is not replaced at the first click', /already a template called "School newsletter"/.test($('tplsaved').textContent) && T.doc().name === before, $('tplsaved').textContent);
+    $('tplname').value = 'Lab report: Year 8?';
+    $('tplsavebtn').click();
+    const saved = await waitFor(async () => false, 1) || await (async () => { for (let i = 0; i < 80; i++) { const l = await (await fetch('templates.json?v=' + Date.now())).json(); if (l.some((t) => t.name === 'Lab report Year 8')) return true; await wait(100); } return false; })();
+    check('a new name is saved into the folder, as a file name Windows allows', saved);
+    await wait(500);
+    [...document.querySelectorAll('#filenav button')].find((b) => /^New/.test(b.textContent.trim())).click();
+    await waitFor(() => document.querySelectorAll('#schoolcards .card').length === 2, 4000);
+    check('...and is listed under "From your school" at once', [...document.querySelectorAll('#schoolcards .card b')].map((b) => b.textContent).join() === 'Lab report Year 8,School newsletter', [...document.querySelectorAll('#schoolcards .card b')].map((b) => b.textContent));
+    document.querySelectorAll('#schoolcards .card')[1].click();
     check('choosing the template opens it', await waitFor(() => T.doc() && T.doc().name === 'School newsletter', 15000), T.doc() && T.doc().name);
     await wait(600);
     check('...as an untitled copy: it has no file to save over', !T.doc().path && T.doc().pages.length >= 1 && T.state().dirty === false, [T.doc().path, T.doc().pages.length]);

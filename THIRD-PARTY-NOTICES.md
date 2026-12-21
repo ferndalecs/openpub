@@ -46,5 +46,6 @@ source is at <https://github.com/wixtoolset/wix>. The MS-RL covers that part onl
 
 ## Tools used only for testing (not part of the program)
 
-The scripts in `tools/` use Pillow (MIT-CMU), NumPy (BSD-3-Clause) and pypdfium2 (Apache-2.0 or
-BSD-3-Clause, with Google's PDFium). None of them is shipped with OpenPub.
+The scripts in `tools/` use Pillow (MIT-CMU), NumPy (BSD-3-Clause), pypdfium2 (Apache-2.0 or
+BSD-3-Clause, with Google's PDFium) and, to read a QR code back (`tools/qrread.py`), OpenCV
+(Apache-2.0). None of them is shipped with OpenPub.
