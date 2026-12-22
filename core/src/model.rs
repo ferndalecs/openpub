@@ -60,7 +60,8 @@ pub struct Document {
 ///      `Shape::lum_bright`)
 ///   6  (0.3.63) stretched or slanted shadows (`Shadow::matrix`)
 ///   7  (0.3.71) no page number on the first page (`Document::hide_first_number`)
-pub const OPUB_FORMAT: u32 = 7;
+///   8  (0.3.72) hidden objects (`Shape::hidden`)
+pub const OPUB_FORMAT: u32 = 8;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -163,6 +164,12 @@ pub struct Shape {
     pub flip_v: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub from_master: bool,
+    /// Hidden in the Objects list (0.3.72): not drawn, printed or exported.
+    #[serde(skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// Locked in place (0.3.72): the editor won't move, size, turn or delete it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub locked: bool,
     /// "header" or "footer" (0.3.68): the master-page box Insert > Header, Footer and Page
     /// number work on.
     #[serde(skip_serializing_if = "Option::is_none")]

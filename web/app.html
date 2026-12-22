@@ -21,6 +21,11 @@
     <symbol id="i-num" viewBox="0 0 16 16"><text x="0.6" y="6" font-size="5.6" font-family="Segoe UI, sans-serif" fill="currentColor" stroke="none">1</text><text x="0.6" y="10.4" font-size="5.6" font-family="Segoe UI, sans-serif" fill="currentColor" stroke="none">2</text><text x="0.6" y="14.8" font-size="5.6" font-family="Segoe UI, sans-serif" fill="currentColor" stroke="none">3</text><path d="M6.5 4H14M6.5 8.4H14M6.5 12.8H14"/></symbol>
     <symbol id="i-indl" viewBox="0 0 16 16"><path d="M2 2.5h12M8 6h6M8 9.5h6M2 13h12M5.2 5.5 2.5 7.8l2.7 2.2"/></symbol>
     <symbol id="i-indr" viewBox="0 0 16 16"><path d="M2 2.5h12M8 6h6M8 9.5h6M2 13h12M2.5 5.5l2.7 2.3-2.7 2.2"/></symbol>
+    <symbol id="i-list" viewBox="0 0 16 16"><path d="M2 3h3v3H2zM2 10h3v3H2zM7.5 4.5H14M7.5 11.5H14"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/></symbol>
+    <symbol id="i-noeye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM3 13.5 13 2.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><path d="M3.5 7.5h9V14h-9zM5.2 7.5V5a2.8 2.8 0 0 1 5.6 0v2.5"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 16 16"><path d="M3.5 7.5h9V14h-9zM5.2 7.5V5a2.8 2.8 0 0 1 5.4-1"/></symbol>
     <symbol id="i-styles" viewBox="0 0 16 16"><path d="M2 12.5 5 3.5l3 9M3 9.8h4M10 6h4M10 9h4M10 12h3"/></symbol>
     <symbol id="i-sp" viewBox="0 0 16 16"><path d="M7.5 3.5H14M7.5 8H14M7.5 12.5H14M3.7 2v12M1.8 4 3.7 2l1.9 2M1.8 12l1.9 2 1.9-2"/></symbol>
     <symbol id="i-front" viewBox="0 0 16 16"><rect x="1.8" y="1.8" width="8" height="8" stroke-dasharray="2 1.4"/><rect x="6" y="6" width="8.2" height="8.2" fill="currentColor"/></symbol>
@@ -241,6 +246,7 @@
             <button id="back" class="ib" title="Send to back: behind everything on the page (Ctrl+Shift+[)"><svg class="i"><use href="#i-back"/></svg>Send to back</button>
             <button id="bwd" class="ib" title="Send backward: behind the next object it overlaps (Ctrl+[)"><svg class="i"><use href="#i-bwd"/></svg>Backward</button>
             <button id="ungroup" class="ib" title="Ungroup (Ctrl+Shift+G)"><svg class="i"><use href="#i-ungroup"/></svg>Ungroup</button>
+            <button id="objbtn" class="ib tog" aria-pressed="false" title="Objects list: everything on the page, to select, hide or lock (Alt+F10)"><svg class="i"><use href="#i-list"/></svg>Objects list</button>
           </div>
         </div>
         <div class="gl">Arrange</div>
@@ -822,6 +828,16 @@
       <div id="pages"></div>
     </section>
   </div>
+  <aside id="objpane" aria-label="Objects list" hidden>
+    <div class="objhead"><h2>Objects</h2><button id="objclose" title="Close the Objects list (Alt+F10)" aria-label="Close the Objects list">✕</button></div>
+    <p id="objnote">Front of the page at the top.</p>
+    <ul id="objlist" aria-label="Objects on this page, front first"></ul>
+    <div class="objfoot">
+      <button id="objup" title="Bring the selected object forward">▲ Forward</button>
+      <button id="objdown" title="Send the selected object backward">▼ Backward</button>
+      <button id="objall" title="Show every hidden object on this page">Show all</button>
+    </div>
+  </aside>
 </main>
 <div id="findbar" role="dialog" aria-label="Find and replace" hidden>
   <div class="fr"><label for="findq">Find</label><input id="findq" type="text" spellcheck="false" autocomplete="off"><button id="findnext" class="primary" title="Find the next match (Enter)">Find Next</button><button id="findclose" title="Close (Esc)" aria-label="Close">×</button></div>

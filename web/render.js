@@ -2057,6 +2057,7 @@
   }
 
   function renderShape(shape, ctx, parent) {
+    if (shape.hidden) return; // (hidden in the Objects list, 0.3.72)
     if (shape.kind === 'group') {
       const g = el('div', 'op-shape op-group');
       g.opShape = shape;
@@ -3207,7 +3208,7 @@
       for (let j = i + 1; j < list.length; j++) {
         const o = list[j];
         const mode = o.wrap || 'square';
-        if (mode === 'none' || (o.from_master && !f.from_master)) continue;
+        if (o.hidden || mode === 'none' || (o.from_master && !f.from_master)) continue;
         if (allowed && o.seq < 1000000 && !allowed.has(o.seq)) continue;
         const r = box(o);
         // WordArt wrapped tightly: around its letters, not its whole box

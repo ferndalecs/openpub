@@ -54,8 +54,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 8) a hidden object
+    fn hidden(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(hidden),
+            serde_json::Value::Object(o) => o.get("hidden").and_then(|h| h.as_bool()) == Some(true) || o.values().any(hidden),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if doc.get("hide_first_number").and_then(|v| v.as_bool()) == Some(true) {
+    let needed = if hidden(doc) {
+        8
+    } else if doc.get("hide_first_number").and_then(|v| v.as_bool()) == Some(true) {
         7
     } else if rich_shadow(doc) {
         6
@@ -330,6 +340,15 @@ mod tests {
         write(&cover, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.hide_first_number), (7, true));
+        // a hidden object is format 8; a locked one needs no number (older ones just don't lock it)
+        let mut away = doc_with_wordart(136);
+        away.pages[0].shapes[0].locked = true;
+        write(&away, &hl).unwrap();
+        assert_eq!(read(&hl).unwrap().format, 1);
+        away.pages[0].shapes[0].hidden = true;
+        write(&away, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].hidden, back.pages[0].shapes[0].locked), (8, true, true));
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

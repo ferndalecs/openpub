@@ -24,6 +24,23 @@ const NS_MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006
 
 /// Writes `doc` as a Word document.
 pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String> {
+    // hidden objects aren't exported
+    fn any_hidden(list: &[Shape]) -> bool {
+        list.iter().any(|s| s.hidden || any_hidden(&s.children))
+    }
+    fn drop_hidden(list: &mut Vec<Shape>) {
+        list.retain(|s| !s.hidden);
+        list.iter_mut().for_each(|s| drop_hidden(&mut s.children));
+    }
+    let shown;
+    let doc = if doc.pages.iter().any(|p| any_hidden(&p.shapes)) {
+        let mut d = doc.clone();
+        d.pages.iter_mut().for_each(|p| drop_hidden(&mut p.shapes));
+        shown = d;
+        &shown
+    } else {
+        doc
+    };
     // no page number on the first page: taken out of its header and footer
     let without;
     let doc = if doc.hide_first_number && !doc.pages.is_empty() {
@@ -3212,6 +3229,20 @@ mod tests {
         assert_eq!(alpha_xml(f64::NAN), "");
     }
     use crate::model::Run;
+
+    #[test]
+    fn hidden_objects_are_not_exported() {
+        let dir = std::env::temp_dir().join(format!("opub-hidden-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut away = text_box("Arial", "Not this");
+        away.hidden = true;
+        let doc = Document { width: 595.0, height: 842.0, pages: vec![Page { shapes: vec![text_box("Arial", "This one"), away], ..Default::default() }], ..Default::default() };
+        let out = dir.join("hidden.docx");
+        export_docx(&doc, &out).unwrap();
+        let xml = part(&out, "word/document.xml").unwrap();
+        assert!(xml.contains("This one") && !xml.contains("Not this"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn publisher_picture_looks_in_words_terms() {

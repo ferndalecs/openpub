@@ -136,6 +136,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     box. The list is made again afterwards, and Undo takes a fix back. Findings with no safe
     fix (a blurry picture, placeholder words, a font that isn't installed) and master-page
     items have only Show.
+  * **Objects list** (0.3.72): Home > Objects list (Alt+F10, as Office's Selection pane) opens a
+    panel with every object of the page, the front one first, named by its kind and its words.
+    A click selects one, also when it lies under another (Ctrl or Shift for more); the eye
+    hides it - not drawn, printed or exported, and text no longer goes round it; the padlock
+    locks it in place, so it can't be moved, sized, turned, flipped, grouped or deleted (its
+    colours and words can still be changed). *Forward* and *Backward* change the order, *Show
+    all* brings back what is hidden. Hide and Lock are on the right-click menu too. The list
+    follows the page, and shows the master page's items while that is open. A group is one row.
   * **Header, footer and page numbers** work as in Publisher (0.3.71; 0.3.68 to 0.3.70 had a
     question instead). Insert > *Header* or *Footer* opens the master page with the cursor in a
     box in the margin - 21.6 pt high, 10 pt text, a centre and a right tab stop, as measured on
@@ -613,7 +621,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   or links on words (so also a Publisher file that has such links, once saved as `.opub`), 3
   with a see-through picture, 4 with a kind of underline other than a single line, 5 with a
   picture made lighter, darker or stronger in Publisher, 6 with a stretched or slanted shadow,
-  7 with the page number left off the first page.
+  7 with the page number left off the first page, 8 with a hidden object.
   OpenPub 0.3.46 and older can't give that warning: they open such a file and drop what they
   don't know when saving.
 * Saving back to `.pub` is not supported.

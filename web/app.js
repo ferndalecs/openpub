@@ -295,6 +295,7 @@
     if (t && fromScroll) t.el.scrollIntoView({ block: 'nearest' });
     if (masterMode) updateMasterBar();
     drawRulers();
+    drawObjects();
   }
 
   function goTo(i) {
@@ -705,6 +706,7 @@
     const s = sheets[i];
     if (s) renderSheet(s, true);
     refreshThumb(i);
+    drawObjects();
   }
   /** Redraws a page that isn't being edited: now if it is near the view, otherwise when it comes into view. */
   function redraw(i) {
@@ -851,7 +853,7 @@
   }
 
   /** Master-page items can only be picked in master-page mode, page items only outside it. */
-  const inMode = (s) => !!s.from_master === masterMode;
+  const inMode = (s) => !!s.from_master === masterMode && !s.hidden;
 
   /** The top-level shape of a page under a DOM node (null if it can't be picked now). */
   function topShape(node, sheetEl) {
@@ -895,6 +897,7 @@
       const b = document.createElement('div');
       b.className = 'selbox' + (multi ? ' multi' : '') + (sh.from_master ? ' master' : '');
       if (editing && editing.shape === sh) b.classList.add('editing');
+      if (sh.locked) b.classList.add('locked');
       placeBox(b, sh.x, sh.y, sh.w, sh.h, sh.rotation || 0);
       b.opShape = sh;
       if (!multi) {
@@ -1225,6 +1228,7 @@
   });
 
   function startHandle(e, hd) {
+    if (lockedSel()) return;
     const sh = sel.shape;
     if (hd === 'grip') {
       commitEdit();
@@ -1282,6 +1286,7 @@
     const dx = (e.clientX - d.x0) / k(), dy = (e.clientY - d.y0) / k();
     if (d.kind === 'move') {
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
+      if (lockedSel(d.told)) { d.told = true; return; }
       d.moved = true;
       let mx = dx, my = dy, gx = null, gy = null;
       if (!e.altKey && sel) {
@@ -3317,7 +3322,7 @@
   /** Lines objects up: with each other when several are selected, with the page when one is
    * (or with the page or its margins, whichever "Line up with" says). */
   function alignSel(mode) {
-    if (!sel || !doc) return;
+    if (!sel || !doc || lockedSel()) return;
     commitEdit();
     let { x0, y0, x1, y1 } = alignBox();
     if (sel.shapes.length > 1 && alignTo === 'auto') {
@@ -3350,6 +3355,7 @@
       showNotes([wide ? 'Select two or more objects to space them out evenly.' : 'Select three or more objects to space them out evenly (hold Shift and click each one).'], 6000);
       return false;
     }
+    if (lockedSel()) return false;
     commitEdit();
     const k = axis === 'h' ? 'x' : 'y', d = axis === 'h' ? 'w' : 'h';
     const items = sel.shapes.map((s) => ({ s, b: aabb(s) })).sort((a, b) => (a.b[k] + a.b[d] / 2) - (b.b[k] + b.b[d] / 2));
@@ -3372,6 +3378,7 @@
     return true;
   }
   function flipSel(axis) {
+    if (lockedSel()) return;
     const key = axis === 'h' ? 'flip_h' : 'flip_v';
     editShapes((s) => { if (s[key]) delete s[key]; else s[key] = true; }, true);
   }
@@ -4183,6 +4190,10 @@
       if (one) add(ctxItem('Format painter', '', armPainter));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
+      sep();
+      if (one) add(ctxItem(shape.locked ? 'Unlock' : 'Lock in place', '', () => lockObject(shape, !shape.locked)));
+      if (one) add(ctxItem('Hide', '', () => { hideObject(shape, true); if (!objOpen()) showObjects(true); }));
+      add(ctxItem('Objects list', 'Alt+F10', () => showObjects(true)));
     } else {
       add(ctxItem('Paste', 'Ctrl+V', pasteButton));
       add(ctxItem('Select all', 'Ctrl+A', selectAll));
@@ -4613,7 +4624,7 @@
       for (const shape of pg.shapes) {
         const own = owners(shape);
         // master-page items are edited on the master page
-        const skip = !!shape.from_master !== !!masterMode;
+        const skip = !!shape.from_master !== !!masterMode || shape.hidden;
         for (const owner of own) {
           if (!skip) {
             owner.paras.forEach((para, p) => {
@@ -4844,6 +4855,101 @@
     if (!(v >= 0)) return;
     v = Math.min(v, 1600);
     format({ para: (p) => { p[key] = v; } });
+  }
+
+  // ---- objects list (0.3.72) ---------------------------------------------------------------
+  // A panel beside the pages (Home > Objects list, Alt+F10) with every object of the page, the
+  // front one first: click one to select it, also when it lies under another; the eye hides it
+  // (it isn't printed or exported either), the padlock locks it: it can't be moved, sized,
+  // turned or deleted until it is unlocked.
+  let objSig = '', objQueued = false;
+  const objOpen = () => !$('objpane').hidden;
+  /** The objects of the current page the list shows, the front one first. */
+  const objShapes = () => (doc && doc.pages[current] ? doc.pages[current].shapes.filter((s) => !!s.from_master === masterMode).reverse() : []);
+  function objName(s) {
+    let words = s.wordart ? s.wordart.text : s.kind === 'group' ? '' : textOfShape(s);
+    words = snippet(String(words || '').replace(/\t/g, ' '));
+    return words ? kindName(s) + ': ' + words : kindName(s);
+  }
+  function drawObjects() {
+    if (!objOpen() || objQueued) return;
+    objQueued = true;
+    requestAnimationFrame(() => { objQueued = false; fillObjects(); });
+  }
+  function fillObjects() {
+    if (!objOpen()) return;
+    const list = objShapes(), on = new Set(sel && sel.page === current ? sel.shapes : []);
+    const rows = list.map((s) => [s.seq, objName(s), !!s.hidden, !!s.locked, on.has(s)]);
+    const sig = JSON.stringify([current, masterMode, rows]);
+    $('objup').disabled = $('objdown').disabled = !on.size;
+    $('objall').disabled = !list.some((s) => s.hidden);
+    if (sig === objSig) return;
+    objSig = sig;
+    const ul = $('objlist');
+    // (the button that had the keyboard keeps it, though the list is made again)
+    const had = ul.contains(document.activeElement) ? [document.activeElement.closest('li').dataset.seq, document.activeElement.dataset.do] : null;
+    ul.textContent = '';
+    $('objnote').textContent = !list.length ? (masterMode ? 'Nothing on the master page.' : 'Nothing on this page yet.') : masterMode ? 'Items of the master page, front first.' : 'Front of the page at the top.';
+    list.forEach((s, i) => {
+      const li = mk('li', (rows[i][4] ? 'on' : '') + (s.hidden ? ' away' : ''));
+      li.dataset.seq = s.seq;
+      const name = mk('button', 'nm', rows[i][1]);
+      name.dataset.do = 'name';
+      name.title = s.hidden ? rows[i][1] + ' (hidden: click the eye to show it)' : rows[i][1];
+      if (rows[i][4]) name.setAttribute('aria-current', 'true');
+      const icon = (what, pressed, sym, label) => {
+        const b = mk('button', 'ic');
+        b.dataset.do = what;
+        b.innerHTML = `<svg class="i"><use href="#${sym}"/></svg>`;
+        b.setAttribute('aria-pressed', String(pressed));
+        b.title = label;
+        b.setAttribute('aria-label', label + ': ' + rows[i][1]);
+        return b;
+      };
+      li.append(name, icon('hide', !!s.hidden, s.hidden ? 'i-noeye' : 'i-eye', s.hidden ? 'Show' : 'Hide'), icon('lock', !!s.locked, s.locked ? 'i-lock' : 'i-unlock', s.locked ? 'Unlock' : 'Lock in place'));
+      ul.appendChild(li);
+    });
+    if (had) { const b = ul.querySelector(`li[data-seq="${had[0]}"] [data-do="${had[1]}"]`); if (b) b.focus({ preventScroll: true }); }
+    const cur = ul.querySelector('li.on');
+    if (cur) cur.scrollIntoView({ block: 'nearest' });
+  }
+  function showObjects(on) {
+    $('objpane').hidden = !on;
+    $('objbtn').setAttribute('aria-pressed', String(!!on));
+    $('objbtn').classList.toggle('on', !!on);
+    objSig = '';
+    fillObjects();
+    // (the page area changes size: a zoom that fits the window is worked out again)
+    if (doc && String(zoomMode).startsWith('fit')) relayout(true);
+    drawRulers();
+  }
+  /** Changes one object from the list (`fn`), as an undo step of its own. */
+  function changeObject(s, fn) {
+    commitEdit();
+    const page = current;
+    pushUndo(page);
+    fn(s);
+    rerender(page);
+    syncToolbar();
+    updateButtons();
+    showSel();
+  }
+  function hideObject(s, hide) {
+    if (hide && sel && sel.shapes.includes(s)) select(0, null);
+    changeObject(s, (o) => { if (hide) o.hidden = true; else delete o.hidden; });
+  }
+  function lockObject(s, lock) {
+    changeObject(s, (o) => { if (lock) o.locked = true; else delete o.locked; });
+  }
+  function showAllObjects() {
+    const list = objShapes().filter((s) => s.hidden);
+    if (list.length) changeObject(list, (l) => l.forEach((s) => { delete s.hidden; }));
+  }
+  /** Whether something selected is locked - and then says why nothing happens. */
+  function lockedSel(quietly) {
+    if (!sel || !sel.shapes.some((s) => s.locked)) return false;
+    if (!quietly) showNotes([sel.shapes.length > 1 ? 'Something you selected is locked. Right-click it and choose Unlock first.' : 'This is locked in place. Right-click it and choose Unlock first.'], 5000);
+    return true;
   }
 
   // ---- text styles (0.3.65) ----------------------------------------------------------------
@@ -5144,6 +5250,7 @@
     }
   }
   function updateButtons() {
+    drawObjects();
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
@@ -5323,6 +5430,7 @@
     for (const c of list) {
       if (masterMode) c.from_master = true;
       else delete c.from_master;
+      delete c.locked; // (a copy can be moved to its place)
     }
     if (masterMode) {
       // master items sit under the page's own items
@@ -5333,7 +5441,7 @@
   }
 
   function removeSelected() {
-    if (!sel) return;
+    if (!sel || lockedSel()) return;
     commitEdit();
     const page = sel.page;
     pushUndo(page);
@@ -5461,7 +5569,7 @@
   }
 
   function groupSel() {
-    if (!sel || sel.shapes.length < 2) return;
+    if (!sel || sel.shapes.length < 2 || lockedSel()) return;
     commitEdit();
     const page = sel.page, list = doc.pages[page].shapes;
     pushUndo(page);
@@ -5522,7 +5630,7 @@
   }
 
   function nudge(dx, dy) {
-    if (!sel) return;
+    if (!sel || lockedSel()) return;
     commitEdit();
     pushUndo(sel.page);
     for (const sh of sel.shapes) {
@@ -5536,6 +5644,7 @@
   /** Exact position / size from the ribbon (points). */
   function setGeom(key, v) {
     if (!sel || v == null || !isFinite(v)) return;
+    if (lockedSel()) { syncToolbar(); return; }
     v = Math.max(-14400, Math.min(14400, v)); // (200 inches either way)
     commitEdit();
     const page = sel.page;
@@ -5561,9 +5670,11 @@
   }
   function setRotation(v) {
     if (v == null || !isFinite(v)) return;
+    if (lockedSel()) { syncToolbar(); return; }
     editShapes((s) => setRot(s, v), true);
   }
   function rotateBy(d) {
+    if (lockedSel()) return;
     editShapes((s) => setRot(s, (s.rotation || 0) + d), true);
   }
   function setFill(color) {
@@ -7029,6 +7140,7 @@
       }
       const walk = (list, top) => {
         for (const sh of list) {
+          if (sh.hidden) continue; // (not printed)
           if (sh.children) walk(sh.children, false);
           // off the page: text cut off at the edge, or an object mostly hanging off it (a background
           // or a banner running a little past the edge is how designs bleed to the edge: fine)
@@ -8005,6 +8117,23 @@
   on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
   on('addqr', qrCommand);
+  on('objbtn', () => showObjects(!objOpen()));
+  on('objclose', () => { showObjects(false); view.focus(); });
+  on('objup', () => stepStack(true));
+  on('objdown', () => stepStack(false));
+  on('objall', showAllObjects);
+  $('objlist').addEventListener('click', (e) => {
+    const b = e.target.closest('button'), li = b && b.closest('li');
+    const s = li && objShapes().find((x) => String(x.seq) === li.dataset.seq);
+    if (!s || busy) return;
+    if (b.dataset.do === 'hide') hideObject(s, !s.hidden);
+    else if (b.dataset.do === 'lock') lockObject(s, !s.locked);
+    else if (!s.hidden) {
+      select(current, s, e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'add' : undefined);
+      const el = shapeEl(current, s);
+      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  });
   on('qrok', () => answerQr('add'));
   on('qrcancel', () => answerQr('cancel'));
   on('tplsavebtn', saveTemplate);
@@ -8354,7 +8483,7 @@
     // go of an object, the next Tab leaves the page area as usual.
     if (e.key === 'Tab' && !ctrl && !e.altKey && doc && (t === view || t === document.body) && !(tabOut && !sel)) {
       const page = sel ? sel.page : current;
-      const list = (doc.pages[page] ? doc.pages[page].shapes : []).filter((s) => (masterMode ? s.from_master : !s.from_master));
+      const list = (doc.pages[page] ? doc.pages[page].shapes : []).filter(inMode);
       if (list.length) {
         e.preventDefault();
         const i = sel ? list.indexOf(sel.shape) : -1;
@@ -8367,6 +8496,7 @@
       }
     }
     if (e.key === 'Tab') tabOut = false;
+    if (e.key === 'F10' && e.altKey && !ctrl) { e.preventDefault(); if (doc) showObjects(!objOpen()); return; }
     const arrow = e.key.startsWith('Arrow');
     const adx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const ady = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
@@ -8495,6 +8625,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,

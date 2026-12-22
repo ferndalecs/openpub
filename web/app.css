@@ -292,6 +292,27 @@ body:not(.has-doc) #status { visibility: hidden; }
 body.master-mode .sheet { box-shadow: 0 0 0 3px var(--master), 0 2px 10px rgba(0,0,0,.35); }
 body.master-mode .sheet .op-own { opacity: .16; filter: grayscale(1); }
 
+/* ---- objects list (0.3.72) ------------------------------------------------------------------ */
+#objpane { flex: none; width: 218px; display: flex; flex-direction: column; background: var(--ribbon); border-left: 1px solid var(--bar-line); min-height: 0; }
+#objpane[hidden] { display: none; }
+.objhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 2px 12px; }
+.objhead h2 { margin: 0; font-size: 14px; }
+#objpane button { font: inherit; color: inherit; border: 1px solid transparent; border-radius: 4px; background: none; cursor: pointer; }
+#objpane button:hover:not(:disabled) { background: var(--hover); }
+#objpane button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+#objpane button:disabled { opacity: .45; cursor: default; }
+#objclose { width: 26px; height: 26px; }
+#objnote { margin: 0; padding: 0 12px 6px; font-size: 11.5px; color: var(--muted); }
+#objlist { list-style: none; margin: 0; padding: 0 4px; flex: 1; overflow: auto; }
+#objlist li { display: flex; align-items: center; border-radius: 5px; }
+#objlist li.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+#objlist .nm { flex: 1; min-width: 0; text-align: left; height: 30px; padding: 0 4px 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#objlist li.away .nm { color: var(--muted); font-style: italic; }
+#objlist .ic { flex: none; width: 27px; height: 27px; padding: 0; opacity: .4; }
+#objlist .ic[aria-pressed=true], #objlist li:hover .ic, #objlist .ic:focus-visible { opacity: 1; }
+.objfoot { display: flex; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--bar-line); }
+#objpane .objfoot button { flex: 1; height: 28px; font-size: 12px; border-color: var(--bar-line); background: #fff; white-space: nowrap; padding: 0 4px; }
+
 /* ---- page list ------------------------------------------------------------------------------ */
 main { flex: 1; display: flex; min-height: 0; }
 /* the page area with its rulers (as in Publisher) along the top and left */
@@ -333,6 +354,10 @@ body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vru
 
 .selbox { position: absolute; border: 1.5px solid var(--sel); pointer-events: none; z-index: 5; }
 .selbox.editing { border-style: dashed; }
+/* a locked object: no handles to drag, and a padlock */
+.selbox.locked .h, .selbox.locked .stem { display: none; }
+.selbox.locked { border-style: dotted; }
+.selbox.locked::after { content: "\1F512"; position: absolute; right: -9px; top: -11px; font: 12px "Segoe UI Emoji", sans-serif; background: #fff; border-radius: 8px; padding: 1px 2px; }
 /* the edges of the object under the pointer (Publisher shows them the same way) */
 .hoverbox { position: absolute; border: 1px solid rgba(26,115,232,.55); pointer-events: none; z-index: 4; }
 .hoverbox.master { border-color: var(--master); }
@@ -515,7 +540,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #notes, #ask, #linkask, #qrask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #objpane, #notes, #ask, #linkask, #qrask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }
