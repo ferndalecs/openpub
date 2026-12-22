@@ -37,6 +37,7 @@ const APP_JS: &str = include_str!("../../web/app.js");
 const PASTE_JS: &str = include_str!("../../web/paste.js");
 const DESIGNS_JS: &str = include_str!("../../web/designs.js");
 const MERGE_JS: &str = include_str!("../../web/merge.js");
+const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
 const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
 /// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
 /// under File > Options: they ask to be passed on with the program.
@@ -289,6 +290,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "paste.js" => respond(js, PASTE_JS.as_bytes().into(), false),
         "designs.js" => respond(js, DESIGNS_JS.as_bytes().into(), false),
         "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
+        "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
         "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),
         "render.js" => respond(js, openpub_core::export::RENDER_JS.as_bytes().into(), false),
         "hyphen.js" => respond(js, openpub_core::export::HYPHEN_JS.as_bytes().into(), false),
@@ -303,6 +305,12 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "templates.json" => respond("application/json; charset=utf-8", templates::json().into_bytes().into(), false),
         "recent.json" => respond("application/json; charset=utf-8", recent::json().into_bytes().into(), false),
         // the fonts installed on this computer, for the font list
+        // (how tall the lines of a font are, for one the publication hasn't used yet: its name in hex)
+        p if p.starts_with("fontinfo/") => {
+            let name: Option<Vec<u8>> = p[9..].as_bytes().chunks(2).take(200).map(|c| std::str::from_utf8(c).ok().and_then(|c| u8::from_str_radix(c, 16).ok())).collect();
+            let m = name.and_then(|n| String::from_utf8(n).ok()).and_then(|n| openpub_core::fonts::metrics(&n));
+            respond("application/json; charset=utf-8", serde_json::to_string(&m).unwrap_or_else(|_| "null".into()).into_bytes().into(), false)
+        }
         "fonts.json" => respond("application/json; charset=utf-8", serde_json::to_string(openpub_core::fonts::families()).unwrap_or_else(|_| "[]".into()).into_bytes().into(), false),
         "windows.json" if cfg!(debug_assertions) => respond("application/json; charset=utf-8", testaid::windows_json().into_bytes().into(), false),
         "state.json" if cfg!(debug_assertions) => {
@@ -402,6 +410,10 @@ fn is_opub(path: &Path) -> bool {
 
 /// Reads a `.pub` or `.opub` file: the document as JSON for the page, and its pictures.
 fn load(path: &Path) -> Result<(String, Vec<Image>), String> {
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ["docx", "docm", "dotx", "doc", "rtf", "odt", "txt"].contains(&kind.as_str()) {
+        return Err("This isn't a publication. To use the text of a Word document, open or start a publication and choose Insert > Word file.".into());
+    }
     let doc = if is_opub(path) { opub::read(path)? } else { openpub_core::pubfile::load(path)? };
     // (one of the school's templates is an untitled copy: its name, and no path; so are the
     // copies made by a mail merge)

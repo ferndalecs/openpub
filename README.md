@@ -211,6 +211,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Text from a Word file** (0.3.81): Insert > *Word file*, as Publisher's Insert File. The text of
+    a `.docx` (or a `.txt`) goes where the cursor is, at the end of the selected text box or into
+    a new box, as one step for Undo. Kept: fonts, sizes, colours, highlighting, headings, lists
+    and their numbers, alignment, spacing, tab stops, links, the text of footnotes and text
+    boxes. A table comes as lines with tabs, and pictures are left out; OpenPub says so when
+    there were any. Text too long for its box can go on in linked boxes on as many new pages as
+    it needs. The file is read in the page (`web/wordfile.js`, no library): nothing in it is run
+    or fetched. Older `.doc`, `.rtf` and `.odt` files have to be saved as `.docx` first.
   * **Mail merge** (0.3.80): the *Mailings* tab. *Choose list* takes a list of people pasted from
     Excel (headings in the first row) or a CSV file; *Insert field* puts a column's word in the
     text; *Preview* steps through the people; *Make copies* makes a copy of the publication for

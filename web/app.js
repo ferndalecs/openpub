@@ -2564,7 +2564,7 @@
       if (['.', ')', '()', ':', ''].includes(b.separator)) o.bullet.separator = b.separator;
     }
     if (Array.isArray(p.tabs)) {
-      o.tabs = p.tabs.slice(0, 50).filter((t) => t && typeof t === 'object').map((t) => ({ pos: numIn(t.pos, 0, 14400, 0), align: ['left', 'center', 'right', 'decimal'].includes(t.align) ? t.align : 'left' }));
+      o.tabs = p.tabs.slice(0, 50).filter((t) => t && typeof t === 'object').map((t) => ({ pos: numIn(t.pos, 0, 14400, 0), align: ['left', 'center', 'right', 'decimal'].includes(t.align) ? t.align : 'left', ...(typeof t.leader === 'string' && /^[.\-_\u00b7]$/.test(t.leader) ? { leader: t.leader } : {}) }));
       if (!o.tabs.length) delete o.tabs;
     }
     o.runs = p.runs.slice(0, 5000).map(safeRun).filter(Boolean);
@@ -2693,6 +2693,162 @@
     if (!editing) return false;
     insertPiece(plain);
     return true;
+  }
+
+  // ---- text from a file (0.3.81) ---------------------------------------------------------------
+  // Insert > Word file, as Publisher's Insert File: the text of a Word document (web/wordfile.js
+  // reads it) or a text file goes where the cursor is, at the end of the selected text box, or
+  // into a new box. Text too long for its box can go on in linked boxes on new pages.
+  const MAX_FLOW = 100;
+  const fileAskOpen = () => !$('flowask').hidden;
+  let fileMark = null; // where the cursor was when the file was asked for
+  let flowFrom = null; // the box whose text is waiting for an answer: { page, shape }
+  /** What read() gave as paragraphs, checked like pasted ones; `room` is the width of a line. */
+  function fileParas(got, base, para, room) {
+    if (got.text) {
+      const r = Object.assign({}, DEFAULT_RUN, base);
+      for (const k of ['object', 'field', 'link', 'inline']) delete r[k];
+      return got.text.map((t) => Object.assign({}, DEFAULT_PARA, styleOf(para || {}), { runs: [safeRun(Object.assign({}, r, { text: t }))] }));
+    }
+    return got.paras.map((p) => {
+      // (a table wider than the box: its columns are drawn in)
+      const fit = p.wide > room && room > 0 ? room / p.wide : 1;
+      const o = safePara(Object.assign({}, p, { tabs: p.tabs && p.tabs.map((t) => Object.assign({}, t, { pos: t.pos * fit, leader: { dot: '.', hyphen: '-', underscore: '_', heavy: '_', middleDot: '\u00b7' }[t.leader] })) }));
+      if (p.style && styleNames().includes(p.style)) o.style = p.style;
+      return o;
+    });
+  }
+  const lineRoom = (sh) => { const t = sh.text, m = (t && t.margins) || [0, 0, 0, 0], n = Math.max(1, (t && t.columns) || 1); return (sh.w - m[0] - m[2] - (n - 1) * ((t && t.column_gap) || 0)) / n; };
+  const takesFile = (sh) => !!sh && !!sh.text && (sh.kind === 'text' || sh.kind === 'shape') && !sh.wordart;
+  /** Puts the text of a file (from OpenPubWord.read) on the page. Says whether it did. */
+  function putFile(got, name) {
+    if (!doc || busy) return false;
+    if (got.error) { showNotes([got.error], 0, true); return false; }
+    if (masterMode) { showNotes(['Text from a file goes on a page, not on the master page. Choose Close master page first.'], 8000); return false; }
+    if (!(got.text || got.paras).some((p) => (typeof p === 'string' ? p : p.runs.map((r) => r.text).join('')).trim())) {
+      showNotes([got.pictures ? 'There is no text in that document, only pictures. Add pictures with Insert > Picture.' : 'There is no text in that file.'], 8000);
+      return false;
+    }
+    // where: the cursor, or the end of the selected box, or a new box
+    let place = null, own = false;
+    if (editing) {
+      const at = caretNow(), linked = !!editing.owner._commit, shape = editing.shape, page = editing.page;
+      const mark = linked ? null : editMark();
+      commitEdit();
+      const sh = mark ? doc.pages[mark.page].shapes[mark.i] : shape;
+      const owner = mark ? sh && owners(sh)[mark.n] : liveOwner(page, shape, { _commit: true });
+      if (at && owner && owner.paras) place = { page, shape: sh, owner, a: at.a, b: at.b, linked };
+    } else if (sel && sel.shapes.length === 1 && takesFile(sel.shape) && !lockedSel()) {
+      const chain = chainOf(sel.shape), owner = (chain ? chain[0].shape : sel.shape).text, end = { p: owner.paras.length - 1, o: 1e9 };
+      place = { page: sel.page, shape: sel.shape, owner, a: end, b: end, after: !emptyText(owner), whole: !!chain };
+      if (!place.after) place.a = { p: 0, o: 0 };
+    }
+    commitEdit();
+    if (!place) {
+      own = true;
+      const L = layoutOf(current), w = doc.width - L.left - L.right, h = doc.height - L.top - L.bottom;
+      const bare = !doc.pages[current].shapes.some((s) => !s.from_master && !s.hidden);
+      const p = bare ? { x: L.left, y: L.top } : visibleSpot(Math.min(w, 300), Math.min(h, 200));
+      const shape = { kind: 'text', shape_type: 202, seq: nextSeq++, x: p.x, y: p.y, w: bare ? w : Math.min(w, 300), h: Math.max(36, bare ? h : doc.height - L.bottom - p.y), text: newTextBody() };
+      pushUndo(current);
+      insertShapes(current, [shape]);
+      place = { page: current, shape, owner: shape.text, a: { p: 0, o: 0 }, b: { p: 0, o: 0 } };
+    } else pushUndo(place.linked || place.whole ? null : place.page);
+    const { page, shape, owner } = place;
+    let add = fileParas(got, runAt(owner, place.a), owner.paras[Math.min(place.a.p, owner.paras.length - 1)], shape.text ? lineRoom(shape) : 0);
+    if (place.after) add = [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({}, runAt(owner, place.a) || DEFAULT_RUN, { text: '' })] }), ...add];
+    insertParas(owner, place.a, place.b, add);
+    if (place.linked) commitViews([owner]);
+    const pages = storyPagesOf([shape]) || [page];
+    for (const i of pages) if (i !== page) redraw(i);
+    rerender(page);
+    if (own) {
+      // (a new box is no taller than its text)
+      const end = overflowing(page, shape) ? null : textBottom(page, shape);
+      if (end != null) { shape.h = Math.min(shape.h, Math.max(18, Math.ceil(end + shape.text.margins[3] + 2))); rerender(page); }
+    }
+    goToIfHidden(page);
+    select(page, shape);
+    updateButtons();
+    syncToolbar();
+    const say = [`The text of ${name ? '\u201c' + name + '\u201d' : 'the file'} is in.`];
+    if (got.pictures) say.push(`${got.pictures === 1 ? 'A picture in it was' : got.pictures + ' pictures in it were'} left out: copy a picture in Word and paste it on the page.`);
+    if (got.tables) say.push(`${got.tables === 1 ? 'A table in it came' : got.tables + ' tables in it came'} as lines with tabs. For one with borders, use Insert > Table.`);
+    if (got.more) say.push('Only the first part is in: the document is very long.');
+    showNotes(say, say.length > 1 ? 0 : 5000);
+    // too long for its box (or the last of its linked boxes)?
+    const chain = chainOf(shape), last = chain ? chain[chain.length - 1] : { page, shape };
+    if (linkable(last.shape) && !last.shape.text.fit && doc.pages[last.page].shapes.includes(last.shape) && spills(last)) {
+      flowFrom = last;
+      $('flowask').hidden = false;
+      $('flowyes').focus();
+    }
+    return true;
+  }
+  /** Whether the text runs over the end of a box (drawn or not: its page may be far from view). */
+  function spills(f) {
+    const s = sheets[f.page];
+    if (s && (!s.rendered || !shapeEl(f.page, f.shape))) renderSheet(s, true);
+    return overflowing(f.page, f.shape);
+  }
+  function answerFlow(yes) {
+    if (!fileAskOpen()) return;
+    $('flowask').hidden = true;
+    const f = flowFrom;
+    flowFrom = null;
+    view.focus();
+    if (yes && f) flowOnPages(f);
+    else showNotes(["The rest of the text is kept, but doesn't show: the box has a red mark. Make the box bigger, or carry the text on with Text Box > Link to text box."], 9000);
+  }
+  /** Carries the text of a box on into linked boxes on new pages, as many as it needs. */
+  function flowOnPages(from) {
+    commitEdit();
+    pushUndo(null);
+    const src = from.shape.text;
+    let chain = chainOf(from.shape);
+    if (!chain && (!src.story || countStory(src.story) > 1)) src.story = freshStory();
+    let n = chain ? Math.max(...chain.map((c) => c.shape.text.chain || 0)) : (src.chain = 1);
+    let at = from.page;
+    const box = () => {
+      at++;
+      doc.pages.splice(at, 0, pageAfter(at - 1));
+      const L = layoutOf(at);
+      const text = Object.assign({}, src, { story: src.story, chain: ++n, paras: [], valign: 'top' });
+      for (const k of ['fit', 'wrap_with']) delete text[k];
+      const shape = { kind: 'text', shape_type: 202, seq: nextSeq++, x: L.left, y: L.top, w: doc.width - L.left - L.right, h: doc.height - L.top - L.bottom, text };
+      doc.pages[at].shapes.push(shape);
+      return { shape, page: at };
+    };
+    // (the first new box makes the two a chain; then only as many more as are needed)
+    const first = box();
+    OpenPub.flowOn(doc, src.story, () => (at - from.page < MAX_FLOW ? box() : null));
+    const made = at - from.page;
+    afterPages(first.page);
+    select(first.page, first.shape);
+    const over = made >= MAX_FLOW && spills({ page: at, shape: doc.pages[at].shapes[doc.pages[at].shapes.length - 1] });
+    showNotes([`${made} page${made === 1 ? ' was' : 's were'} added for the rest of the text. Undo takes ${made === 1 ? 'it' : 'them'} out again.`, ...(over ? ['There is still more text than that: put the rest in another publication.'] : [])], 8000);
+    return made;
+  }
+  function flowKey(e) {
+    const btns = ['flowyes', 'flowno'].map($);
+    if (e.key === 'Escape') { e.preventDefault(); answerFlow(false); }
+    else if (e.key === 'Tab' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); btns[document.activeElement === btns[0] ? 1 : 0].focus(); }
+    else if (e.key !== 'Enter' && e.key !== ' ') e.preventDefault();
+  }
+  /** A file was chosen: reads it and puts its text in. */
+  async function insertFile(file) {
+    if (!file || !doc) return false;
+    const was = doc, mark = fileMark;
+    fileMark = null;
+    const got = await OpenPubWord.read(file);
+    if (got.paras) {
+      const fonts = [...new Set(got.paras.flatMap((p) => p.runs.map((r) => r.font)))].filter(Boolean);
+      await Promise.all([OpenPub.prepareFonts(null, fonts), meetFonts(fonts)]);
+    }
+    if (doc !== was) return false; // (another publication was opened meanwhile)
+    // (choosing the file can end the typing: back to where the cursor was)
+    if (mark && !editing && !got.error && !masterMode) resumeEdit(mark);
+    return putFile(got, String(file.name || '').slice(0, 80));
   }
 
   // ---- Undo while typing ---------------------------------------------------------------------
@@ -4089,6 +4245,21 @@
     }
     return systemFonts;
   }
+  /** Learns how tall the lines of fonts are that this publication hasn't used yet, so that text in
+   * them is laid out now as it will be when the publication is opened again. Says whether any were new. */
+  async function meetFonts(names) {
+    const d = doc;
+    if (!d) return false;
+    if (!d.fonts) d.fonts = {};
+    let any = false;
+    await Promise.all([...new Set(names)].filter((n) => typeof n === 'string' && n && n.length <= 64 && !(n in d.fonts)).slice(0, 60).map(async (n) => {
+      try {
+        const m = await (await fetch('fontinfo/' + [...new TextEncoder().encode(n)].map((b) => b.toString(16).padStart(2, '0')).join(''))).json();
+        if (m && typeof m.ascent === 'number') { d.fonts[n] = m; any = true; }
+      } catch (e) { /* (an estimate is used instead) */ }
+    }));
+    return any && d === doc;
+  }
   /** The fonts the publication uses. */
   function docFonts() {
     const names = new Set();
@@ -4177,8 +4348,8 @@
     if (input.id === 'wafont') setWordArt({ font: v });
     else format({ font: v });
     // a font CSS only finds by its full name: drawn again once it is ready (render.js prepareFonts)
-    OpenPub.prepareFonts(null, [v]).then((added) => {
-      if (added.length && doc) for (let i = 0; i < doc.pages.length; i++) redraw(i);
+    Promise.all([OpenPub.prepareFonts(null, [v]), meetFonts([v])]).then(([added, met]) => {
+      if ((added.length || (met && !editing)) && doc) for (let i = 0; i < doc.pages.length; i++) redraw(i);
     });
   }
   function choosePick(value) {
@@ -7128,16 +7299,20 @@
     goTo(to);
     updateButtons();
   }
+  /** A new empty page to go after page `i`, with its master page. */
+  function pageAfter(i) {
+    const cur = doc.pages[i];
+    const master = cur ? clone(cur.shapes.filter((s) => s.from_master)) : [];
+    const page = { name: '', number: 0, master: masterOf(i), shapes: master };
+    // (after a first page that is different, a new page is like the ones that follow)
+    const next = i === 0 && firstIsDifferent() ? doc.pages[1] : null;
+    if (next) { page.master = next.master; page.shapes = clone(next.shapes.filter((s) => s.from_master)); }
+    return page;
+  }
   function addPage() {
     commitEdit();
     pushUndo(null);
-    const cur = doc.pages[current];
-    const master = cur ? clone(cur.shapes.filter((s) => s.from_master)) : [];
-    const page = { name: '', number: 0, master: masterOf(current), shapes: master };
-    // (after a first page that is different, a new page is like the ones that follow)
-    const next = current === 0 && firstIsDifferent() ? doc.pages[1] : null;
-    if (next) { page.master = next.master; page.shapes = clone(next.shapes.filter((s) => s.from_master)); }
-    doc.pages.splice(current + 1, 0, page);
+    doc.pages.splice(current + 1, 0, pageAfter(current));
     afterPages(current + 1);
   }
   function duplicatePage() {
@@ -9096,6 +9271,18 @@
     $('listtext').value = OpenPubMerge.decode(new Uint8Array(await f.arrayBuffer()));
     sayList();
   });
+  on('addfile', () => {
+    if (!doc || busy) return;
+    fileMark = editMark();
+    $('filepick').click();
+  });
+  $('filepick').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    insertFile(f);
+  });
+  on('flowyes', () => answerFlow(true));
+  on('flowno', () => answerFlow(false));
   on('mailprev', () => showPerson(mail.at == null ? 0 : null));
   on('mailback', () => showPerson(Math.max(0, (mail.at || 0) - 1)));
   on('mailnext', () => showPerson(Math.min(mail.list.rows.length - 1, (mail.at || 0) + 1)));
@@ -9442,6 +9629,7 @@
     if (linkAskOpen()) { linkKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
     if (listAskOpen()) { listKey(e); return; }
+    if (fileAskOpen()) { flowKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
@@ -9574,7 +9762,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || listAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     drag: (v) => {
@@ -9662,7 +9850,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, insertFile, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

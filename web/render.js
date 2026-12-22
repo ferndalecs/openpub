@@ -3319,6 +3319,59 @@
     liveViews = [];
   }
 
+  /** Lays a story out from `from` in one frame, off screen: where the frame is full, or null when
+   * the rest of the story fits. */
+  function fillPoint(doc, page, shape, story, from, base, host) {
+    const body = Object.assign({}, shape.text, { paras: sliceStory(story, from, null), valign: 'top' });
+    // (laid out unscaled, off the page)
+    const tctx = Object.assign({}, base, { tabs: [], after: [], wrapFlows: [], editable: false, wraps: computeWraps(doc.pages[page]), pxPerPt: () => 96 / 72 });
+    const frame = el('div');
+    frame.style.cssText = `position:absolute;left:0;top:0;width:${pt(shape.w)};height:${pt(shape.h)}`;
+    const geo = geometryOf(shape);
+    const made = renderTextBody(body, tctx, shape, geo.text);
+    const box = made.classList.contains('op-turn') ? made.firstElementChild : made;
+    frame.appendChild(made);
+    host.appendChild(frame);
+    layoutTabs(tctx);
+    snapWraps(tctx.wrapFlows, 96 / 72);
+    const cut = overflowPoint(box);
+    frame.remove();
+    return cut ? { p: from.p + cut.p, o: cut.p === 0 ? from.o + cut.o : cut.o } : null;
+  }
+
+  /** How many more boxes a story needs after its last one (0.3.81): `next()` makes and links the
+   * next box, on a page of its own, and gives { shape, page } - or null to stop. */
+  function flowOn(doc, story, next) {
+    const frames = storyChains(doc).get(story);
+    if (!frames) return 0;
+    FONTS = doc.fonts || {};
+    const base = contextOf(doc, frames[0].page, null, 1), text = frames[0].shape.text.paras;
+    base.storyFrames = storyChains(doc);
+    base.pageTextOf = (i) => pageText(doc, doc.pages[i] ? doc.pages[i].number : i + 1);
+    const host = el('div', 'op-page');
+    host.style.cssText = 'position:absolute;left:-20000px;top:0;visibility:hidden;width:0;height:0;overflow:visible';
+    document.body.appendChild(host);
+    let n = 0;
+    try {
+      let from = { p: 0, o: 0 }, list = frames.slice();
+      while (list.length) {
+        const f = list.shift(), to = fillPoint(doc, f.page, f.shape, text, from, base, host);
+        if (!to) break;
+        // (a box too small for even one line would go on for ever)
+        if (!list.length && to.p === from.p && to.o === from.o && n) break;
+        from = to;
+        if (list.length) continue;
+        const more = next();
+        if (!more) break;
+        n++;
+        list = [more];
+      }
+    } finally {
+      host.remove();
+    }
+    return n;
+  }
+
   /** For each chained frame on page `index`: a stand-in text body showing its part of the story.
    * Writing its `paras` (the editor does) puts the text back into the story. */
   function chainViews(doc, index, base) {
@@ -3339,22 +3392,7 @@
         for (let k = 0; k < frames.length; k++) {
           const { shape, page } = frames[k];
           if (k === frames.length - 1) { ranges.push([from, null]); break; }
-          // lay this frame's share out off screen to see where it fills up
-          const body = Object.assign({}, shape.text, { paras: sliceStory(story, from, null), valign: 'top' });
-          // (laid out unscaled, off the page)
-          const tctx = Object.assign({}, base, { tabs: [], after: [], wrapFlows: [], editable: false, wraps: computeWraps(doc.pages[page]), pxPerPt: () => 96 / 72 });
-          const frame = el('div');
-          frame.style.cssText = `position:absolute;left:0;top:0;width:${pt(shape.w)};height:${pt(shape.h)}`;
-          const geo = geometryOf(shape);
-          const made = renderTextBody(body, tctx, shape, geo.text);
-          const box = made.classList.contains('op-turn') ? made.firstElementChild : made;
-          frame.appendChild(made);
-          host.appendChild(frame);
-          layoutTabs(tctx);
-          snapWraps(tctx.wrapFlows, 96 / 72);
-          const cut = overflowPoint(box);
-          frame.remove();
-          const to = cut ? { p: from.p + cut.p, o: cut.p === 0 ? from.o + cut.o : cut.o } : { p: story.length, o: 0 };
+          const to = fillPoint(doc, page, shape, story, from, base, host) || { p: story.length, o: 0 };
           ranges.push([from, to]);
           from = to;
         }
@@ -3477,6 +3515,23 @@
     return out;
   }
 
+  /** What drawing a page needs to know, and what it collects as it goes. */
+  function contextOf(doc, index, opts, scale) {
+    return {
+      imageUrl: (opts && opts.imageUrl) || ((i) => 'images/' + i),
+      // (the mask of a picture sent as a JPEG, or null)
+      imageMask: (opts && opts.imageMask) || null,
+      pageNumber: pageText(doc, doc.pages[index].number),
+      tabs: [],
+      after: [],
+      wrapFlows: [],
+      editable: !!(opts && opts.editable),
+      images: doc.images || [],
+      defaultTab: doc.default_tab > 1 ? doc.default_tab : 36,
+      pxPerPt: () => scale * 96 / 72,
+    };
+  }
+
   function renderPage(doc, index, opts) {
     ensureCss(document);
     const scale = (opts && opts.scale) || 1;
@@ -3490,19 +3545,7 @@
     pg.style.transformOrigin = '0 0';
     pg.style.transform = `scale(${scale})`;
     wrap.appendChild(pg);
-    const ctx = {
-      imageUrl: (opts && opts.imageUrl) || ((i) => 'images/' + i),
-      // (the mask of a picture sent as a JPEG, or null)
-      imageMask: (opts && opts.imageMask) || null,
-      pageNumber: pageText(doc, page.number),
-      tabs: [],
-      after: [],
-      wrapFlows: [],
-      editable: !!(opts && opts.editable),
-      images: doc.images || [],
-      defaultTab: doc.default_tab > 1 ? doc.default_tab : 36,
-      pxPerPt: () => scale * 96 / 72,
-    };
+    const ctx = contextOf(doc, index, opts, scale);
     IMAGE_URL = ctx.imageUrl;
     ctx.storyFrames = storyChains(doc);
     ctx.pageTextOf = (i) => pageText(doc, doc.pages[i] ? doc.pages[i].number : i + 1);
@@ -3549,5 +3592,5 @@
   /** The letters of a paragraph that are drawn as its drop cap ('' for none). */
   const dropText = (p) => { const c = dropCap(p); return c ? symbolText(c.text.map((r) => r.text).join(''), c.runs[0].font) : ''; };
 
-  window.OpenPub = { dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

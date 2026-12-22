@@ -36,6 +36,8 @@ body { display: flex; flex-direction: column; font: 13px/1.3 "Segoe UI", system-
 #prev, #next, #zoomin, #zoomout, #undo, #redo { font-size: 17px; line-height: 1; padding: 0 6px; }
 #pageno { width: 44px; text-align: center; padding: 0 4px; user-select: text; }
 #pagecount { color: var(--muted); }
+#pagebox { white-space: nowrap; flex: none; }
+#status .toggle { white-space: nowrap; flex: none; }
 .sep { width: 1px; height: 20px; background: var(--bar-line); margin: 0 4px; }
 .grow { flex: 1; }
 .toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; margin-left: 6px; }
@@ -491,8 +493,8 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 .askcheck { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
 #tplsave .askfield { display: inline-flex; margin-right: 10px; }
 #tplsave input { width: 260px; }
-#ask, #linkask, #qrask, #listask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
-#ask[hidden], #linkask[hidden], #qrask[hidden], #listask[hidden] { display: none; }
+#ask, #linkask, #qrask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+#ask[hidden], #linkask[hidden], #qrask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
 #listask .askbox { max-width: 640px; width: calc(100vw - 80px); }
 #listtext { display: block; width: 100%; height: 170px; box-sizing: border-box; margin: 0 0 8px; padding: 8px; font: 13px/1.45 Consolas, monospace; white-space: pre; border: 1px solid #8a8578; border-radius: 5px; color: var(--ink); background: #fff; resize: vertical; tab-size: 16; }
 #listsay { min-height: 20px; }
@@ -601,7 +603,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #listask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #listask, #flowask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }

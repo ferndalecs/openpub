@@ -50,6 +50,7 @@
     <symbol id="i-crop" viewBox="0 0 16 16"><path d="M4 1v11h11M1 4h11v11"/></symbol>
     <symbol id="i-nocrop" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="1" stroke-dasharray="2 1.6"/><path d="M5 5l6 6M11 5l-6 6"/></symbol>
     <symbol id="i-pic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><circle cx="5.5" cy="6" r="1.3"/><path d="M2 12l4-4 3 3 2-2 3.5 3.5"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M5.5 7.5h5M5.5 9.75h5M5.5 12h3"/></symbol>
     <symbol id="i-text" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="1"/><path d="M5 5h6M8 5v6.5"/></symbol>
     <symbol id="i-table" viewBox="0 0 16 16"><rect x="1.5" y="2" width="13" height="12" rx="1"/><path d="M1.5 6h13M1.5 10h13M6 2v12M10 2v12"/></symbol>
     <symbol id="i-rect" viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx=".5"/></symbol>
@@ -346,6 +347,8 @@
             <div class="r">
               <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
               <button id="addqr" class="ib" title="A QR code that a phone's camera opens as a web page"><span class="fa">▦</span>QR code</button>
+              <button id="addfile" class="ib" title="Put in the text of a Word document (.docx) or a text file: where the cursor is, in the selected text box, or in a new one"><svg class="i"><use href="#i-doc"/></svg>Word file</button>
+              <input id="filepick" type="file" accept=".docx,.docm,.dotx,.doc,.txt" hidden aria-label="Word document or text file">
             </div>
           </div>
         </div>
@@ -1132,6 +1135,7 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Use the text of a Word document</h3><p><b>Insert</b> &gt; <b>Word file</b>, then choose the document. The text goes where the cursor is, into the selected text box, or into a new one, with its fonts, colours, headings and lists. If there is more than fits, OpenPub offers to add pages. Pictures don't come with it: copy them in Word and paste them on the page.</p></div>
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
         <div><h3>Margins, columns and guides</h3><p><b>Page</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>
@@ -1223,6 +1227,16 @@
     <input id="listpick" type="file" accept=".csv,.txt" hidden aria-label="CSV file">
   </div>
 </div>
+<div id="flowask" hidden>
+  <div class="askbox" role="alertdialog" aria-modal="true" aria-labelledby="flowq" aria-describedby="flowd">
+    <h2 id="flowq">Add pages for the rest of the text?</h2>
+    <p id="flowd">The text is longer than its box. OpenPub can add as many pages as it needs, with linked text boxes that the text runs on through.</p>
+    <div class="askbtns">
+      <button id="flowyes" class="primary" title="Carry the text on into linked boxes on new pages (Enter)">Add pages</button>
+      <button id="flowno" title="Add nothing: the rest of the text is kept, but doesn't show (Esc)">Not now</button>
+    </div>
+  </div>
+</div>
 <div id="linkask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="linkq" aria-describedby="linkd">
     <h2 id="linkq">Link these words</h2>
@@ -1255,6 +1269,7 @@
 <script src="paste.js"></script>
 <script src="designs.js"></script>
 <script src="merge.js"></script>
+<script src="wordfile.js"></script>
 <script src="keytips.js"></script>
 <script src="app.js"></script>
 </body>
