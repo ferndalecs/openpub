@@ -16,6 +16,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import quiet  # noqa: E402,F401  (pubdump starts without a console window)
 from samples import samples  # noqa: E402
 
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # (names and words in Welsh)
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXE = ROOT / 'target' / 'debug' / 'pubdump.exe'
 STORE = ROOT / 'out' / 'modelsnap'

@@ -654,7 +654,8 @@ fn para_props(bs: &[Block]) -> ParaProps {
                     }
                 }
             }
-            (0x04, BVal::Int(v)) => p.align = Some(*v),
+            // (the low byte only, as for underlines: in a style the byte above it is left over)
+            (0x04, BVal::Int(v)) => p.align = Some(*v & 0xff),
             // the paragraph's style, where it isn't the first one (Cymru p56: "in Wales" has a
             // style with no space after; the first style has 6pt)
             (0x19, BVal::Int(v)) => p.style = Some(*v),
@@ -737,6 +738,8 @@ struct QuillData {
     paras: Vec<ParaProps>,
     para_blocks: Vec<Vec<Block>>,
     style_blocks: Vec<(Vec<Block>, Vec<Block>)>,
+    /// each style's name here, and whether the user made it (`style_names`)
+    style_names: Vec<Option<(String, bool)>>,
     /// story index -> index of the last character of each table cell
     tcd: HashMap<usize, Vec<usize>>,
     /// position in the text stream -> number of the inline object anchored there
@@ -862,6 +865,77 @@ fn hlink_address(b: &[u8]) -> Option<String> {
     crate::model::web_address(&address).map(str::to_string)
 }
 
+/// Publisher's name for one of its own text styles, by its number (Word's numbers, and more below
+/// -100). As Publisher gave them for every style of a publication (tools/makeprobe14.vbs), but
+/// the few marked, which are Word's. The four OpenPub has itself get its names.
+fn builtin_style(number: i32) -> Option<&'static str> {
+    Some(match number {
+        -63 => "Title",
+        -2 => "Heading",
+        -3 => "Subheading",
+        -35 => "Caption", // (Word's)
+        -4 => "Heading 3",
+        -5 => "Heading 4",
+        -6 => "Heading 5",
+        -7 => "Heading 6",
+        -8 => "Heading 7",
+        -9 => "Heading 8",  // (Word's)
+        -10 => "Heading 9", // (Word's)
+        -32 => "Header",    // (Word's)
+        -33 => "Footer",    // (Word's)
+        -75 => "Subtitle",  // (Word's)
+        -49 => "List Bullet",
+        -50 => "List Number", // (Word's)
+        -55 => "List Bullet 2",
+        -67 => "Body Text",
+        -81 => "Body Text 2",
+        -82 => "Body Text 3",
+        -106 => "Body Text 4",
+        -107 => "Body Text 5",
+        -102 => "Title 2",
+        -103 => "Title 3",
+        -104 => "Title 4",
+        -105 => "Title 5",
+        -108 => "Accent Text",
+        -109 => "Accent Text 2",
+        -110 => "Accent Text 3",
+        -111 => "Accent Text 4",
+        -112 => "Accent Text 5",
+        -113 => "Accent Text 6",
+        -114 => "Accent Text 7",
+        -115 => "Accent Text 8",
+        -116 => "Accent Text 9",
+        -117 => "Accent Text 10",
+        -118 => "Organization Name",
+        -119 => "Organization Name 2",
+        -120 => "Individual Name",
+        -121 => "Job Title",
+        -122 => "Address",
+        -123 => "Tagline",
+        _ => return None, // (-1 is Normal: text in no style)
+    })
+}
+
+/// The styles' names (STSH chunk 0): for each a name in UTF-16 with its length before it, then a
+/// number - 0 for a style the user made, which has the name; Publisher's own have only a number.
+fn style_names(d: &[u8], r: &QRef) -> Vec<Option<(String, bool)>> {
+    let d = &d[..(r.offset + r.len).min(d.len())];
+    table_entries(d, r)
+        .into_iter()
+        .map(|o| {
+            let n = u16_at(d, o)? as usize;
+            let number = i32_at(d, o + 2 + n * 2)?;
+            if number != 0 || n == 0 {
+                return builtin_style(number).map(|s| (s.to_string(), false));
+            }
+            let u: Vec<u16> = d.get(o + 2..o + 2 + n * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let name: String = String::from_utf16_lossy(&u).chars().filter(|c| !c.is_control()).take(40).collect();
+            let name = name.trim().to_string();
+            (!name.is_empty() && !name.starts_with("__")).then_some((name, true))
+        })
+        .collect()
+}
+
 /// Publisher's kinds of underline (the low byte of character property 0x1e) by the names
 /// Word gives them; a single line (1) has none. Measured with tools/makeprobe10.ps1.
 fn underline_name(kind: u8) -> Option<&'static str> {
@@ -958,6 +1032,8 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             style_blocks.push((rb, pb));
         }
     }
+
+    let style_names = refs.iter().find(|r| r.name == "STSH" && r.id == 0).map(|r| style_names(d, r)).unwrap_or_default();
 
     // per-char formatting over the whole text
     let base = text_ref.offset;
@@ -1071,7 +1147,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             }
         }
     }
-    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, cdate, dates, clink, links, other_links })
+    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
 }
 
 fn esc_text(chars: &[u16]) -> String {
@@ -1455,6 +1531,37 @@ mod link_tests {
         let mut long = hlink(0x103, &[le(0xffff_ffff)]);
         long.extend([0x41; 40]);
         assert_eq!(hlink_address(&long), None);
+    }
+
+    #[test]
+    fn style_names_are_read() {
+        // as Publisher stores them: Normal, Title, Heading 1, one of the user's, a number not known
+        let mut entries: Vec<Vec<u8>> = [-1i32, -63, -2].iter().map(|n| [vec![0, 0], n.to_le_bytes().to_vec()].concat()).collect();
+        for (name, n) in [("Dyfyniad \u{175}yl", 0i32), ("", -999), ("__proto__", 0)] {
+            let u: Vec<u16> = name.encode_utf16().collect();
+            entries.push([(u.len() as u16).to_le_bytes().to_vec(), u.iter().flat_map(|c| c.to_le_bytes()).collect(), n.to_le_bytes().to_vec()].concat());
+        }
+        let mut d = le(0);
+        d.extend(le(entries.len() as u32));
+        d.extend([0u8; 12]);
+        let mut at = entries.len() * 4;
+        for e in &entries {
+            d.extend(le(at as u32));
+            at += e.len();
+        }
+        d.extend(entries.concat());
+        let read = |d: &[u8]| style_names(d, &QRef { name: "STSH".into(), id: 0, offset: 0, len: d.len() });
+        let own = |s: &str, u: bool| Some((s.to_string(), u));
+        assert_eq!(read(&d), vec![None, own("Title", false), own("Heading", false), own("Dyfyniad \u{175}yl", true), None, None]);
+        // damaged: cut short anywhere, or with wild numbers - never a panic
+        for n in 0..d.len() {
+            let _ = read(&d[..n]);
+        }
+        let mut wild = d.clone();
+        for i in (0..wild.len()).step_by(5) {
+            wild[i] = 0xff;
+            let _ = read(&wild);
+        }
     }
 
     #[test]

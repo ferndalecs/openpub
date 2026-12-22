@@ -441,6 +441,35 @@ impl TextCtx<'_> {
         hex_color(c)
     }
 
+    /// The publication's named styles worth listing (0.3.78): those some text is in, and those
+    /// the user made. Publisher has 36 of its own in every file, most of them alike.
+    fn named_styles(&self) -> std::collections::BTreeMap<String, TextStyle> {
+        let q = self.q;
+        let used: HashSet<usize> = q.paras.iter().filter_map(|p| p.style.map(|n| n as usize)).filter(|n| *n > 0).collect();
+        let mut out = std::collections::BTreeMap::new();
+        for (n, name) in q.style_names.iter().enumerate() {
+            let Some((name, own)) = name else { continue };
+            if !(*own || used.contains(&n)) || out.contains_key(name) {
+                continue;
+            }
+            let (Some(r), Some(p)) = (q.style_runs.get(n), q.style_paras.get(n)) else { continue };
+            let para = make_para(p, self);
+            out.insert(
+                name.clone(),
+                TextStyle {
+                    font: Some(self.font(r.font)),
+                    size: Some(r.size.unwrap_or(10.0) as f64),
+                    bold: Some(r.bold.unwrap_or(false)),
+                    italic: Some(r.italic.unwrap_or(false)),
+                    color: Some(self.color(r.color)),
+                    align: Some(para.align),
+                    after: Some(para.after.clamp(0.0, 1600.0)),
+                },
+            );
+        }
+        out
+    }
+
     /// Paragraphs for the characters `a..b` of the text stream.
     fn paras(&self, a: usize, b: usize) -> Vec<Para> {
         let q = self.q;
@@ -463,6 +492,7 @@ impl TextCtx<'_> {
             let base_run = styled.map(|n| &q.style_runs[n]).unwrap_or(&base_run);
             let pp = raw.over(base_para);
             let mut para = make_para(&pp, self);
+            para.style = styled.and_then(|n| q.style_names.get(n).cloned().flatten()).map(|(name, _)| name);
             let mut k = i;
             while k <= mark {
                 let mut m = k;
@@ -1482,6 +1512,9 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         doc.pages.push(Page { name: "Page 1".into(), number: 1, shapes: Vec::new(), ..Default::default() });
     }
     doc.images = cv.images;
+    if let Some(t) = &cv.text {
+        doc.styles = t.named_styles();
+    }
     doc.losses = cv.losses;
     // links on words to another page: kept where the page is one of the publication's
     {
