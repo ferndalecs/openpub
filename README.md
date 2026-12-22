@@ -206,8 +206,12 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     document, Title, Heading and Subheading are Word's Title, Heading 1 and Heading 2, so
     Word's navigation pane, contents list and screen readers see them. A publication stores
     the styles it has changed (`styles` in `document.json`); an older OpenPub keeps the look
-    and drops the names. Not yet: styles read from Publisher files, and styles of your own
-    name.
+    and drops the names. **Styles with your own names** (0.3.77): *New style from this text* in
+    the same menu takes a name and makes a style of the look of the paragraph the cursor is in
+    (font, size, bold, italic, colour, alignment, space after). It is listed after the others,
+    updated the same way, can be deleted (its text keeps its look), and is a style of that name
+    in the Word document to edit. A style belongs to its publication. Not yet: styles read from
+    Publisher files, renaming one, and taking styles from another publication.
   * From Publisher files (0.3.57): **links** on words and on objects to web and e-mail
     addresses are kept (Ctrl+click opens one, after asking; they are real links in exported
     PDFs and Word documents); **tab stops** work as in Publisher - text after a tab to a right,

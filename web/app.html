@@ -220,6 +220,10 @@
               <div id="stylelist" role="listbox" aria-label="Text styles"></div>
               <button id="styleupdate" title="Make the style look like the text the cursor is in. All the text in that style changes with it.">Update the style to match this text</button>
               <button id="styleclear" title="The text keeps its look, but no longer follows a style">No style</button>
+              <button id="styledel" hidden title="Take this style out of the publication. Its text keeps its look.">Delete the style</button>
+              <label class="popfield stylenew" title="Make a style of your own from the look of the text the cursor is in">New style from this text <input id="stylename" type="text" maxlength="40" placeholder="Its name" autocomplete="off" spellcheck="false" aria-label="Name of the new style"></label>
+              <button id="styleadd" class="primary" title="Add the style to this publication's list, and give it to this text (Enter)">Add the style</button>
+              <p id="stylewhy" role="alert" hidden></p>
             </div>
           </div>
         </div>

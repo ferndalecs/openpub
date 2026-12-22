@@ -258,7 +258,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         ("_rels/.rels", root_rels.as_bytes()),
         ("word/document.xml", document.as_bytes()),
         ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
-        ("word/styles.xml", styles.as_bytes()),
+        ("word/styles.xml", styles.replace("</w:styles>", &(own_styles(doc) + "</w:styles>")).as_bytes()),
         ("word/settings.xml", settings.as_bytes()),
     ] {
         zw.start_file(name, deflate).map_err(err)?;
@@ -2481,6 +2481,26 @@ fn text_xml(text: &str, font: &str) -> String {
 /// Word's own style for one of OpenPub's (`Para::style`): its id in styles.xml. The Word
 /// styles carry no look of their own (the look is on the text): they make a heading a heading
 /// in Word's navigation pane, table of contents and for a screen reader.
+/// A style of the user's own (0.3.77) in Word: an id made from its name.
+fn own_style_id(name: &str) -> String {
+    let h = name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    format!("OpenPub{h:08X}")
+}
+/// The styles of the user's own as Word style definitions, under their names. (A comma in a
+/// name would mean two names to Word.) Like the others they carry no look of their own.
+fn own_styles(doc: &Document) -> String {
+    doc.styles
+        .keys()
+        .filter(|n| n.as_str() != "Body" && word_style(n).is_none())
+        .map(|n| {
+            format!(
+                "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{}\"><w:name w:val=\"{}\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/></w:style>",
+                own_style_id(n),
+                esc(&n.replace([',', ';'], " "))
+            )
+        })
+        .collect()
+}
 fn word_style(name: &str) -> Option<&'static str> {
     Some(match name {
         "Title" => "Title",
@@ -2493,7 +2513,8 @@ fn word_style(name: &str) -> Option<&'static str> {
 
 fn para_xml(p: &Para, mark: Option<&Run>, runs: &str, piece: usize, hide: bool, num: Option<u32>) -> String {
     let mut o = String::from("<w:p><w:pPr>");
-    if let Some(id) = p.style.as_deref().and_then(word_style) {
+    if let Some(name) = p.style.as_deref().filter(|n| *n != "Body" && !n.is_empty()) {
+        let id = word_style(name).map(str::to_string).unwrap_or_else(|| own_style_id(name));
         let _ = write!(o, "<w:pStyle w:val=\"{id}\"/>");
     }
     if let (Some(id), 0) = (num, piece) {

@@ -138,6 +138,8 @@ elif what == 'styles':
     check('a Heading is a "heading 1" paragraph in Word', by.get('Second line here') == 'Heading1', by)
     check('...a Title a Title, and text in no style has none', by.get('Another box more') == 'Title' and by.get('First line') is None, by)
     check('...and the styles are defined, headings with their level', all(f'w:styleId="{s}"' in styles for s in ('Title', 'Heading1', 'Heading2', 'Caption')) and '<w:outlineLvl w:val="0"/>' in styles)
+    own = re.search(r'<w:style w:type="paragraph" w:customStyle="1" w:styleId="(OpenPub[0-9A-F]{8})"><w:name w:val="Key &amp; word"/>', styles)
+    check('a style of the user\'s own is a Word style of that name', own is not None and by.get('My own words') == own.group(1), (own and own.group(1), by.get('My own words')))
     check('...the style comes first in the paragraph\'s settings, as Word requires', all('<w:pPr><w:pStyle' in p for p in paras if '<w:pStyle' in p))
 elif what == 'compat':
     # (tools/compattest.js) what was read from a Publisher file: links, kinds of underline, leaders

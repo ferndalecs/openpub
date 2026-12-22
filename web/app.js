@@ -5025,12 +5025,14 @@
     ['Body', { size: 11, bold: false, italic: false, after: 6 }],
     ['Caption', { size: 9, bold: false, italic: true, after: 2 }],
   ];
-  const styleNames = () => STYLES.map(([n]) => n);
+  const isOwnStyle = (n) => !!(doc && doc.styles && typeof doc.styles === 'object' && Object.prototype.hasOwnProperty.call(doc.styles, n) && doc.styles[n] && typeof doc.styles[n] === 'object' && !STYLES.some(([s]) => s === n));
+  /** OpenPub's styles, then the publication's own (0.3.77) in the order of the alphabet. */
+  const styleNames = () => STYLES.map(([n]) => n).concat(Object.keys((doc && doc.styles) || {}).filter(isOwnStyle).sort((a, b) => a.localeCompare(b)));
   /** A style's look: OpenPub's own, with what the publication changed - known things only. */
   function styleLook(name) {
     const own = STYLES.find(([n]) => n === name);
-    if (!own) return null;
-    const o = Object.assign({}, own[1]);
+    if (!own && !isOwnStyle(name)) return null;
+    const o = own ? Object.assign({}, own[1]) : {};
     const d = doc && doc.styles && typeof doc.styles === 'object' ? doc.styles[name] : null;
     if (d && typeof d === 'object') {
       if (typeof d.font === 'string' && d.font.trim() && d.font.length <= 64) o.font = d.font;
@@ -5064,6 +5066,49 @@
     for (const pg of doc.pages) for (const s of pg.shapes) for (const o of owners(s)) { out.push(o); inRuns(o); }
     return out;
   }
+  const lookOf = (st) => ({ font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0 });
+  /** What is wrong with a name for a new style ('' for nothing). */
+  function styleNameFault(name) {
+    if (!name) return 'Type a name for the style first.';
+    if (name.length > 40 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(name) || /^__/.test(name)) return 'That can\'t be the name of a style.';
+    const same = styleNames().find((n) => n.toLocaleLowerCase() === name.toLocaleLowerCase());
+    return same ? `There is already a style called ${same}.` : '';
+  }
+  /** A style of the user's own, from the look of the paragraph the cursor is in, which is given
+   * it; says what is wrong instead ('' when it was made). */
+  function addStyle(name) {
+    name = String(name == null ? '' : name).trim().replace(/\s+/g, ' ');
+    const fault = styleNameFault(name);
+    if (fault) return fault;
+    const st = currentStyle();
+    if (!doc || !st || !st.para) return 'Click in some text first: the style is made from its look.';
+    const look = lookOf(st);
+    commitEdit();
+    pushUndo();
+    if (!doc.styles || typeof doc.styles !== 'object') doc.styles = {};
+    doc.styles[name] = look;
+    const undos = undoStack.length;
+    applyStyle(name);
+    // (one step to undo: the style and the text given it)
+    undoStack.length = Math.min(undoStack.length, undos);
+    setDirty(true);
+    updateButtons();
+    showNotes([`${name} is now one of this publication's styles: Home > Styles.`], 5000);
+    return '';
+  }
+  /** Takes a style of the user's own out of the publication; its text keeps its look. */
+  function deleteStyle(name) {
+    if (!isOwnStyle(name)) return false;
+    commitEdit();
+    pushUndo();
+    delete doc.styles[name];
+    if (!Object.keys(doc.styles).length) delete doc.styles;
+    for (const o of allOwners()) for (const p of o.paras || []) if (p.style === name) delete p.style;
+    setDirty(true);
+    syncToolbar();
+    showNotes([`The style ${name} is gone. Its text keeps its look.`], 5000);
+    return true;
+  }
   /**
    * Makes the style of the paragraph the cursor is in look like that paragraph, and gives every
    * paragraph of that style in the publication the new look. Says how many paragraphs changed
@@ -5073,7 +5118,7 @@
     const st = currentStyle();
     const name = st && st.para && st.para.style;
     if (!name || !styleNames().includes(name)) return -1;
-    const look = { font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0 };
+    const look = lookOf(st);
     commitEdit();
     pushUndo();
     if (!doc.styles || typeof doc.styles !== 'object') doc.styles = {};
@@ -5107,18 +5152,33 @@
       b.setAttribute('aria-selected', String(cur === name));
       b.dataset.style = name;
       b.textContent = name;
-      b.title = `${name}: ${look.font ? look.font + ', ' : ''}${look.size} pt${look.bold ? ', bold' : ''}${look.italic ? ', italic' : ''}`;
-      b.style.fontSize = Math.max(11, Math.min(24, look.size * 0.9)) + 'px';
+      b.title = `${name}: ${look.font ? look.font + ', ' : ''}${look.size ? look.size + ' pt' : ''}${look.bold ? ', bold' : ''}${look.italic ? ', italic' : ''}`;
+      b.style.fontSize = Math.max(11, Math.min(24, (look.size || 12) * 0.9)) + 'px';
       b.style.fontWeight = look.bold ? '700' : '400';
       b.style.fontStyle = look.italic ? 'italic' : 'normal';
       if (look.font) b.style.fontFamily = `"${look.font.replace(/["\\]/g, '')}", "Segoe UI", sans-serif`;
-      if (look.color) b.style.color = look.color;
+      // (a very light colour couldn't be read on the menu's white)
+      const lum = look.color ? [1, 3, 5].reduce((a, i, n) => a + parseInt(look.color.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][n], 0) : 0;
+      if (look.color && lum < 190) b.style.color = look.color;
       b.addEventListener('click', () => { closeMenus(); applyStyle(name); });
       list.appendChild(b);
     }
     $('styleupdate').disabled = !(cur && styleNames().includes(cur));
     $('styleupdate').textContent = cur && styleNames().includes(cur) ? `Update ${cur} to match this text` : 'Update the style to match this text';
     $('styleclear').disabled = !cur;
+    const own = !!cur && isOwnStyle(cur);
+    $('styledel').hidden = !own;
+    $('styledel').textContent = own ? `Delete the style ${cur}` : 'Delete the style';
+    $('styledel').dataset.style = own ? cur : '';
+    $('stylename').value = '';
+    $('stylewhy').hidden = true;
+  }
+  function addStyleFromMenu() {
+    const why = addStyle($('stylename').value);
+    if (!why) { closeMenus(); return; }
+    $('stylewhy').textContent = why;
+    $('stylewhy').hidden = false;
+    $('stylename').focus();
   }
 
   /** Formatting at the start of the selection (for showing in the toolbar). */
@@ -8389,6 +8449,9 @@
   on('pnoff', () => { closeMenus(); setPageNumber(null); });
   $('stylebtn').addEventListener('click', fillStyles, true);
   on('styleupdate', () => { closeMenus(); updateStyle(); });
+  on('styledel', () => { closeMenus(); deleteStyle($('styledel').dataset.style); });
+  $('styleadd').addEventListener('click', (e) => { e.stopPropagation(); addStyleFromMenu(); });
+  $('stylename').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addStyleFromMenu(); } });
   on('styleclear', () => { closeMenus(); clearStyle(); });
   on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, gray: false, transparency: 0, shape_type: 75 }));
   onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
@@ -8876,7 +8939,7 @@
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
-      applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
+      addStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,

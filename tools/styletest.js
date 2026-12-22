@@ -116,10 +116,60 @@ const check = (name, cond, detail) => {
     await wait(200);
     check('a name that is no style does nothing', T.applyStyle('Nonsense') === false && paras(b).every((p) => p.style === 'Title'));
 
+    // ---- a style of the user's own (0.3.77)
+    const c = box(40, 420, 'My own words\nMore of them');
+    T.format({ font: 'Georgia', size: 16, italic: true, color: '#1f6fb2' });
+    edit(c, { a: { p: 0, o: 2 }, b: { p: 0, o: 2 } });
+    await wait(250);
+    $('stylebtn').click();
+    await wait(150);
+    $('styleadd').click();
+    await wait(100);
+    check('a new style wants a name', !$('stylepop').hidden && !$('stylewhy').hidden && /name/.test($('stylewhy').textContent) && $('styledel').hidden);
+    $('stylename').value = 'heading';
+    $('styleadd').click();
+    await wait(100);
+    check('...one that isn\'t taken', !$('stylepop').hidden && /already a style called Heading/.test($('stylewhy').textContent), $('stylewhy').textContent);
+    const u0 = T.state().undo;
+    $('stylename').value = '  Key  & word ';
+    $('stylename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await wait(400);
+    T.commitEdit();
+    check('Enter makes the style from the look of the text, and gives it to that paragraph', $('stylepop').hidden && T.styleNames().includes('Key & word') && paras(c)[0].style === 'Key & word' && !paras(c)[1].style && T.styleLook('Key & word').font === 'Georgia' && T.styleLook('Key & word').size === 16, [T.styleNames(), T.styleLook('Key & word')]);
+    check('...as one step to undo', T.state().undo === u0 + 1, T.state().undo - u0);
+    T.undo(); await wait(300);
+    check('...which takes both away', !T.styleNames().includes('Key & word') && !paras(c)[0].style, T.doc().styles);
+    T.redo(); await wait(300);
+    check('...and redo brings them back', T.styleNames().includes('Key & word') && paras(c)[0].style === 'Key & word');
+    T.select(page, bySeq(b));
+    T.applyStyle('Key & word');
+    await wait(250);
+    check('it can be given to other text, font and colour too', paras(b).every((p) => p.style === 'Key & word' && look(p) === '16/false/true/#1f6fb2' && p.runs[0].font === 'Georgia'), paras(b).map(look));
+    edit(b, { a: { p: 0, o: 0 }, b: { p: 0, o: 1e9 } });
+    await wait(250);
+    T.format({ size: 20 });
+    await wait(250);
+    $('stylebtn').click();
+    await wait(150);
+    const row = document.querySelector('#stylelist [data-style="Key & word"]');
+    check('the menu lists it after the others, marked for this text, and offers to delete it', !!row && row === $('stylelist').lastElementChild && row.getAttribute('aria-selected') === 'true' && !$('styledel').hidden && /Key & word/.test($('styledel').textContent), $('styledel').textContent);
+    $('styleupdate').click();
+    await wait(400);
+    check('updating it changes all its text', paras(c)[0].runs[0].size === 20 && T.styleLook('Key & word').size === 20, paras(c)[0].runs[0].size);
+    check('it is saved with the publication', /"styles":\{[^}]*"Key & word":\{/.test(OpenPubApp.docJson()));
+    check('odd names are refused', ['', '  ', '__proto__', 'x'.repeat(41), 'KEY & WORD'].every((x) => T.addStyle(x) !== ''));
+    check('OpenPub\'s own styles can\'t be deleted', T.deleteStyle('Heading') === false && T.styleNames().includes('Heading'));
+    T.select(page, bySeq(b));
+    T.applyStyle('Title');
+    await wait(200);
+
     // ---- the Word document (looked into by the runner)
     T.send({ cmd: 'docx', doc: OpenPubApp.docJson(), path: out + 'style.docx' });
     await wait(2500);
     check('a Word document is written (looked into by the runner)', true);
+    T.deleteStyle('Key & word');
+    await wait(200);
+    check('deleting it takes it off the text, which keeps its look', !T.styleNames().includes('Key & word') && !paras(c)[0].style && look(paras(c)[0]) === '20/false/true/#1f6fb2', [paras(c)[0].style, look(paras(c)[0])]);
   } catch (e) {
     failN++;
     log('FAIL threw ' + e + ' ' + String(e.stack || '').split('\n').slice(0, 4).join(' | '));
