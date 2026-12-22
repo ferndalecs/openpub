@@ -492,7 +492,7 @@
           // Publisher hyphenates English text only: text marked as another language (Welsh in
           // the Cymru textbook, pages 34, 36, 37, 57) is never broken inside a word
           const english = !run.lang || (run.lang & 0x3ff) === 0x09;
-          span.textContent = run.field === 'page' ? String(ctx.pageNumber) : hyphenate(symbolText(part, run.font), run.font, ctx.noHyphen || !english);
+          span.textContent = run.field === 'page' ? (ctx.numberOff ? '' : String(ctx.pageNumber)) : hyphenate(symbolText(part, run.font), run.font, ctx.noHyphen || !english);
         }
         d.appendChild(span);
         any = true;
@@ -3320,7 +3320,11 @@
       bg.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%;background:${back};-webkit-print-color-adjust:exact;print-color-adjust:exact`;
       pg.appendChild(bg);
     }
-    for (const s of page.shapes) renderShape(s, ctx, pg);
+    for (const s of page.shapes) {
+      // ("Show page number on first page" switched off, 0.3.71: the master page's number isn't shown there)
+      ctx.numberOff = !!(doc.hide_first_number && index === 0 && s.from_master && !(opts && opts.allNumbers));
+      renderShape(s, ctx, pg);
+    }
     // tab stops need real layout: the caller attaches the page, then calls finish()
     pg.lang = 'en-GB';
     wrap.opFinish = () => {

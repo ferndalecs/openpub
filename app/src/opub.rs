@@ -54,7 +54,10 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
-    let needed = if rich_shadow(doc) {
+    // (format 7) no page number on the first page
+    let needed = if doc.get("hide_first_number").and_then(|v| v.as_bool()) == Some(true) {
+        7
+    } else if rich_shadow(doc) {
         6
     } else if lum(doc) {
         5
@@ -321,6 +324,12 @@ mod tests {
         write(&slanted, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.pages[0].shapes[0].shadow.as_ref().unwrap().matrix), (6, Some([1.0, 0.7, 0.0, 0.5])));
+        // no page number on the first page is format 7
+        let mut cover = doc_with_wordart(136);
+        cover.hide_first_number = true;
+        write(&cover, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.hide_first_number), (7, true));
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

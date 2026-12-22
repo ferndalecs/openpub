@@ -26,7 +26,7 @@ const END = { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } };
     const edit = async (sh) => { T.select(0, sh); T.startEdit(0, sh, flowOf(sh), null, END); await wait(100); };
 
     // the symbols list
-    check('Insert has Symbol and Page number', !!$('addsym') && !!$('addpagenum') && $('addsym').closest('#p-insert') && $('addpagenum').closest('#p-insert'));
+    check('Insert has Symbol and Page number', !!$('addsym') && !!$('pnbtn') && $('addsym').closest('#p-insert') && $('pnbtn').closest('#p-insert'));
     await edit(box);
     T.showTab('insert');
     $('addsym').click();
@@ -101,10 +101,9 @@ const END = { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } };
     const n = T.doc().pages[0].shapes.length, u = T.state().undo;
     T.insertPageNumber();
     await wait(300);
-    const pn = T.doc().pages[0].shapes[T.doc().pages[0].shapes.length - 1];
-    check('...with nothing being typed: a box at the foot of the page, centred', T.doc().pages[0].shapes.length === n + 1 && pn.text.paras[0].align === 'center' && pn.text.paras[0].runs[0].field === 'page' && pn.y > T.doc().height * 0.9);
+    const pn = T.doc().pages[0].shapes.find((x) => x.role === 'footer');
+    check('...with nothing being typed: in the footer, in the middle (tools/hftest.js)', !!pn && T.doc().pages[0].shapes.length === n + 1 && T.pageNumberPlace() === 'bc' && pn.y > T.doc().height - 60, pn);
     check('...one undo step', T.state().undo === u + 1);
-    check('...and a tip about numbering every page', /master page/.test($('notes').textContent));
   } catch (e) {
     check('no error', false, String(e && e.stack || e));
   }

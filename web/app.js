@@ -105,7 +105,7 @@
     s.clip.textContent = '';
     let wrap;
     try {
-      wrap = OpenPub.renderPage(doc, s.index, { scale, imageUrl, imageMask, editable: true });
+      wrap = OpenPub.renderPage(doc, s.index, { scale, imageUrl, imageMask, editable: true, allNumbers: masterMode });
       s.clip.appendChild(wrap);
       wrap.opFinish();
     } catch (e) {
@@ -639,7 +639,7 @@
 
   function snapshot(page) {
     // (with every page go the publication's text styles: changing a style changes pages and style)
-    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}) } : { page, json: JSON.stringify(doc.pages[page]) };
+    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), noFirst: !!doc.hide_first_number } : { page, json: JSON.stringify(doc.pages[page]) };
   }
   /** Call before changing a page (or, with no argument, the list of pages). */
   function pushUndo(page) {
@@ -671,6 +671,7 @@
     if (e.all) {
       doc.pages = JSON.parse(e.all);
       if (e.w && e.h) { doc.width = e.w; doc.height = e.h; }
+      if (e.noFirst) doc.hide_first_number = true; else delete doc.hide_first_number;
       if (e.styles) { const st = JSON.parse(e.styles); if (Object.keys(st).length) doc.styles = st; else delete doc.styles; }
       renumberLabels();
       buildThumbs();
@@ -743,8 +744,12 @@
   function setMasterMode(on) {
     commitEdit();
     select(0, null);
+    const was = masterMode;
     masterMode = !!on;
     masterBase = null;
+    if (was && !masterMode) tidyHeaderFooter();
+    // (a page number hidden on the first page shows while the master page is edited)
+    if (was !== masterMode && doc && doc.hide_first_number) redraw(0);
     document.body.classList.toggle('master-mode', masterMode);
     $('masterbar').hidden = !masterMode;
     $('mastermode').setAttribute('aria-pressed', String(masterMode));
@@ -2046,11 +2051,16 @@
       flow.dispatchEvent(new Event('input', { bubbles: true }));
       return;
     }
-    const body = newTextBody('');
-    body.paras[0].align = 'center';
-    body.paras[0].runs = [Object.assign({}, DEFAULT_RUN, { size: 11, text: '#', field: 'page' })];
-    addShape({ kind: 'text', shape_type: 202, x: doc.width / 2 - 36, y: doc.height - 42, w: 72, h: 22, text: body }, false);
-    if (!masterMode) showNotes(['Page number added at the foot of this page. To number every page, add it on the master page instead (Page > Master page).'], 8000);
+    // a text box that is selected: at the end of its text
+    if (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text) {
+      const page = sel.page, shape = sel.shape, el = shapeEl(page, shape), flow = el && el.querySelector('.op-flow');
+      if (!flow) return;
+      startEdit(page, shape, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
+      if (editing) { insertPageNumber(); commitEdit(); }
+      return;
+    }
+    // nothing to put it in: at the foot of every page, in the middle
+    setPageNumber('bc');
   }
 
   function onEditKey(e) {
@@ -2657,97 +2667,186 @@
     } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
   }
 
-  // ---- header and footer (0.3.68) ----------------------------------------------------------
-  // Words at the top and the foot of every page, and page numbers, from one question - without
-  // the master-page view. They are two text boxes kept on every page as master-page items
-  // (from_master), marked with their role so that the question finds them again.
-  const hfAskOpen = () => !$('hfask').hidden;
-  const HF_SIZE = 10, HF_H = 18, HF_EDGE = 12;
-  /** What the publication's header and footer say now: { header, footer, number }. */
-  function headerFooter() {
-    const out = { header: '', footer: '', number: false };
-    if (!doc) return out;
-    for (const pg of doc.pages) {
-      for (const s of pg.shapes) {
-        if (!s.from_master || !s.text || (s.role !== 'header' && s.role !== 'footer')) continue;
-        const runs = s.text.paras.flatMap((p) => p.runs);
-        let words = runs.filter((r) => !r.field && !r.object).map((r) => r.text).join('').replace(/\s+$/, '');
-        // (the dash setHeaderFooter puts between the footer's words and the page number isn't the user's)
-        if (s.role === 'footer' && runs.some((r) => r.field === 'page')) { out.number = true; words = words.replace(/\s*\u2013$/, ''); }
-        if (!out[s.role]) out[s.role] = words;
-      }
-      if (out.header || out.footer || out.number) break;
-    }
-    return out;
+  // ---- header, footer and page numbers, as in Publisher (0.3.71) -----------------------------
+  // Insert > Header (Footer) opens the master page with the cursor in the header (footer) of the
+  // page: a box in the margin with a stop in the middle and one at the right, so that Tab goes
+  // to the centre and then to the right. Insert > Page number puts the number at the top or the
+  // foot, left, centre or right, of every page using this master: into the same boxes. Measured
+  // on what Publisher makes (tools/makeprobe12.ps1): the box is 21.6 pt high, 14.4 pt from the
+  // edge of a page with 36 pt margins, 10 pt text, the stops at the middle and a point short of
+  // the right. The boxes are master-page items marked with their role; a header or footer read
+  // from a Publisher file is known by its place.
+  const HF_H = 21.6;
+  const hfTabs = () => { const w = doc.width - 2 * SNAP_MARGIN - 5.76; return [{ pos: w / 2, align: 'center' }, { pos: w - 1, align: 'right' }]; };
+  function newHeaderFooter(role) {
+    const body = newTextBody('');
+    body.paras = [Object.assign({}, DEFAULT_PARA, { tabs: hfTabs(), runs: [Object.assign({}, DEFAULT_RUN, { size: 10, text: '' })] })];
+    return { kind: 'text', shape_type: 202, from_master: true, role, wrap: 'through', x: SNAP_MARGIN, y: role === 'header' ? SNAP_MARGIN - HF_H : doc.height - SNAP_MARGIN, w: doc.width - 2 * SNAP_MARGIN, h: HF_H, text: body };
   }
-  /** Puts a header and a footer on every page (empty words and no number: takes them off). */
-  function setHeaderFooter(header, footer, number) {
-    if (!doc) return false;
-    const clean = (t) => String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').trim().slice(0, 200);
-    header = clean(header);
-    footer = clean(footer);
+  /** The header or footer on a page, if it has one. */
+  function findHeaderFooter(page, role) {
+    const list = doc.pages[page].shapes.filter((s) => s.from_master && s.kind === 'text' && s.text && !s.rotation);
+    return list.find((s) => s.role === role)
+      || list.find((s) => !s.role && s.w > doc.width / 2 && (role === 'header' ? s.y > -2 && s.y + s.h <= SNAP_MARGIN + 2 : s.y >= doc.height - SNAP_MARGIN - 2 && s.y + s.h <= doc.height + 2)) || null;
+  }
+  const noWords = (s) => s.text.paras.every((p) => p.runs.every((r) => !r.field && !r.object && !/\S/.test(r.text || '')));
+  let hfMade = null; // the box just made for typing in: gone again if nothing is typed
+  /** Insert > Header / Footer: the master page, with the cursor in the header or footer. */
+  function editHeaderFooter(role) {
+    if (!doc || busy) return false;
     commitEdit();
-    if (masterMode) setMasterMode(false);
-    pushUndo(null);
-    const font = (() => { for (const pg of doc.pages) for (const s of pg.shapes) if (s.text && !s.role) for (const p of s.text.paras) for (const r of p.runs) if (r.font) return r.font; return DEFAULT_RUN.font; })();
-    const box = (role, runs) => {
-      const body = newTextBody('');
-      body.valign = role === 'header' ? 'top' : 'bottom';
-      body.paras = [Object.assign({}, DEFAULT_PARA, { align: 'center', runs })];
-      return { kind: 'text', shape_type: 202, from_master: true, role, x: SNAP_MARGIN, y: role === 'header' ? HF_EDGE : doc.height - HF_EDGE - HF_H, w: doc.width - 2 * SNAP_MARGIN, h: HF_H, text: body };
-    };
-    const run = (text, more) => Object.assign({}, DEFAULT_RUN, { font, size: HF_SIZE, text }, more);
-    const made = [];
-    if (header) made.push(box('header', [run(header)]));
-    if (footer || number) {
-      const runs = [];
-      if (footer) runs.push(run(footer + (number ? '  \u2013  ' : '')));
-      if (number) runs.push(run('#', { field: 'page' }));
-      made.push(box('footer', runs));
+    const page = current;
+    if (!masterMode) setMasterMode(true);
+    let s = findHeaderFooter(page, role);
+    if (s) {
+      s.role = role;
+      sel = { page, shape: s, shapes: [s] };
+    } else {
+      const clean = !dirty;
+      s = newHeaderFooter(role);
+      addShape(s, false);
+      hfMade = { seq: s.seq, undo: undoStack.length, clean };
     }
-    // (one number each for all the pages: a master-page item is the same item on every page)
-    for (const s of made) s.seq = nextSeq++;
-    for (const pg of doc.pages) {
-      const rest = pg.shapes.filter((s) => !(s.from_master && (s.role === 'header' || s.role === 'footer')));
-      const masters = rest.filter((s) => s.from_master), own = rest.filter((s) => !s.from_master);
-      pg.shapes = masters.concat(clone(made), own);
+    if (sheets[page]) renderSheet(sheets[page]);
+    const el = shapeEl(page, s), flow = el && el.querySelector('.op-flow');
+    if (!flow) return false;
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    startEdit(page, s, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
+    return true;
+  }
+  /** Leaving the master page: a header or footer with nothing in it goes (one that was only
+   * looked at leaves no trace, not even an undo step). */
+  function tidyHeaderFooter() {
+    if (!doc) return;
+    const made = hfMade;
+    hfMade = null;
+    let gone = false;
+    doc.pages.forEach((pg, i) => {
+      const keep = pg.shapes.filter((s) => !(s.from_master && s.role && s.text && noWords(s)));
+      if (keep.length === pg.shapes.length) return;
+      pg.shapes = keep;
+      gone = true;
+      redraw(i);
+    });
+    if (gone && made && undoStack.length === made.undo) {
+      undoStack.pop();
+      if (made.clean) setDirty(false);
+      updateButtons();
+    }
+  }
+  /** A line of a header or footer as its three parts: before, between and after its tabs. */
+  function hfParts(p) {
+    const parts = [[]];
+    for (const r of p.runs) {
+      if (r.field || r.object) { parts[parts.length - 1].push(r); continue; }
+      String(r.text || '').split('\t').forEach((t, i) => {
+        if (i && parts.length < 3) parts.push([]);
+        else if (i) t = '\t' + t; // (a third tab stays in the last part)
+        if (t) parts[parts.length - 1].push(Object.assign({}, r, { text: t }));
+      });
+    }
+    // a line that is centred or on the right without tabs is one with its words in that part
+    if (parts.length === 1 && (p.align === 'center' || p.align === 'right')) parts.unshift(...(p.align === 'center' ? [[]] : [[], []]));
+    while (parts.length < 3) parts.push([]);
+    return parts;
+  }
+  function setHfParts(p, parts, look) {
+    const runs = [];
+    let last = 2;
+    while (last > 0 && !parts[last].length) last--;
+    for (let i = 0; i <= last; i++) {
+      if (i) runs.push(Object.assign({}, look, { text: '\t' }));
+      runs.push(...parts[i]);
+    }
+    p.runs = runs.length ? runs : [Object.assign({}, look, { text: '' })];
+    p.align = 'left';
+    if (!(p.tabs && p.tabs.length >= 2)) p.tabs = hfTabs();
+  }
+  const plainLook = (r) => { const o = cleanRun(Object.assign({}, r, { text: '' })); delete o.field; delete o.object; delete o.link; return o; };
+  /** Takes the page number out of a header or footer (and the dash 0.3.68 put before it). */
+  function takeNumber(s) {
+    let had = false;
+    for (const p of s.text.paras) {
+      if (!p.runs.some((r) => r.field === 'page')) continue;
+      had = true;
+      const look = plainLook(p.runs[0]);
+      const parts = hfParts(p).map((part) => {
+        if (!part.some((r) => r.field === 'page')) return part;
+        const left = part.filter((r) => r.field !== 'page');
+        const end = left[left.length - 1];
+        if (end && !end.object) end.text = end.text.replace(/\s+\u2013\s+$|\s+$/, '');
+        return left.filter((r) => r.object || r.text);
+      });
+      setHfParts(p, parts, look);
+    }
+    return had;
+  }
+  const NUMBER_PLACES = { tl: ['header', 0], tc: ['header', 1], tr: ['header', 2], bl: ['footer', 0], bc: ['footer', 1], br: ['footer', 2] };
+  /** Where the page number is on the current page: 'tl'...'br', or null. */
+  function pageNumberPlace() {
+    if (!doc) return null;
+    for (const [at, [role, n]] of Object.entries(NUMBER_PLACES)) {
+      const s = findHeaderFooter(current, role);
+      if (s && s.text.paras.some((p) => hfParts(p)[n].some((r) => r.field === 'page'))) return at;
+    }
+    return null;
+  }
+  /** Insert > Page number: puts it at a place ('tl' top left ... 'br' bottom right) on every page
+   * that uses this page's master, instead of where it was; null takes it off. */
+  function setPageNumber(at) {
+    if (!doc || (at != null && !Object.prototype.hasOwnProperty.call(NUMBER_PLACES, at))) return false;
+    commitEdit();
+    const page = current, peers = masterPeers(page), pg = doc.pages[page];
+    pushUndo(null);
+    masterBase = null;
+    for (const role of ['header', 'footer']) {
+      const s = findHeaderFooter(page, role);
+      if (s && takeNumber(s) && noWords(s)) pg.shapes.splice(pg.shapes.indexOf(s), 1);
+    }
+    if (at != null) {
+      const [role, n] = NUMBER_PLACES[at];
+      let s = findHeaderFooter(page, role);
+      if (!s) {
+        s = newHeaderFooter(role);
+        s.seq = nextSeq++;
+        let j = 0;
+        pg.shapes.forEach((x, i) => { if (x.from_master) j = i + 1; });
+        pg.shapes.splice(j, 0, s);
+      }
+      s.role = role;
+      const p = s.text.paras[0], look = plainLook(p.runs[0] || DEFAULT_RUN), parts = hfParts(p);
+      const beside = parts[n][parts[n].length - 1];
+      if (beside) parts[n].push(Object.assign({}, plainLook(beside), { text: ' ' }));
+      parts[n].push(Object.assign({}, beside ? plainLook(beside) : look, { text: '#', field: 'page' }));
+      setHfParts(p, parts, look);
     }
     sel = null;
     textSel = null;
+    hideSel();
+    spreadMaster(page, peers);
+    redraw(page);
     setDirty(true);
-    for (let i = 0; i < doc.pages.length; i++) rerender(i);
-    buildThumbs();
     updateButtons();
     syncToolbar();
+    if (at != null && peers.length < doc.pages.length) showNotes([`Page numbers added to the ${peers.length} page${peers.length === 1 ? '' : 's'} that use the same master page as this one. For the others, go to one of them and choose Page number again.`], 9000);
     return true;
   }
-  function headerFooterCommand() {
-    if (!doc || busy) return;
+  /** "Show page number on first page": off for a cover. */
+  function setFirstNumber(show) {
+    if (!doc) return;
     commitEdit();
-    const now = headerFooter();
-    $('hfhead').value = now.header;
-    $('hffoot').value = now.footer;
-    $('hfnum').checked = now.number;
-    $('hfdel').hidden = !(now.header || now.footer || now.number);
-    $('hfask').hidden = false;
-    $('hfhead').focus();
-    $('hfhead').select();
+    pushUndo(null);
+    if (show) delete doc.hide_first_number; else doc.hide_first_number = true;
+    setDirty(true);
+    redraw(0);
   }
-  function answerHeaderFooter(what) {
-    $('hfask').hidden = true;
-    if (what === 'set') setHeaderFooter($('hfhead').value, $('hffoot').value, $('hfnum').checked);
-    else if (what === 'remove') setHeaderFooter('', '', false);
-    view.focus();
-  }
-  function hfKey(e) {
-    const stops = ['hfhead', 'hffoot', 'hfnum', 'hfdel', 'hfok', 'hfcancel'].map($).filter((b) => !b.hidden);
-    if (e.key === 'Escape') { e.preventDefault(); answerHeaderFooter('cancel'); }
-    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerHeaderFooter('set'); }
-    else if (e.key === 'Tab') {
-      e.preventDefault();
-      const at = stops.indexOf(document.activeElement);
-      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
-    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  /** The Page number menu: what is chosen now. */
+  function fillPageNumbers() {
+    const at = pageNumberPlace();
+    for (const b of document.querySelectorAll('#pnpop [data-pn]')) b.setAttribute('aria-pressed', String(b.dataset.pn === at));
+    $('pnhere').disabled = !(editing || (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text));
+    $('pnfirst').setAttribute('aria-checked', String(!(doc && doc.hide_first_number)));
+    $('pnoff').disabled = !at;
   }
   /** The stretch of a paragraph around `pos` that has the link `link`. */
   function linkExtent(owner, pos, link) {
@@ -7909,10 +8008,13 @@
   on('qrok', () => answerQr('add'));
   on('qrcancel', () => answerQr('cancel'));
   on('tplsavebtn', saveTemplate);
-  on('addhf', headerFooterCommand);
-  on('hfok', () => answerHeaderFooter('set'));
-  on('hfdel', () => answerHeaderFooter('remove'));
-  on('hfcancel', () => answerHeaderFooter('cancel'));
+  for (const [id, role] of [['addheader', 'header'], ['addfooter', 'footer'], ['mheader', 'header'], ['mfooter', 'footer']]) on(id, () => editHeaderFooter(role));
+  on('mnumber', insertPageNumber);
+  $('pnbtn').addEventListener('click', fillPageNumbers, true);
+  for (const b of document.querySelectorAll('#pnpop [data-pn]')) b.addEventListener('click', () => { closeMenus(); setPageNumber(b.dataset.pn); });
+  on('pnhere', () => { closeMenus(); insertPageNumber(); });
+  on('pnfirst', () => { closeMenus(); setFirstNumber(!!doc.hide_first_number); });
+  on('pnoff', () => { closeMenus(); setPageNumber(null); });
   $('stylebtn').addEventListener('click', fillStyles, true);
   on('styleupdate', () => { closeMenus(); updateStyle(); });
   on('styleclear', () => { closeMenus(); clearStyle(); });
@@ -8139,10 +8241,9 @@
   on('printcheck', () => { showFile('info'); showCheck(); });
   // (the symbols list shows the recently used ones as of now)
   $('addsym').addEventListener('click', buildSymbolPop);
-  on('addpagenum', insertPageNumber);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -8198,7 +8299,6 @@
   window.addEventListener('keydown', (e) => {
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
-    if (hfAskOpen()) { hfKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
@@ -8396,7 +8496,7 @@
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
-      fillSchool, headerFooter, setHeaderFooter, headerFooterCommand, answerHeaderFooter,
+      fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,

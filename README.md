@@ -123,8 +123,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   * Check the publication also names fonts that don't come with Windows or Word (0.3.56): a
     Word file opened on another computer may show another font there.
   * **QR code** (0.3.70): Insert > QR code asks for a web address and adds the code to the page
-    as a picture (made by the `qrcode` crate, MIT or Apache-2.0; medium error correction, a
-    white edge of four squares). `tools/qrtest.js` puts one on a page and `tools/qrread.py`
+    as a picture (made by the `qrcode` crate, MIT or Apache-2.0; medium error correction, an
+    empty edge of four squares, a see-through background since 0.3.71). `tools/qrtest.js` puts one on a page and `tools/qrread.py`
     reads it back from a picture of the page.
   * **Save as a school template** (0.3.70): where the school's template folder is set and the
     person may save into it (staff), File > Info has a name box and *Save as a school
@@ -136,13 +136,17 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     box. The list is made again afterwards, and Undo takes a fix back. Findings with no safe
     fix (a blurry picture, placeholder words, a font that isn't installed) and master-page
     items have only Show.
-  * **Header and footer** (0.3.68): Insert > Header & footer asks once for the words at the
-    top and at the foot of every page and whether to number the pages, and keeps them on
-    every page - pages added later too - without the master-page view. Asking again shows
-    what is there and changes it; Remove takes them off. They are two master-page text boxes
-    (`role` "header" / "footer"), so they can also be restyled in Page > Master page (changing them in the question again
-    puts the plain look back). Not yet:
-    a different first page, left and right pages, or named master pages.
+  * **Header, footer and page numbers** work as in Publisher (0.3.71; 0.3.68 to 0.3.70 had a
+    question instead). Insert > *Header* or *Footer* opens the master page with the cursor in a
+    box in the margin - 21.6 pt high, 10 pt text, a centre and a right tab stop, as measured on
+    Publisher's own (`tools/makeprobe12.ps1`) - so Tab goes to the centre and then the right;
+    *Close master page* goes back, and one left empty goes. Insert > *Page number* puts the
+    number top or bottom, left, centre or right, of every page that uses the same master,
+    beside what is in that place already; choosing another place moves it. *Show page number
+    on first page* can be unticked (`hide_first_number`, format 7); *Insert in current text
+    box* puts it where the cursor is. A header or footer from a Publisher file is found by its
+    place. Not yet: other number formats (i, ii; a, b), starting at another number, dates that
+    update, a different header on the first page, left and right pages, named master pages.
   * **The school's template folder** (0.3.67): IT names a folder - `TEMPLATEFOLDER="..."` when
     installing, or the policy value `TemplateFolder` under `HKLM\Software\Policies\OpenPub`,
     which wins - and File > New lists the publications in it (`.opub` and `.pub`) under "From
@@ -608,7 +612,8 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   A publication is written with the lowest number that holds what is in it: 2 with highlighting
   or links on words (so also a Publisher file that has such links, once saved as `.opub`), 3
   with a see-through picture, 4 with a kind of underline other than a single line, 5 with a
-  picture made lighter, darker or stronger in Publisher, 6 with a stretched or slanted shadow.
+  picture made lighter, darker or stronger in Publisher, 6 with a stretched or slanted shadow,
+  7 with the page number left off the first page.
   OpenPub 0.3.46 and older can't give that warning: they open such a file and drop what they
   don't know when saving.
 * Saving back to `.pub` is not supported.

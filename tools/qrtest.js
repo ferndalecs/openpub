@@ -46,6 +46,12 @@ const key = (k, el) => (el || window).dispatchEvent(new KeyboardEvent('keydown',
     const img = T.shapeEl(page, s).querySelector('img');
     await waitFor(() => img && img.naturalWidth > 0, 5000);
     check('...made of whole squares of 8 dots with a white edge', !!img && img.naturalWidth === img.naturalHeight && img.naturalWidth % 8 === 0 && img.naturalWidth >= 8 * 29, img && img.naturalWidth);
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = img.naturalWidth;
+    const g = cv.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const px = (x, y) => [...g.getImageData(x, y, 1, 1).data];
+    check('...with a see-through background: black squares, and nothing between them', px(2, 2)[3] === 0 && px(4 * 8 + 4, 4 * 8 + 4).join() === '0,0,0,255' && px(5 * 8 + 4, 5 * 8 + 4)[3] === 0, [px(2, 2), px(36, 36), px(44, 44)]);
     check('too long an address is refused with a reason', T.addQr('x'.repeat(601)) === false && /too long/.test($('notes').textContent) && T.addQr('   ') === false);
     T.select(page, null);
     await wait(200);

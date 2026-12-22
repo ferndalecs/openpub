@@ -24,6 +24,21 @@ const NS_MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006
 
 /// Writes `doc` as a Word document.
 pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String> {
+    // no page number on the first page: taken out of its header and footer
+    let without;
+    let doc = if doc.hide_first_number && !doc.pages.is_empty() {
+        let mut d = doc.clone();
+        for s in d.pages[0].shapes.iter_mut().filter(|s| s.from_master) {
+            for r in s.text.iter_mut().flat_map(|t| t.paras.iter_mut()).flat_map(|p| p.runs.iter_mut()).filter(|r| r.field.as_deref() == Some("page")) {
+                r.field = None;
+                r.text.clear();
+            }
+        }
+        without = d;
+        &without
+    } else {
+        doc
+    };
     // a page's background colour becomes a page-sized rectangle behind everything else; a picture
     // border becomes a picture of the border over its shape (Word has picture borders for pages only)
     let with_backgrounds;

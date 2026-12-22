@@ -9,6 +9,9 @@ pub struct Document {
     pub width: f64,
     pub height: f64,
     pub pages: Vec<Page>,
+    /// The page number in the header or footer isn't shown on the first page (0.3.71).
+    #[serde(skip_serializing_if = "is_false")]
+    pub hide_first_number: bool,
     /// Guides to line things up with (0.3.66): dragged out of the rulers, the same on every
     /// page, never printed. Points from the page's top (`h`) and left (`v`).
     #[serde(skip_serializing_if = "Guides::is_empty")]
@@ -56,7 +59,8 @@ pub struct Document {
 ///   5  (0.3.60) pictures made lighter, darker or stronger in Publisher (`Shape::lum_contrast`,
 ///      `Shape::lum_bright`)
 ///   6  (0.3.63) stretched or slanted shadows (`Shadow::matrix`)
-pub const OPUB_FORMAT: u32 = 6;
+///   7  (0.3.71) no page number on the first page (`Document::hide_first_number`)
+pub const OPUB_FORMAT: u32 = 7;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -159,7 +163,8 @@ pub struct Shape {
     pub flip_v: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub from_master: bool,
-    /// "header" or "footer" (0.3.68): the box Insert > Header and footer keeps on every page.
+    /// "header" or "footer" (0.3.68): the master-page box Insert > Header, Footer and Page
+    /// number work on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// Web or e-mail address the object links to (set in OpenPub, or read from the Publisher file).

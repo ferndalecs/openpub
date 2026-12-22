@@ -309,14 +309,35 @@
               <div class="pop gallery" id="sympop" hidden role="group" aria-label="Symbols"></div>
             </div>
             <div class="r">
-              <button id="addpagenum" class="ib" title="Put the page number where the cursor is - or, with no text being typed, in a box at the foot of the page"><span class="fa">#</span>Page number</button>
               <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
               <button id="addqr" class="ib" title="A QR code that a phone's camera opens as a web page"><span class="fa">▦</span>QR code</button>
-              <button id="addhf" class="ib" title="Words at the top and the foot of every page, and page numbers"><span class="fa">▭</span>Header &amp; footer</button>
             </div>
           </div>
         </div>
         <div class="gl">Text</div>
+      </div>
+      <div class="grp" role="group" aria-label="Header and footer">
+        <div class="gb col">
+          <div class="r menu">
+            <button id="pnbtn" class="ib" title="Number the pages: at the top or the foot of every page" aria-haspopup="true" aria-expanded="false" aria-controls="pnpop"><span class="fa">#</span>Page number ▾</button>
+            <div class="pop" id="pnpop" hidden>
+              <button id="pnhere" title="Put the page number where the cursor is, or at the end of the selected text box">Insert in current text box</button>
+              <button data-pn="tl" title="In the header, on the left">Top left</button>
+              <button data-pn="tc" title="In the header, in the middle">Top centre</button>
+              <button data-pn="tr" title="In the header, on the right">Top right</button>
+              <button data-pn="bl" title="In the footer, on the left">Bottom left</button>
+              <button data-pn="bc" title="In the footer, in the middle">Bottom centre</button>
+              <button data-pn="br" title="In the footer, on the right">Bottom right</button>
+              <button id="pnfirst" role="menuitemcheckbox" aria-checked="true" title="Untick for a cover page without a number">Show page number on first page</button>
+              <button id="pnoff" title="Take the page number out of the header and footer">Remove page numbers</button>
+            </div>
+          </div>
+          <div class="r">
+            <button id="addheader" class="ib" title="Type in the header: words at the top of every page (opens the master page)"><span class="fa">▔</span>Header</button>
+            <button id="addfooter" class="ib" title="Type in the footer: words at the foot of every page (opens the master page)"><span class="fa">▁</span>Footer</button>
+          </div>
+        </div>
+        <div class="gl">Header and footer</div>
       </div>
     </div>
 
@@ -788,6 +809,7 @@
 <div id="masterbar" hidden role="status">
   <svg class="i"><use href="#i-master"/></svg>
   <span id="masterinfo">Editing the master page.</span>
+  <span class="mbtns"><button id="mheader" title="Type in the header (Tab goes to the centre, then to the right)">Header</button><button id="mfooter" title="Type in the footer (Tab goes to the centre, then to the right)">Footer</button><button id="mnumber" title="Put the page number where the cursor is">Insert page number</button></span>
   <button id="mastershut" title="Back to the pages (Esc)">Close master page</button>
 </div>
 <main>
@@ -964,7 +986,7 @@
         <div><h3>Check before printing</h3><p><b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> (or <b>File</b> &gt; <b>Print</b> &gt; <b>Check first</b>) lists text that doesn't fit, things off the page, blurry pictures and placeholder text left in. <b>Show</b> takes you to each one.</p></div>
         <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
-        <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>. To number every page, do it on the master page (<b>Page</b> &gt; <b>Master page</b>).</p></div>
+        <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>.</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again.</p></div>
         <div><h3>Typing in Welsh, French, Spanish or German</h3><p>Select the text (or its box) and choose the language in the <b>Language</b> list at the bottom of the window. OpenPub then stops underlining those words as misspelt English, and Word checks them in the right language.</p></div>
         <div><h3>A faint picture behind text (watermark)</h3><p>Select the picture, <b>Picture</b> &gt; <b>Watermark</b>, then <b>Shape Format</b> &gt; <b>Wrap text</b> &gt; <b>Behind text</b>. <b>See-through</b> sets how faint.</p></div>
@@ -1025,25 +1047,11 @@
 <div id="qrask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="qrq" aria-describedby="qrd">
     <h2 id="qrq">QR code</h2>
-    <p id="qrd">Type or paste the web address the code should open. It is added to the page as a picture: keep it at least 2 cm wide so that phones can read it.</p>
+    <p id="qrd">Type or paste the web address the code should open. It is added to the page as a picture with a see-through background: keep it at least 2 cm wide, on something light, so that phones can read it.</p>
     <label class="askfield">Address <input id="qrtext" type="text" maxlength="600" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Web address for the QR code"></label>
     <div class="askbtns">
       <button id="qrok" class="primary" title="Add the code to the page (Enter)">Add</button>
       <button id="qrcancel" title="Add nothing (Esc)">Cancel</button>
-    </div>
-  </div>
-</div>
-<div id="hfask" hidden>
-  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="hfq" aria-describedby="hfd">
-    <h2 id="hfq">Header and footer</h2>
-    <p id="hfd">These go on every page of the publication. Leave a box empty for none.</p>
-    <label class="askfield">At the top <input id="hfhead" type="text" maxlength="200" autocomplete="off" aria-label="Header: words at the top of every page"></label>
-    <label class="askfield">At the foot <input id="hffoot" type="text" maxlength="200" autocomplete="off" aria-label="Footer: words at the foot of every page"></label>
-    <label class="askcheck"><input id="hfnum" type="checkbox"> Page number at the foot</label>
-    <div class="askbtns">
-      <button id="hfdel" title="Take the header and footer off every page">Remove</button>
-      <button id="hfok" class="primary" title="Put these on every page (Enter)">OK</button>
-      <button id="hfcancel" title="Change nothing (Esc)">Cancel</button>
     </div>
   </div>
 </div>
