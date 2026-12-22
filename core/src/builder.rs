@@ -293,6 +293,9 @@ struct ContentsInfo {
     valigns: HashMap<u32, u32>,
     /// text frame seq -> its position in a chain of linked frames sharing one story
     chains: HashMap<u32, u32>,
+    /// text frame seq -> the stories of its "(Continued on page...)" and "(Continued from...)"
+    /// notices, where they are switched on
+    notices: HashMap<u32, (Option<u32>, Option<u32>)>,
     /// the publication's picture borders: for each, its eight tiles as indices into its pictures
     /// (Windows metafiles)
     border_arts: Vec<(Vec<usize>, Vec<Vec<u8>>)>,
@@ -419,6 +422,11 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                 }
                 if let Some(v) = int(&bs, 0x28) {
                     info.chains.insert(*seq, v);
+                }
+                if has(&bs, 0x31) || has(&bs, 0x32) {
+                    let on = if has(&bs, 0x31) { int(&bs, 0x39) } else { None };
+                    let from = if has(&bs, 0x32) { int(&bs, 0x38) } else { None };
+                    info.notices.insert(*seq, (on, from));
                 }
                 if let Some(b) = bs.iter().find(|b| b.id == 0x09 && b.ty == 0x18) {
                     if let BVal::Int(v) = b.val {
@@ -687,6 +695,15 @@ fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
         spacing,
         spacing_exact,
         bullet,
+        drop: p.drop.as_ref().map(|d| DropCap {
+            lines: d.lines,
+            up: d.up,
+            letters: d.letters,
+            font: d.font.map(|f| cx.font(Some(f))),
+            bold: (d.bold || d.font.is_some()).then_some(d.bold),
+            italic: (d.italic || d.font.is_some()).then_some(d.italic),
+            color: d.color.filter(|c| *c != 0).map(|c| cx.color(Some(c))),
+        }),
         tabs: p.tabs.iter().map(tab).collect(),
         runs: Vec::new(),
     }
@@ -909,6 +926,11 @@ impl<'a> Conv<'a> {
             }
         } else if fill_type == 3 || fill_type == 2 {
             f.image = s.props.get(&0x186).copied().and_then(|p| self.image(p));
+            // (a texture is repeated at its own size; a picture is stretched over the shape)
+            // (on the letters of WordArt it is spread as well)
+            if fill_type == 2 && !s.complex.contains_key(&0xc0) {
+                f.tile = f.image.and_then(|i| self.images.get(i)).and_then(|im| crate::images::natural_size(&im.bytes));
+            }
         } else if fill_type == 1 {
             // a pattern: a small two-colour bitmap
             if let Some(bits) = s.props.get(&0x186).copied().and_then(|p| self.pattern_bits(p)) {
@@ -979,6 +1001,7 @@ impl<'a> Conv<'a> {
             dy: s.props.get(&0x206).map(|v| emu(*v)).unwrap_or(2.0),
             matrix,
             origin,
+            blur: s.props.get(&0x21c).map(|v| emu(*v)).filter(|b| (0.0..=200.0).contains(b)).unwrap_or(0.0),
         })
     }
 
@@ -1120,6 +1143,8 @@ impl<'a> Conv<'a> {
             paras,
             story,
             chain: 0,
+            continued_on: None,
+            continued_from: None,
             wrap: Vec::new(),
             wrap_seq: Vec::new(),
             wrap_with: None,
@@ -1301,6 +1326,14 @@ impl<'a> Conv<'a> {
                         t.paras.clear();
                     }
                 }
+                if let Some(&(on, from)) = self.info.notices.get(&seq) {
+                    let mut notice = |story: Option<u32>| {
+                        let (_, a, b) = *self.stories.get(&story?)?;
+                        self.text.as_ref()?.paras(a, b).into_iter().next().map(Box::new)
+                    };
+                    t.continued_on = notice(on);
+                    t.continued_from = notice(from);
+                }
                 // Publisher's own setting wins over the drawing's text anchor
                 match self.info.valigns.get(&seq) {
                     Some(1) => t.valign = "middle".into(),
@@ -1387,6 +1420,10 @@ impl<'a> Conv<'a> {
         // one it draws for WordArt since 0.3.63)
         if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0 && !(*v == 2 && sh.wordart.is_some())) {
             lost.push("shadow_kind");
+        }
+        // (soft edges 0x83f and a reflection 0x8bf, each with its "use" bit)
+        if [0x83f, 0x8bf].iter().any(|id| s.props.get(id).is_some_and(|v| v & 0x10001 == 0x10001)) {
+            lost.push("effect");
         }
         if s.flags & 0x10 != 0 {
             lost.push("object");

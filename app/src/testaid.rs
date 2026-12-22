@@ -15,6 +15,31 @@ pub fn cdp(webview: &wry::WebView, method: &str, params: &str) {
     }
 }
 
+/// A picture of the page in the web view - OpenPub's own window and nothing else on the screen -
+/// as `out/uipics/<name>.png`, to look at menus and dialogs as they are drawn.
+#[cfg(windows)]
+pub fn picture(webview: &wry::WebView, name: &str) {
+    use base64::Engine;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
+    use wry::WebViewExtWindows;
+    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, json| {
+        let v: serde_json::Value = serde_json::from_str(&json.to_string()).unwrap_or_default();
+        if let Some(bytes) = v["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()) {
+            let _ = std::fs::create_dir_all("out/uipics");
+            let _ = std::fs::write(format!("out/uipics/{name}.png"), bytes);
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.webview().CallDevToolsProtocolMethod(&HSTRING::from("Page.captureScreenshot"), &HSTRING::from("{\"format\":\"png\"}"), &handler);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn picture(_webview: &wry::WebView, _name: &str) {}
+
 #[cfg(not(windows))]
 pub fn cdp(_webview: &wry::WebView, _method: &str, _params: &str) {}
 

@@ -49,7 +49,7 @@ const check = (name, cond, detail) => {
     await type('addheader', 'News');
     check('...and one changed on another page is on all but page 1', words(0, 'header') === 'Welcome' && pages().slice(1).every((p, i) => words(i + 1, 'header') === 'News'), pages().map((p, i) => words(i, 'header')));
     $('mastermode').click(); await wait(300);
-    check('...the yellow bar says so', $('mfirst').checked && /page/i.test($('masterinfo').textContent) && $('masterinfo').textContent.includes(String(N - 1)), $('masterinfo').textContent);
+    check('...the yellow bar says so', $('mfirst').checked && /page/i.test($('masterinfo').textContent) && $('masterinfo').textContent.includes('2\u2013' + N), $('masterinfo').textContent);
     $('mastershut').click(); await wait(300);
     T.goTo(0); await wait(200);
     T.addPage(); await wait(300);

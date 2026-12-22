@@ -16,6 +16,8 @@
     <symbol id="i-ar" viewBox="0 0 16 16"><path d="M2 3h12M6 6.5h8M2 10h12M6 13.5h8"/></symbol>
     <symbol id="i-brush" viewBox="0 0 16 16"><rect x="2" y="1.8" width="10" height="4" rx="1"/><path d="M12 3.8h1.8v3.4H7.5v2.3"/><rect x="6.3" y="9.5" width="2.4" height="5" rx=".8" fill="currentColor"/></symbol>
     <symbol id="i-wrap" viewBox="0 0 16 16"><rect x="5" y="5.2" width="6" height="5.6" fill="currentColor"/><path d="M1.5 2.5h13M1.5 7h2M12.5 7h2M1.5 11.3h2M12.5 11.3h2M1.5 14h13"/></symbol>
+    <symbol id="i-turn" viewBox="0 0 16 16"><path d="M7 2 2.5 4.2 7 6.4M5.6 2.8v2.8M12 2v11M9.8 10.8 12 13l2.2-2.2M2 10h5M2 13h5"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 16 16"><path d="M2 8.5 4.5 2 7 8.5M2.9 6.3h3.2M9.5 3H14M9.5 6.5H14M2 11h12M2 14h12"/></symbol>
     <symbol id="i-aj" viewBox="0 0 16 16"><path d="M2 3h12M2 6.5h12M2 10h12M2 13.5h12"/></symbol>
     <symbol id="i-bul" viewBox="0 0 16 16"><circle cx="3" cy="4" r="1.3" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="1.3" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1.3" fill="currentColor" stroke="none"/><path d="M6.5 4H14M6.5 8H14M6.5 12H14"/></symbol>
     <symbol id="i-num" viewBox="0 0 16 16"><text x="0.6" y="6" font-size="5.6" font-family="Segoe UI, sans-serif" fill="currentColor" stroke="none">1</text><text x="0.6" y="10.4" font-size="5.6" font-family="Segoe UI, sans-serif" fill="currentColor" stroke="none">2</text><text x="0.6" y="14.8" font-size="5.6" font-family="Segoe UI, sans-serif" fill="currentColor" stroke="none">3</text><path d="M6.5 4H14M6.5 8.4H14M6.5 12.8H14"/></symbol>
@@ -211,6 +213,16 @@
             <button id="ac" class="tog" title="Centre (Ctrl+E)" aria-label="Centre"><svg class="i"><use href="#i-ac"/></svg></button>
             <button id="ar" class="tog" title="Align right (Ctrl+R)" aria-label="Align right"><svg class="i"><use href="#i-ar"/></svg></button>
             <button id="aj" class="tog" title="Justify (Ctrl+J)" aria-label="Justify"><svg class="i"><use href="#i-aj"/></svg></button>
+            <div class="menu"><button id="dropbtn" class="ib" title="Drop cap: make the first letter of the paragraph large" aria-label="Drop cap" aria-haspopup="true" aria-expanded="false" aria-controls="droppop"><svg class="i"><use href="#i-drop"/></svg> ▾</button>
+              <div class="pop" id="droppop" hidden>
+                <button data-drop="0" title="Take the drop cap off">None</button>
+                <button data-drop="2" title="The first letter two lines tall">2 lines tall</button>
+                <button data-drop="3" title="The first letter three lines tall">3 lines tall</button>
+                <button data-drop="4" title="The first letter four lines tall">4 lines tall</button>
+                <button data-drop="3" data-up="2" title="The first letter three lines tall, standing up from the first line">Standing up from the line</button>
+                <label class="popfield">Letters <input id="dropn" type="number" min="1" max="15" value="1" aria-label="How many letters are large"></label>
+              </div>
+            </div>
           </div>
         </div>
         <div class="gl">Paragraph</div>
@@ -463,10 +475,10 @@
         <div class="gb"><button id="mastersbtn" class="big" aria-haspopup="true" aria-expanded="false" title="Choose which master page this page uses, or make another"><svg class="i"><use href="#i-pagedup"/></svg>Master pages ▾</button>
           <div class="pop right" id="masterpop" hidden>
             <div id="masterlist" role="group" aria-label="Master page for this page"></div>
-            <button id="masterall" title="Every page uses the master page this one does">Use this one for all pages</button>
+            <button id="masterall" class="sep" title="Every page uses the master page this one does">Use this one for all pages</button>
             <button id="masterfirst" role="menuitemcheckbox" aria-checked="false" title="Page 1 gets a master page of its own, so that it can have another header and footer, or none">Different first page</button>
             <button id="masternew" title="A blank master page for this page">New master page</button>
-          </div><button id="mastermode" class="big tog" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Master page</button></div>
+          </div><button id="mastermode" class="big tog" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Edit master page</button></div>
         <div class="gl">Master page</div>
       </div>
     </div>
@@ -701,6 +713,7 @@
           </div>
           <div class="r">
             <button id="vb" class="tog ib" title="Align text to the bottom"><svg class="i"><use href="#i-vb"/></svg>Bottom</button>
+            <button id="turntext" class="tog ib" title="Turn the words of the box on their side, reading down (again: the right way up)"><svg class="i"><use href="#i-turn"/></svg>Turn text</button>
           </div>
         </div>
         <div class="gl">Alignment</div>
@@ -721,7 +734,8 @@
       </div>
       <div class="grp" role="group" aria-label="Linking text boxes">
         <div class="gb col">
-          <div class="r"><button id="linkbox" class="ib" title="Let the text carry on into another text box: click this, then click an empty text box (on any page) or an empty part of a page">Link to text box</button></div>
+          <div class="r"><button id="linkbox" class="ib" title="Let the text carry on into another text box: click this, then click an empty text box (on any page) or an empty part of a page">Link to text box</button>
+            <button id="contbtn" class="ib tog" title="Show &quot;(Continued on page...)&quot; and &quot;(Continued from page...)&quot; in linked boxes on different pages">Continued…</button></div>
           <div class="r">
             <button id="unlinkbox" class="ib" title="Stop the text carrying on after this box: the boxes after it become empty, and their text comes back to this one">Break link</button>
             <button id="prevbox" class="ib" title="Go to the text box the text comes from" aria-label="Previous linked box">◀</button>
@@ -1080,8 +1094,12 @@
         <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
+        <div><h3>A front page without the header</h3><p><b>Page</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
+        <div><h3>Margins, columns and guides</h3><p><b>Page</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>
+        <div><h3>A large first letter (drop cap)</h3><p>Click in the paragraph, then <b>Home</b> &gt; <b>Drop cap</b> (in the Paragraph group) and choose how tall.</p></div>
+        <div><h3>Words on their side</h3><p>Select the text box, then <b>Text Box</b> &gt; <b>Turn text</b>. Click it again to put the words the right way up.</p></div>
         <div><h3>The date</h3><p><b>Insert</b> &gt; <b>Date &amp; time</b>. With <b>Update automatically</b> ticked it is always today's date when you open or print the publication; without it, the date stays as it is.</p></div>
-        <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again.</p></div>
+        <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again. <b>Continued...</b> adds “Continued on page 3” to the boxes, with the right page number.</p></div>
         <div><h3>Typing in Welsh, French, Spanish or German</h3><p>Select the text (or its box) and choose the language in the <b>Language</b> list at the bottom of the window. OpenPub then stops underlining those words as misspelt English, and Word checks them in the right language.</p></div>
         <div><h3>A faint picture behind text (watermark)</h3><p>Select the picture, <b>Picture</b> &gt; <b>Watermark</b>, then <b>Shape Format</b> &gt; <b>Wrap text</b> &gt; <b>Behind text</b>. <b>See-through</b> sets how faint.</p></div>
         <div><h3>A squashed or stretched picture</h3><p>Select it, then <b>Picture</b> &gt; <b>Fit</b> (the frame takes the picture's shape) or <b>Fill</b> (the frame stays and the edges are cut off).</p></div>

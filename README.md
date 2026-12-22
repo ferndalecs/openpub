@@ -114,7 +114,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   * Pages: add, duplicate, delete, reorder (buttons or drag in the page list); page size (A2, A6, DL, business card, A4,
     A5, A3, Letter, Legal, Tabloid or custom) and orientation; page background colour (a
     publication's own background colour, gradient or picture is shown); page
-    border; edit the master page items (headers, footers, page numbers).
+    border; edit the master page items (headers, footers, page numbers), and choose each page's master
+    page.
   * Undo/redo with Ctrl+Z / Ctrl+Y. Typing is undone a piece at a time, as in Word (a word, a
     run of deleting, a new paragraph, something pasted), and the typing carries on with the
     cursor back where it was.
@@ -162,8 +163,12 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     box* puts it where the cursor is. A header or footer from a Publisher file is found by its
     place. The same menu has the style (1, i, I, a, A) and the first page's number (0.3.74,
     `number_format`, `number_start`; format 9), both read from Publisher files too: a
-    publication here has one style for all its pages, a Publisher file's first section's. Not
-    yet: a different header on the first page, left and right pages, named master pages.
+    publication here has one style for all its pages, a Publisher file's first section's.
+  * **Master pages** (0.3.79): every page says which master page it uses, or none, as in
+    Publisher. Page > *Master pages* chooses one for the page, makes a new one, uses one for
+    every page, or gives page 1 a master page of its own (*Different first page*: another
+    header and footer, or none). The masters of a Publisher file and its *Ignore master page*
+    are read (`tools/makeprobe15.vbs`). Not yet: separate left and right masters.
   * **Ready-made designs**: 24 of them since 0.3.76 (File > New), in three groups - posters and
     flyers; school work; cards, leaflets and things to cut out - each card showing a small
     picture of the design itself. The seventeen new ones are in `web/designs.js`: school show,
@@ -195,8 +200,17 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     down - that objects snap to. A guide is on every page of the publication, is moved by
     dragging it and removed by dragging it off the page; the *Guides* box in the status bar
     hides them and the margins (and switches snapping to guides off). They are kept in the
-    publication (`guides` in `document.json`) and never printed or exported. Not yet: guides
-    of one page only, column guides, and margins of another size.
+    publication and never printed or exported.
+  * **Page guides, margins and columns** (0.3.79): a guide belongs to the page it is put on; one
+    put on the master page is on every page that uses it, as in Publisher. Page > *Margins* has
+    Wide, Moderate, Narrow, None or any size, and column and row guides; Page > *Guides* adds
+    and clears guides without the rulers. All are read from Publisher files.
+  * **Drop caps, continued notices and turned text** (0.3.79): Home > *Drop cap* makes the first
+    letter (or letters) of a paragraph two to four lines tall, or standing up from the line;
+    Text Box > *Continued...* puts "Continued on page 3" and "Continued from page 1" on linked
+    boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
+    All three are read from Publisher files. *Word document (to edit)* leaves out the large
+    letter's size and the notices, as Word has neither inside a text box.
   * **Text styles** (0.3.65): Home > Styles lists Title, Heading, Subheading, Body and Caption,
     each in its look. Picking one gives the paragraph the cursor is in (or every paragraph of a
     selected box) the style's size, weight and spacing, and its name; the font and colour stay
@@ -459,7 +473,10 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     every edge on its own), no shine on metallic styles; publications saved as .opub before
     0.3.45 keep the older flat depth until reopened from the .pub. Gradients of several
     colours, gradients from the middle out and texture fills are drawn (a texture is spread
-    over the letters rather than repeated at its own size).
+    over the letters rather than repeated at its own size). The two ring shapes are drawn
+    straight.
+  * Shapes filled with a picture or a texture, double lines and soft shadows are drawn since
+    0.3.79. Soft edges and reflections are not; File > Info says so when a file has them.
   * BorderArt (picture borders) is drawn from the tiles stored in the file, on Windows. In the
     editor a picture border can be added (eight built-in designs, or one already in the
     publication), resized or taken off. In the Word export it becomes a picture of the border

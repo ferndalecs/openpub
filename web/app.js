@@ -1048,9 +1048,9 @@
     }
     $('mfirst').checked = firstIsDifferent();
     $('mfirst').disabled = doc.pages.length < 2;
-    const items = doc.pages[current].shapes.filter((s) => s.from_master).length;
-    $('masterinfo').textContent = 'Master page: only the shared items (headers, footers, page numbers…) can be changed. ' +
-      (items ? `Changes reach all ${peers.length} page${peers.length === 1 ? '' : 's'} that use this master.` : `This page has no master items yet: shapes you add go on all ${peers.length} page${peers.length === 1 ? '' : 's'} without one.`);
+    const entry = masterEntry(masterOf(current)), several = masterList().length > 1;
+    const where = peers.length === doc.pages.length ? (peers.length === 1 ? 'the page' : `all ${peers.length} pages`) : pageRange(peers);
+    $('masterinfo').textContent = `${several && entry && entry.name ? entry.name : 'Master page'}: what you put here shows on ${where}.`;
   }
 
   // ---- geometry ----------------------------------------------------------------------------
@@ -2158,13 +2158,39 @@
   function onEditMouse() {
     if (editing) editing.moved = true;
   }
-  function onEditInput() {
+  function onEditInput(e) {
     if (editing) editing.changed = true;
+    if (editing && e && e.inputType === 'insertParagraph') oneDrop();
     // (something new typed: what was undone can't be redone any more)
     if (redoStack.length) { redoStack.length = 0; updateButtons(); }
     setDirty(true);
     // an empty line held beside a shape (render.js keepEmptyLines) flows normally once typed in
     if (editing) for (const p of editing.flow.querySelectorAll('.op-kept')) if (p.textContent.trim()) OpenPub.releaseEmpty(p);
+    // (typed in or beside a drop cap: the letters that are large may be others now)
+    if (editing && !(e && e.isComposing) && staleDrop()) refreshEdit();
+  }
+  const hasDrop = (d) => !!(d.dataset && d.dataset.p && d.dataset.p.includes('"drop"'));
+  /** Enter in a paragraph with a drop cap: only the part with the words' start keeps it. */
+  function oneDrop() {
+    const c = caretNow();
+    const divs = paraDivs(editing.flow), now = c && divs[c.a.p], before = c && divs[c.a.p - 1];
+    if (!now || !before || !hasDrop(now) || !hasDrop(before)) return;
+    const d = plainOf(before.textContent).trim() ? now : before;
+    const p = JSON.parse(d.dataset.p);
+    delete p.drop;
+    d.dataset.p = JSON.stringify(p);
+    d.style.paddingTop = '';
+  }
+  /** Whether a drop cap being typed at doesn't show the letters it should. */
+  function staleDrop() {
+    const divs = paraDivs(editing.flow);
+    if (!divs.some(hasDrop)) return false;
+    const paras = readFlow(editing.flow, editing.owner.paras);
+    return divs.some((d, i) => {
+      if (!hasDrop(d) || !paras[i]) return false;
+      const cap = d.querySelector('.op-drop');
+      return OpenPub.dropText(paras[i]) !== (cap ? plainOf(cap.textContent) : '');
+    });
   }
   // (the copy is plain text: the hyphenation points and joiners added for layout are left out)
   function onEditCopy(e) {
@@ -5205,6 +5231,69 @@
     format({ para: (p) => { p[key] = v; } });
   }
 
+  /** Text Box > Turn text: the words of the selected boxes on their side, as Publisher's Text
+   * Direction button does; again puts them the right way up. */
+  function turnText() {
+    let on = null;
+    editBodies((b) => {
+      if (on == null) on = !b.rotate;
+      if (on) b.rotate = 90; else delete b.rotate;
+    });
+  }
+
+  // ---- drop caps and "Continued on page" (0.3.79) --------------------------------------------
+  /** The drop cap of the paragraph the cursor is in, or of the selected box's first one. */
+  function dropNow() {
+    const owner = editing ? editing.owner : textSel ? textSel.owner : (targetOwners() || [])[0];
+    const p = owner && owner.paras[!editing && !textSel ? 0 : Math.min((editing ? (caretNow() || { a: { p: 0 } }).a.p : textSel.a.p), owner.paras.length - 1)];
+    return (p && p.drop) || null;
+  }
+  /** Makes the first letters of the paragraph large, `lines` lines tall (0 takes it off). A whole
+   * text box: its first paragraph, as a newspaper does. */
+  function setDrop(lines, up, letters) {
+    letters = Math.max(1, Math.min(15, letters || 1));
+    const caret = !!(editing || textSel);
+    format({
+      para: (p, i) => {
+        if (!lines) { delete p.drop; return; }
+        if (!caret && i > 0) return;
+        if (p.bullet) p.bullet = null; // (a drop cap or a bullet: not both, as in Publisher)
+        p.drop = Object.assign({}, p.drop, { lines, letters });
+        if (up) p.drop.up = up; else delete p.drop.up;
+      },
+    });
+  }
+  /** "(Continued on page 2)" at the foot of each linked box whose text goes on on another page,
+   * and "(Continued from page 1)" at the head of the one it goes on in; again takes them off. */
+  function toggleContinued() {
+    const c = sel && sel.shapes.length === 1 ? chainOf(sel.shape) : null;
+    if (!c || busy) return;
+    const on = c.some((f) => f.shape.text.continued_on || f.shape.text.continued_from);
+    if (!on && !c.some((f, i) => i && f.page !== c[i - 1].page)) {
+      showNotes(['The linked boxes are all on one page, so there is no other page to point to.'], 6000);
+      return;
+    }
+    commitEdit();
+    pushUndo();
+    const story = c[0].shape.text.paras, r0 = (story.find((p) => p.runs.some((r) => !r.object && r.text)) || story[0] || {}).runs;
+    const like = (r0 && r0.find((r) => !r.object)) || DEFAULT_RUN;
+    const words = (before) => {
+      const r = { text: before, font: like.font, size: 8, italic: true, color: like.color || '#000000' };
+      const run = (o) => Object.assign({}, DEFAULT_RUN, r, o);
+      return Object.assign({}, DEFAULT_PARA, { align: before.includes('from') ? 'left' : 'right', runs: [run({}), run({ text: '#', field: 'page' }), run({ text: ')' })] });
+    };
+    c.forEach((f, i) => {
+      const t = f.shape.text, next = c[i + 1], prev = c[i - 1];
+      delete t.continued_on;
+      delete t.continued_from;
+      if (on) return;
+      if (next && next.page !== f.page) t.continued_on = words('(Continued on page ');
+      if (prev && prev.page !== f.page) t.continued_from = words('(Continued from page ');
+    });
+    [...new Set(c.map((f) => f.page))].forEach(rerender);
+    updateButtons();
+  }
+
   // ---- objects list (0.3.72) ---------------------------------------------------------------
   // A panel beside the pages (Home > Objects list, Alt+F10) with every object of the page, the
   // front one first: click one to select it, also when it lies under another; the eye hides it
@@ -5621,6 +5710,7 @@
     tog('vt', body && (body.valign || 'top') === 'top');
     tog('vm', body && body.valign === 'middle');
     tog('vb', body && body.valign === 'bottom');
+    tog('turntext', !!(body && body.rotate));
     setv('ncols', body ? Math.max(1, body.columns || 1) : '');
     setv('colgap', body ? fmtCm(body.column_gap || 0) : '');
 
@@ -5670,7 +5760,7 @@
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
     const text = s || !!textSel;
-    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'stylebtn'], text);
+    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
     en(['shadowbtn', 'shadowcolor', 'linkbtn', 'wrapbtn'], s);
@@ -5681,12 +5771,14 @@
     en(['bordersize'], s && sel.shapes.some((x) => x.border_art));
     en(['gx', 'gy', 'grot', 'rotl', 'rotr', 'rot0'], s);
     en(['gw', 'gh'], s && n === 1);
-    en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'ncols', 'colgap'], s && lv.some((x) => x.text));
+    en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap'], s && lv.some((x) => x.text));
     en(['fitbox', 'fittext'], s && !busy && fitTargets().length > 0);
     {
       const c = s && n === 1 ? chainOf(sel.shape) : null;
       const at = c ? c.findIndex((f) => f.shape === sel.shape) : -1;
       en(['linkbox'], s && !busy && !!linkSource());
+      en(['contbtn'], s && !busy && !!c);
+      $('contbtn').classList.toggle('on', (!!c && c.some((f) => f.shape.text.continued_on || f.shape.text.continued_from)));
       en(['unlinkbox', 'nextbox'], s && !busy && at >= 0 && at < c.length - 1);
       en(['prevbox'], s && !busy && at > 0);
     }
@@ -6863,6 +6955,7 @@
     wordart_near: (n) => `${n} WordArt heading${n > 1 ? 's are' : ' is'} drawn in a similar shape, not Publisher's exact one (circle, button and pour styles).`,
     shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
+    effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? "s aren't" : " isn't"} drawn.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
     link: (n) => `${n} link${n > 1 ? 's' : ''} to another page or to a file ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses are).`,
   };
@@ -7115,13 +7208,13 @@
       const card = mk('button', 'card');
       const sheet = mk('div', 'sheetbox');
       const mini = mk('div', 'mini');
-      const k = 118 / Math.max(420 * MM, w, h); // A3's long side fills the box (larger sizes are scaled down)
+      const k = 66 / Math.max(420 * MM, w, h); // A3's long side fills the box (larger sizes are scaled down)
       mini.style.width = Math.round(w * k) + 'px';
       mini.style.height = Math.round(h * k) + 'px';
       sheet.appendChild(mini);
       card.appendChild(sheet);
       card.appendChild(mk('b', '', name));
-      card.appendChild(mk('span', '', what));
+      card.appendChild(mk('span', '', what.replace(' \u00b7 ', '\n')));
       card.addEventListener('click', () => send({ cmd: 'new', width: w, height: h }));
       box.appendChild(card);
     }
@@ -7893,7 +7986,10 @@
     const shownTo = cellK ? Infinity : flow.classList.contains('op-cut') ? flow.getBoundingClientRect().bottom
       : frame && frame.classList.contains('op-whole') ? Infinity : (frame || box).getBoundingClientRect().bottom;
     const cols = flow.opCols, flowLeft = flow.getBoundingClientRect().left;
-    const colOf = (rc) => (cols ? Math.max(0, Math.floor(((rc.left - flowLeft) / k + 0.5) / (cols.w + cols.gap))) : 0);
+    // (a drop cap, and a "Continued on page" notice, stand beside or under the lines: a frame of
+    // their own in Word, as a column is)
+    let apart = 0;
+    const colOf = (rc) => (apart ? apart : cols ? Math.max(0, Math.floor(((rc.left - flowLeft) / k + 0.5) / (cols.w + cols.gap))) : 0);
     const styles = [], styleKeys = new Map();
     const styleOfRun = (run) => {
       const st = cleanRun(Object.assign({}, run, { text: '' }));
@@ -7936,8 +8032,12 @@
       t = t.replace(/[\u00ad\u200b\u2060\ufeff]/g, '');
       return symbolFont(font) ? t.replace(/[\uf020-\uf0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000)) : t;
     };
-    for (const para of flow.children) {
+    let aparts = 1000;
+    const besides = frame ? [...frame.querySelectorAll(':scope > .op-notice > .op-para')] : [];
+    for (const para of [...flow.children, ...besides]) {
       if (!para.classList.contains('op-para') || para.style.visibility === 'hidden') continue;
+      apart = besides.includes(para) ? ++aparts : 0;
+      const paraApart = apart, capApart = para.opCapText ? ++aparts : 0;
       let pending = null; // a space waiting to see whether a word follows it on its line
       const walker = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -7947,8 +8047,10 @@
         const inside = node.parentElement.closest('.op-obj, .op-wrap');
         if (!owner || owner === para || !owner.opRun || (inside && flow.contains(inside))) continue;
         const run = owner.opRun, s = styleOfRun(run);
+        const now = owner.opCap != null ? capApart : paraApart;
+        if (now !== apart) { apart = now; pending = null; }
         // the baseline: the CSS baseline of the run's letters (render.js styleRun) - not for raised or lowered text
-        const asc = owner.opLine && !run.script ? (owner.opLine.base + owner.opLine.shift) * k : null;
+        const asc = owner.opCap != null ? owner.opCap * k : owner.opLine && !run.script ? (owner.opLine.base + owner.opLine.shift) * k : null;
         const sizePx = (run.size || 10) * k;
         const text = node.nodeValue;
         const put = (rc, t) => {
@@ -7999,6 +8101,7 @@
         }
       }
     }
+    apart = 0;
     // the dots, dashes or line that lead to a tab stop (render.js leadTab) are a word of their own
     for (const tab of flow.querySelectorAll('.op-tab[data-lead]')) {
       const inside = tab.closest('.op-obj, .op-wrap');
@@ -8693,6 +8796,7 @@
   on('fittext', shrinkTextToFit);
   on('linkbox', armLink);
   on('unlinkbox', breakLink);
+  on('contbtn', toggleContinued);
   on('prevbox', () => stepLinked(-1));
   on('nextbox', () => stepLinked(1));
   onChange('wastyle', (v) => setWordArt(null, parseInt(v, 10)));
@@ -8801,6 +8905,12 @@
   on('indr', () => indent(1));
   for (const b of document.querySelectorAll('[data-bullet]')) b.addEventListener('click', () => setBullet(b.dataset.bullet));
   for (const b of document.querySelectorAll('[data-number]')) b.addEventListener('click', () => setNumbering(parseInt(b.dataset.number, 10), parseInt($('numstart').value, 10) || 1));
+  for (const b of document.querySelectorAll('#droppop [data-drop]')) b.addEventListener('click', () => setDrop(+b.dataset.drop, +(b.dataset.up || 0), Math.round(+$('dropn').value) || 1));
+  $('dropn').addEventListener('change', () => {
+    const d = dropNow();
+    if (d) setDrop(d.lines, d.up || 0, Math.round(+$('dropn').value) || 1);
+  });
+  $('dropbtn').addEventListener('click', () => { const d = dropNow(); $('dropn').value = d ? d.letters || 1 : 1; }, true);
   for (const b of document.querySelectorAll('[data-spacing]')) b.addEventListener('click', () => setSpacing(parseFloat(b.dataset.spacing), false));
   onChange('numstart', (v) => {
     const st = currentStyle();
@@ -8911,6 +9021,7 @@
   on('vt', () => setVAlign('top'));
   on('vm', () => setVAlign('middle'));
   on('vb', () => setVAlign('bottom'));
+  on('turntext', turnText);
   onChange('ncols', (v) => setColumns(parseFloat(v)));
   onChange('colgap', (v) => setColumnGap(parseLen(v, 'cm')));
   // Table
@@ -9008,7 +9119,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -9252,6 +9363,7 @@
     /** Internals for automated checks (see tools/apptest.js and tools/edittest.js). */
     test: {
       doc: () => doc, sheets: () => sheets, select, selectMany, selectAll, startEdit, commitEdit, format, addText, addBasic, addTable, addPage, deletePage, duplicatePage, movePage, duplicate, removeSelected,
+      turnText, setDrop, dropNow, toggleContinued,
       shapeEl, goTo, undo: () => restore(undoStack, redoStack), redo: () => restore(redoStack, undoStack), send, exportPdf,
       state: () => ({ sel, editing: !!editing, textSel, cellSel, dirty, undo: undoStack.length, masterMode, cropMode, tab: activeTab, current, busy }),
       reorder, groupSel, ungroupSel, nudge, setGeom, setRotation, rotateBy, setFill, setTransparency, setLine,

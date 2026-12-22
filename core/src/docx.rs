@@ -1083,7 +1083,9 @@ impl<'a> Exporter<'a> {
         if let Some(i) = f.image {
             if i < self.used.len() {
                 self.used[i] = true;
-                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>");
+                // (a texture is repeated at its own size)
+                let how = if f.tile.is_some() { "<a:tile tx=\"0\" ty=\"0\" sx=\"100000\" sy=\"100000\" flip=\"none\" algn=\"tl\"/>" } else { "<a:stretch><a:fillRect/></a:stretch>" };
+                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\"/>{how}</a:blipFill>");
             }
         }
         let col = |c: &str| {
@@ -2614,7 +2616,7 @@ fn shadow_offset(sh: &Shadow) -> Option<(i64, i64)> {
 fn shadow_xml(sh: Option<&Shadow>) -> String {
     let Some(sh) = sh else { return String::new() };
     let Some((dist, dir)) = shadow_offset(sh) else { return String::new() };
-    format!("<a:effectLst><a:outerShdw dist=\"{dist}\" dir=\"{dir}\" algn=\"tl\" rotWithShape=\"1\">{}</a:outerShdw></a:effectLst>", color_xml(&sh.color, sh.opacity))
+    format!("<a:effectLst><a:outerShdw blurRad=\"{}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"tl\" rotWithShape=\"1\">{}</a:outerShdw></a:effectLst>", (sh.blur.clamp(0.0, 200.0) * 12700.0).round() as i64, color_xml(&sh.color, sh.opacity))
 }
 
 /// Word 2010 text effects for WordArt letters: the shape's shadow, outline and fill.
@@ -2630,7 +2632,8 @@ fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>
     if let Some((sh, (dist, dir))) = shadow.and_then(|sh| shadow_offset(sh).map(|d| (sh, d))) {
         let _ = write!(
             o,
-            "<w14:shadow w14:blurRad=\"0\" w14:dist=\"{dist}\" w14:dir=\"{dir}\" w14:sx=\"100000\" w14:sy=\"100000\" w14:kx=\"0\" w14:ky=\"0\" w14:algn=\"tl\">{}</w14:shadow>",
+            "<w14:shadow w14:blurRad=\"{}\" w14:dist=\"{dist}\" w14:dir=\"{dir}\" w14:sx=\"100000\" w14:sy=\"100000\" w14:kx=\"0\" w14:ky=\"0\" w14:algn=\"tl\">{}</w14:shadow>",
+            (sh.blur.clamp(0.0, 200.0) * 12700.0).round() as i64,
             clr(&sh.color, sh.opacity)
         );
     }

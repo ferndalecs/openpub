@@ -950,6 +950,7 @@ fn main() -> wry::Result<()> {
                 }
                 Some("maximize") => window.set_maximized(msg["on"].as_bool().unwrap_or(true)),
                 // a real click or key press in the page
+                Some("uiPicture") => testaid::picture(&webview, msg["name"].as_str().unwrap_or("window")),
                 Some("cdp") => testaid::cdp(&webview, msg["method"].as_str().unwrap_or(""), &msg["params"].to_string()),
                 _ => {}
             },
@@ -1726,7 +1727,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             return;
         }
         Some("quit") if cfg!(debug_assertions) => UserEvent::Quit,
-        Some("moveWindow") | Some("maximize") | Some("cdp") if cfg!(debug_assertions) => UserEvent::TestAid(msg.clone()),
+        Some("moveWindow") | Some("maximize") | Some("cdp") | Some("uiPicture") if cfg!(debug_assertions) => UserEvent::TestAid(msg.clone()),
         // the folder is always chosen in the program's own window (a test names it instead)
         Some("convertFolder") => {
             let Some(to) = msg["to"].as_str().and_then(convert::Format::parse) else { return };

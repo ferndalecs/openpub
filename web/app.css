@@ -174,8 +174,8 @@ kbd { font: inherit; color: var(--muted); }
 /* inserting a table by pointing at its size */
 .tblgridlabel { padding: 4px 6px 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .tblgrid { display: grid; grid-template-columns: repeat(10, 18px); gap: 3px; padding: 0 6px 4px; }
-#bar .tblgrid button { width: 18px; height: 18px; min-width: 0; padding: 0; border: 1px solid #c9c5bc; border-radius: 2px; background: #fff; }
-#bar .tblgrid button.on { background: var(--accent-soft); border-color: var(--accent); }
+#bar .pop .tblgrid button { width: 18px; height: 18px; min-width: 0; padding: 0; border: 1px solid #a8a296; border-radius: 2px; background: #fff; }
+#bar .pop .tblgrid button.on { background: var(--accent-soft); border-color: var(--accent); }
 #assocask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 8px; padding: 12px 16px; margin: 0 0 18px; max-width: 760px; }
 #assocask[hidden] { display: none; }
 #assocask span { color: var(--ink); }
@@ -444,6 +444,7 @@ body.drawing .guideline, .guideline.fixed { pointer-events: none; }
 #bar .pop [role=menuitemradio]::before, #bar .pop #masterfirst::before, #bar .pop #guideshow::before { content: ""; width: 12px; flex: none; }
 #bar .pop [role=menuitemradio][aria-checked=true]::before, #bar .pop #masterfirst[aria-checked=true]::before, #bar .pop #guideshow[aria-checked=true]::before { content: "\2713"; }
 #masterpop .note { margin-left: auto; color: var(--muted); font-size: 11.5px; padding-left: 14px; }
+#bar .pop button.sep { border-top: 1px solid var(--bar-line); border-radius: 0; }
 #masterlist { max-height: 260px; overflow: auto; display: flex; flex-direction: column; }
 #marginpop .mgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; border-top: 1px solid var(--bar-line); margin-top: 3px; padding-top: 4px; }
 #marginpop .mgrid .popfield { justify-content: space-between; }
@@ -533,6 +534,7 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #filebody .lead { color: var(--muted); margin: 0 0 18px; max-width: 640px; line-height: 1.45; }
 #filebody button { font: inherit; color: inherit; cursor: pointer; }
 #filebody button.primary { color: var(--accent-ink); }
+#filebody p > button.primary { height: 34px; padding: 0 18px; border-radius: 6px; border: 1px solid var(--accent); }
 #filebody button.big { height: 38px; padding: 0 22px; border-radius: 6px; border: 1px solid var(--accent); font-size: 14px; }
 #filebody button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cards { display: flex; flex-wrap: wrap; gap: 18px; }
@@ -542,6 +544,11 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #schoolbox { margin-bottom: 8px; }
 .card { width: 168px; background: none; border: 1px solid transparent; border-radius: 8px; padding: 12px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .card:hover { background: var(--hover); border-color: var(--bar-line); }
+/* (blank page sizes are small, so that the ready-made designs show without scrolling) */
+#newcards { gap: 2px 4px; }
+#newcards .card span { white-space: pre-line; text-align: center; line-height: 1.35; }
+#newcards .card { width: 126px; padding: 8px 4px; gap: 4px; }
+#newcards .card .sheetbox { height: 70px; }
 .card .sheetbox { height: 124px; display: flex; align-items: flex-end; justify-content: center; }
 .card .mini { background: #fff; border: 1px solid #b9b4aa; box-shadow: 0 2px 6px rgba(0,0,0,.16); }
 .card b { font-weight: 600; }

@@ -70,8 +70,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 10) a drop cap, a "Continued on page" notice, a shape filled with a texture
+    fn drops(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(drops),
+            serde_json::Value::Object(o) => ["drop", "continued_on", "continued_from"].iter().any(|k| o.get(*k).is_some_and(|x| x.is_object())) || o.get("tile").is_some_and(|x| x.is_array()) || o.values().any(drops),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if doc.get("number_format").is_some_and(|v| v.is_string()) || doc.get("number_start").and_then(|v| v.as_u64()).unwrap_or(0) > 1 || dates(doc) {
+    let needed = if drops(doc) {
+        10
+    } else if doc.get("number_format").is_some_and(|v| v.is_string()) || doc.get("number_start").and_then(|v| v.as_u64()).unwrap_or(0) > 1 || dates(doc) {
         9
     } else if hidden(doc) {
         8

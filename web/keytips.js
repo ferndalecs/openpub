@@ -15,7 +15,7 @@
   const FIXED = {
     paste: 'V', cut: 'X', copy: 'C', bold: '1', italic: '2', underline: '3', strike: '4', sub: '5', super: '6',
     painter: 'FP', font: 'FF', size: 'FS', grow: 'FG', shrink: 'FK', color: 'FC', hilite: 'I',
-    al: 'AL', ac: 'AC', ar: 'AR', aj: 'AJ', bul: 'U', num: 'N', indl: 'AO', indr: 'AI', spbtn: 'K', stylebtn: 'L', findbtn: 'FD',
+    al: 'AL', ac: 'AC', ar: 'AR', aj: 'AJ', bul: 'U', num: 'N', indl: 'AO', indr: 'AI', spbtn: 'K', dropbtn: 'RC', stylebtn: 'L', findbtn: 'FD',
     objbtn: 'AP', group: 'GG', ungroup: 'GU', front: 'BF', back: 'BB', fwd: 'BR', bwd: 'BW',
   };
   let armed = false;   // Alt is down and nothing else has been pressed

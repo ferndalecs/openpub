@@ -176,6 +176,17 @@
 
   const faceKey = (run) => run.font + '|' + (run.bold ? 'b' : '') + (run.italic ? 'i' : '') + '|' + run.size;
 
+  /** The baseline below the top of its line, as Publisher has it: the ascent plus most of the line
+   * gap, extra line spacing going underneath. With "exactly" spacing it goes above instead, and
+   * a line tighter than single has everything closer in proportion (tools/makeprobe20.vbs: 12pt
+   * Calibri, exactly 10, 16 and 30pt). */
+  function pubBaseline(run, para, single, lh, bm) {
+    const f = FONTS[run.font];
+    const base = f ? (f.ascent + 0.85 * f.gap) * run.size : (single - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
+    if (!para.spacing_exact || !(single > 0)) return base;
+    return lh >= single ? base + lh - single : base * lh / single;
+  }
+
   /** The run a paragraph's other runs are lined up with (styleRun): how it is placed, and how
    * far the browser's rounded numbers for its size put its box from where that says. */
   function lineRef(run, para) {
@@ -183,8 +194,7 @@
     const lh = para.spacing_exact ? para.spacing : para.spacing * em * run.size;
     const bm = cssMetrics(run.font, run.bold, run.italic);
     const cssBase = (lh - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
-    const f = FONTS[run.font];
-    const pubBase = f ? (f.ascent + 0.85 * f.gap) * run.size : (em * run.size - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
+    const pubBase = pubBaseline(run, para, em * run.size, lh, bm);
     const x = cssMetrics(run.font, run.bold, run.italic, run.size);
     const real = (lh - (x.asc + x.desc) * run.size) / 2 + x.asc * run.size;
     return { key: faceKey(run), shift: pubBase - cssBase, e: real - cssBase, pub: pubBase, top: cssBase, dAsc: (bm.asc - x.asc) * run.size };
@@ -247,9 +257,8 @@
     // spacing underneath. Move the text to where Publisher has it.
     const bm = cssMetrics(run.font, run.bold, run.italic);
     const cssBase = (lh - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
-    const f = FONTS[run.font];
     const single = em * run.size;
-    const pubBase = f ? (f.ascent + 0.85 * f.gap) * run.size : (single - (bm.asc + bm.desc) * run.size) / 2 + bm.asc * run.size;
+    const pubBase = pubBaseline(run, para, single, lh, bm);
     const shift = pubBase - cssBase;
     if (Math.abs(shift) > 0.01) { s.position = 'relative'; s.top = pt(shift); }
     // where a line has to end to fit a frame, below the bottom of the letters' box: a single line
@@ -375,6 +384,52 @@
     return JSON.stringify(o);
   }
 
+  /** The drop cap of a paragraph (0.3.79): { runs: the large letters, rest: the runs after them,
+   * size, base (its baseline), width, lines, lh, single }; null when it has none, or nothing to
+   * make large. Measured on Publisher's own PDFs (tools/makeprobe19.vbs, makeprobe20.vbs): the
+   * letters' ink - down to the baseline, or to the end of a tail - fills the space from just
+   * under the paragraph's top to the baseline of the last line, whatever the font; the words
+   * start 1pt after the letters. */
+  let dropCanvas = null;
+  function dropCap(p) {
+    const dc = p.drop;
+    if (!dc || p.bullet || !(dc.lines >= 2 && dc.lines <= 30)) return null;
+    let want = Math.max(1, Math.min(60, dc.letters || 1));
+    const runs = [], rest = [];
+    for (const r of p.runs) {
+      if (want <= 0 || r.object || r.field) { want = 0; rest.push(r); continue; }
+      const chars = [...r.text];
+      let n = 0;
+      while (n < chars.length && want > 0 && !/[\t\n]/.test(chars[n])) { n++; if (chars[n - 1] !== '\u00ad') want--; }
+      const head = chars.slice(0, n).join('');
+      if (head) runs.push(Object.assign({}, r, { text: head }));
+      if (n < chars.length) { want = 0; rest.push(Object.assign({}, r, { text: chars.slice(n).join('') })); }
+    }
+    if (!runs.some((r) => /\S/.test(r.text))) return null;
+    const body = rest.find((r) => !r.object && /\S/.test(r.text || '')) || runs[0];
+    const single = lineEm(body.font, body.bold, body.italic) * body.size;
+    const lh = p.spacing_exact ? p.spacing : p.spacing * single;
+    const base = (dc.lines - 1) * lh + pubBaseline(body, p, single, lh, cssMetrics(body.font, body.bold, body.italic));
+    const looks = runs.map((r) => Object.assign({}, r, {
+      font: dc.font || r.font, bold: dc.bold != null ? !!dc.bold : !!r.bold, italic: dc.italic != null ? !!dc.italic : !!r.italic,
+      color: HEX6.test(dc.color || '') ? dc.color : r.color, script: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, underline: false,
+    }));
+    if (!dropCanvas) dropCanvas = document.createElement('canvas').getContext('2d');
+    let up = 0, down = 0;
+    for (const r of looks) {
+      dropCanvas.font = `${r.italic ? 'italic ' : ''}${r.bold ? 'bold ' : ''}1000px ${fontFamily(r.font)}`;
+      const m = dropCanvas.measureText(symbolText(r.text, r.font));
+      up = Math.max(up, m.actualBoundingBoxAscent / 1000);
+      down = Math.max(down, m.actualBoundingBoxDescent / 1000);
+    }
+    const size = Math.min(1000, (base - 0.4) / Math.max(0.15, up + down));
+    for (const r of looks) r.size = size;
+    return {
+      runs: looks, text: runs, rest, size, base: base - down * size, lines: dc.lines, up: Math.min(dc.up || 0, dc.lines - 1), lh, single,
+      width: looks.reduce((w, r) => w + textWidth(r, r.text), 0) + 1,
+    };
+  }
+
   function renderPara(p, ctx) {
     const d = el('div', 'op-para');
     if (ctx.editable) d.dataset.p = paraKey(p);
@@ -393,6 +448,7 @@
     if (indent1) s.textIndent = pt(indent1);
     if (p.before) s.marginTop = pt(p.before);
     if (p.after) s.marginBottom = pt(p.after);
+    const cap = dropCap(p);
     const first = p.runs[0];
     // Spaces set larger than the words beside them don't make a line taller in Publisher (Year 7
     // booklet p18: two 16pt spaces before 14pt "Task:", the line is a 14pt line; Worksheet 5 p2:
@@ -422,7 +478,38 @@
     // shapes the text would avoid (browsers would move the line down until it fits instead)
     const lone = p.runs.every((r) => r.object || !r.text.trim()) && p.runs.filter((r) => r.object).length === 1 && p.runs.some((r) => r.object && r.object.kind === 'picture');
     let off = 0; // position in the paragraph (model characters)
-    for (const run of p.runs) {
+    if (cap) {
+      // (a float: the words of the lines beside it start after it. The letters are in it as they
+      // are in the paragraph, so editing reads them back with their own look.)
+      const w = el('span', 'op-drop');
+      s.textIndent = '';
+      if (cap.up) s.paddingTop = pt(cap.up * cap.lh);
+      w.style.cssText = `float:left;position:relative;width:${pt(cap.width)};height:${pt((cap.lines - 0.3) * cap.lh)};margin-top:${pt(-cap.up * cap.lh)};margin-left:${pt(indent1)}`;
+      const box = el('span', 'op-dropin');
+      const cm = cssMetrics(cap.runs[0].font, cap.runs[0].bold, cap.runs[0].italic, cap.size);
+      box.style.cssText = `position:absolute;left:0;top:${pt(cap.base - (cm.asc - cm.desc) / 2 * cap.size)};white-space:pre;line-height:0`;
+      cap.runs.forEach((run, i) => {
+        const span = el('span', 'op-cap');
+        span.opOff = off;
+        span.opRun = run;
+        off += run.text.length;
+        styleRun(span, run, p);
+        span.style.lineHeight = '0';
+        span.style.position = '';
+        span.style.top = '';
+        const m = cssMetrics(run.font, run.bold, run.italic, run.size);
+        span.opLine = null; // (not a line to measure by)
+        span.opCap = m.asc * run.size;
+        if (ctx.editable) span.dataset.r = runKey(cap.text[i]);
+        span.textContent = symbolText(run.text, run.font);
+        box.appendChild(span);
+      });
+      w.appendChild(box);
+      d.opCapText = cap.text.map((r) => r.text).join('');
+      d.appendChild(w);
+      any = true;
+    }
+    for (const run of cap ? cap.rest : p.runs) {
       if (run.object) {
         const o = el('span', 'op-obj');
         o.opOff = off++;
@@ -740,7 +827,7 @@
 
   function renderFlow(paras, ctx) {
     const flow = el('div', 'op-flow');
-    let prev = null;
+    let prev = null, last = null;
     for (const p of paras) {
       const b = p.bullet;
       if (b && b.number != null) {
@@ -750,7 +837,12 @@
       } else if (p.runs.some((r) => r.text || r.object)) {
         prev = null; // an empty paragraph doesn't end a list
       }
-      flow.appendChild(renderPara(p, ctx));
+      const d = renderPara(p, ctx);
+      // (the space after a paragraph and before the next add up in Publisher: 6 and 6pt are 12.
+      // The browser would only leave the larger)
+      if (last && last.after > 0 && p.before > 0) d.style.marginTop = pt(last.after + p.before);
+      last = p;
+      flow.appendChild(d);
     }
     // space after the last paragraph doesn't count towards the height of the text
     if (flow.lastChild) flow.lastChild.style.marginBottom = '0';
@@ -1740,6 +1832,40 @@
     for (const t of root.querySelectorAll('.op-turn')) if (t.opTurn) t.style.transform = t.opTurn;
   }
 
+  /** The "(Continued on page 2)" and "(Continued from page 1)" notices of a linked frame
+   * (0.3.79), where there is a box for the text to go on to or come from: each takes a line of
+   * the frame - the first, or the last that fits - and stands on that line's baseline
+   * (tools/makeprobe18.vbs). [{ top, y, room, node }] */
+  function noticesOf(body, ctx, frame, m) {
+    const chain = (body.continued_on || body.continued_from) && ctx.storyFrames ? ctx.storyFrames.get(body.story) : null;
+    if (!chain) return [];
+    const at = chain.findIndex((f) => (f.shape.text.chain || 0) === (body.chain || 0));
+    const story = chain[0].shape.text.paras || [];
+    let run = null;
+    for (const p of story) { run = p.runs.find((r) => !r.object && /\S/.test(r.text || '')); if (run) { run = { r: run, p }; break; } }
+    if (at < 0 || !run) return [];
+    const single = lineEm(run.r.font, run.r.bold, run.r.italic) * run.r.size;
+    const lh = run.p.spacing_exact ? run.p.spacing : run.p.spacing * single;
+    const base = pubBaseline(run.r, run.p, single, lh, cssMetrics(run.r.font, run.r.bold, run.r.italic));
+    const h = frame.h - m[1] - m[3];
+    const out = [];
+    const add = (para, other, top) => {
+      if (!para || !other || !para.runs || !para.runs.length || h < 2 * lh) return;
+      const page = ctx.pageNumber;
+      ctx.pageNumber = ctx.pageTextOf(other.page);
+      const node = renderPara(Object.assign({}, para, { before: 0, after: 0, drop: null }), Object.assign({}, ctx, { editable: false, numberOff: false, noHyphen: true }));
+      ctx.pageNumber = page;
+      const r = para.runs[0];
+      const em = lineEm(r.font, r.bold, r.italic) * r.size;
+      const own = pubBaseline(r, para, em, para.spacing_exact ? para.spacing : para.spacing * em, cssMetrics(r.font, r.bold, r.italic));
+      const line = top ? 0 : Math.max(1, Math.floor((h - single + 0.375) / lh)) * lh;
+      out.push({ top, y: m[1] + line + base - own, room: top ? lh : h - line, node });
+    };
+    add(body.continued_from, chain[at - 1], true);
+    add(body.continued_on, chain[at + 1], false);
+    return out;
+  }
+
   function renderTextBody(body, ctx, frame, area) {
     const box = el('div', 'op-text');
     const owner = body;
@@ -1760,6 +1886,11 @@
       m = turned === 90 ? [m[1], m[2], m[3], m[0]] : [m[3], m[0], m[1], m[2]];
       body = Object.assign({}, body, { margins: m });
       frame = Object.assign(Object.create(Object.getPrototypeOf(frame)), frame, { w: frame.h, h: frame.w, opTurnedFrom: frame });
+    }
+    const notices = frame ? noticesOf(body, ctx, frame, m) : [];
+    if (notices.length) {
+      m = notices.reduce((v, n) => (n.top ? [v[0], v[1] + n.room, v[2], v[3]] : [v[0], v[1], v[2], v[3] + n.room]), m);
+      body = Object.assign({}, body, { margins: m });
     }
     box.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
     box.style.justifyContent = body.valign === 'middle' ? 'center' : body.valign === 'bottom' ? 'flex-end' : 'flex-start';
@@ -1802,6 +1933,13 @@
       }
     }
     box.appendChild(flow);
+    for (const n of notices) {
+      const holder = el('div', 'op-notice');
+      holder.contentEditable = 'false';
+      holder.style.cssText = `position:absolute;left:${pt(m[0])};right:${pt(m[2])};top:${pt(n.y)}`;
+      holder.appendChild(n.node);
+      box.appendChild(holder);
+    }
     if (turned) {
       // (frame.w and frame.h are the turned box's here: the frame's height and width)
       const turn = el('div', 'op-turn');
@@ -1840,7 +1978,7 @@
 
   function paint(node, shape, svg) {
     const f = shape.fill;
-    if (f && !f.image && HEX16.test(f.pattern || '') && /^#[0-9a-f]{6}$/i.test(f.color)) {
+    if (f && f.image == null && HEX16.test(f.pattern || '') && /^#[0-9a-f]{6}$/i.test(f.color)) {
       const id = 'opp' + (++gradId);
       const u = PATTERN_DOT, p = svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: 8 * u, height: 8 * u });
       p.appendChild(svgEl('rect', { width: 8 * u, height: 8 * u, fill: /^#[0-9a-f]{6}$/i.test(f.back || '') ? f.back : '#ffffff' }));
@@ -1850,12 +1988,15 @@
       svg.appendChild(defs);
       node.setAttribute('fill', `url(#${id})`);
       if (f.opacity < 1) node.setAttribute('fill-opacity', f.opacity);
-    } else if (f && Number.isInteger(f.image) && IMAGE_URL && (node.tagName === 'text' || node.hasAttribute('data-wa'))) {
-      // WordArt filled with a picture or texture (marble, wood...): the picture spread over
-      // the letters (Publisher repeats a texture at its own size; spread is close on lettering)
+    } else if (f && Number.isInteger(f.image) && IMAGE_URL) {
+      // A picture spread over the shape; a texture (marble, wood...) repeated at its own size
+      // from the shape's top left. (Spread over the letters of WordArt: close, on lettering.)
       const id = 'opi' + (++gradId);
-      const p = svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
-      const im = svgEl('image', { width: 1, height: 1, preserveAspectRatio: 'none' });
+      const lettering = node.tagName === 'text' || node.hasAttribute('data-wa');
+      const t = !lettering && Array.isArray(f.tile) && f.tile.length === 2 && f.tile.every((v) => v >= 1 && v < 5000) ? f.tile : null;
+      const p = t ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: t[0], height: t[1] })
+        : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
+      const im = svgEl('image', { width: t ? t[0] : 1, height: t ? t[1] : 1, preserveAspectRatio: 'none' });
       im.setAttribute('href', IMAGE_URL(f.image));
       p.appendChild(im);
       const defs = svgEl('defs', {});
@@ -1863,7 +2004,7 @@
       svg.appendChild(defs);
       node.setAttribute('fill', `url(#${id})`);
       if (f.opacity < 1) node.setAttribute('fill-opacity', f.opacity);
-    } else if (f && !f.image) {
+    } else if (f && f.image == null) {
       if (f.color2) {
         const id = 'opg' + (++gradId);
         // (more than two colours: WordArt's rainbow, chrome and gold styles)
@@ -2050,9 +2191,21 @@
       const inset = l.inset && insetShape(shape) && shape.w > lw && shape.h > lw && p.fill !== false;
       const scaleAbout = (by) => `translate(${by} ${by}) scale(${(shape.w - 2 * by) / shape.w} ${(shape.h - 2 * by) / shape.h})`;
       const compound = l.compound || 0;
+      const strands = { 1: [[0, 1 / 3], [2 / 3, 1]], 2: [[0, 0.6], [0.8, 1]], 3: [[0, 0.2], [0.4, 1]], 4: [[0, 1 / 6], [5 / 12, 7 / 12], [5 / 6, 1]] }[compound];
+      // a straight line: the strands side by side, the first on the left of its direction
+      if (strands && p.fill === false && geo.ends && /^M[-\d.e ,]+L?[-\d.e ,]+$/i.test(p.d) && (shape.w > 0 || shape.h > 0)) {
+        const len = Math.hypot(shape.w, shape.h), nx = shape.h / len, ny = -shape.w / len;
+        for (const [a, b] of strands) {
+          const n = node.cloneNode(), off = (0.5 - (a + b) / 2) * lw;
+          n.setAttribute('stroke-width', (b - a) * lw);
+          n.setAttribute('transform', `translate(${nx * off} ${ny * off})`);
+          svg.appendChild(n);
+        }
+        continue;
+      }
       if (compound && p.fill !== false && shape.w > 3 * lw && shape.h > 3 * lw) {
         // double / thick-thin / thin-thick / triple lines: separate strokes inside one band
-        const parts = { 1: [[0, 1 / 3], [2 / 3, 1]], 2: [[0, 0.6], [0.8, 1]], 3: [[0, 0.2], [0.4, 1]], 4: [[0, 1 / 6], [5 / 12, 7 / 12], [5 / 6, 1]] }[compound] || [[0, 1]];
+        const parts = strands || [[0, 1]];
         const base = inset ? 0 : -lw / 2;
         for (const [a, b] of parts) {
           const n = node.cloneNode();
@@ -2258,6 +2411,8 @@
     const sh = shape.shadow;
     if (!sh) return;
     const c = /^#[0-9a-f]{6}$/i.test(sh.color || '') ? sh.color : '#808080';
+    // (Publisher's softness is the whole width of the fade; the browser's is half of it)
+    const blur = sh.blur > 0 && sh.blur <= 200 ? sh.blur / 2 : 0;
     const op = Math.max(0, Math.min(1, sh.opacity == null ? 1 : sh.opacity));
     const dx = isFinite(sh.dx) ? sh.dx : 0, dy = isFinite(sh.dy) ? sh.dy : 0;
     const svgs = [...d.children].filter((e) => e.classList && e.classList.contains('op-svg') && e.getAttribute('width') !== '0');
@@ -2267,7 +2422,7 @@
       || (!shape.border_art && (svgs.length || opaquePic) && (shape.fill || (!shape.text && (shape.image == null || opaquePic))));
     if (!vector) {
       const a = Math.round(op * 255).toString(16).padStart(2, '0');
-      d.style.filter = `drop-shadow(${pt(dx)} ${pt(dy)} 0 ${c}${a})`;
+      d.style.filter = `drop-shadow(${pt(dx)} ${pt(dy)} ${blur ? pt(blur / 2) : 0} ${c}${a})`;
       return;
     }
     const painted = (e, name) => {
@@ -2303,7 +2458,7 @@
     // (one box for all of them: a see-through shadow isn't darker where the outline meets the fill)
     const box = el('div', 'op-shadow');
     box.setAttribute('aria-hidden', 'true');
-    box.style.cssText = `position:absolute;left:${pt(dx)};top:${pt(dy)};width:100%;height:100%;pointer-events:none` + (op < 1 ? `;opacity:${op}` : '');
+    box.style.cssText = `position:absolute;left:${pt(dx)};top:${pt(dy)};width:100%;height:100%;pointer-events:none` + (op < 1 ? `;opacity:${op}` : '') + (blur ? `;filter:blur(${pt(blur / 2)})` : '');
     // a stretched or slanted shadow (0.3.63, model.rs Shadow::matrix)
     const m = Array.isArray(sh.matrix) && sh.matrix.length === 4 && sh.matrix.every((v) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= 8) ? sh.matrix : null;
     if (m) {
@@ -2962,7 +3117,7 @@
     const words = (n) => /\S/.test(n.data.replace(/[­⁠\u200B ]/g, ''));
     const lines = [];
     for (const span of flow.querySelectorAll('span')) {
-      if (span.classList.contains('op-wrap') || span.closest('.op-obj')) continue;
+      if (span.classList.contains('op-wrap') || span.classList.contains('op-cap') || span.closest('.op-obj')) continue;
       const tn = span.firstChild;
       if (!tn || tn.nodeType !== 3) continue;
       const para = span.closest('.op-para');
@@ -3056,7 +3211,7 @@
         pos += len;
       }
       const para = Object.assign({}, src, { runs: runs.length ? runs : [Object.assign({}, src.runs[0] || {}, { text: '' })] });
-      if (a > 0) { para.bullet = null; para.first = 0; para.before = 0; } // a paragraph carried on from the previous frame
+      if (a > 0) { para.bullet = null; para.drop = null; para.first = 0; para.before = 0; } // a paragraph carried on from the previous frame
       if (b < Infinity) para.after = 0;
       out.push(para);
     }
@@ -3095,7 +3250,7 @@
       // the first piece of this paragraph whose line runs past the bottom
       const items = [];
       for (const span of para.querySelectorAll('*')) {
-        if (span.opOff == null) continue;
+        if (span.opOff == null || span.classList.contains('op-cap')) continue; // (a drop cap goes with its first line)
         const tn = span.firstChild && span.firstChild.nodeType === 3 && !span.dataset.field ? span.firstChild : null;
         if (tn) {
           let off = span.opOff;
@@ -3344,6 +3499,8 @@
       pxPerPt: () => scale * 96 / 72,
     };
     IMAGE_URL = ctx.imageUrl;
+    ctx.storyFrames = storyChains(doc);
+    ctx.pageTextOf = (i) => pageText(doc, doc.pages[i] ? doc.pages[i].number : i + 1);
     ctx.wraps = computeWraps(page);
     flushViews();
     ctx.chains = chainViews(doc, index, ctx);
@@ -3384,5 +3541,8 @@
     return wrap;
   }
 
-  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  /** The letters of a paragraph that are drawn as its drop cap ('' for none). */
+  const dropText = (p) => { const c = dropCap(p); return c ? symbolText(c.text.map((r) => r.text).join(''), c.runs[0].font) : ''; };
+
+  window.OpenPub = { dropText, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

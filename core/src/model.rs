@@ -77,7 +77,9 @@ pub struct Document {
 ///   7  (0.3.71) no page number on the first page (`Document::hide_first_number`)
 ///   8  (0.3.72) hidden objects (`Shape::hidden`)
 ///   9  (0.3.74) page numbers in another style or from another number, dates that update
-pub const OPUB_FORMAT: u32 = 9;
+///  10  (0.3.79) drop caps (`Para::drop`), "Continued on page" notices (`TextBody::continued_on`),
+///      shapes filled with a texture (`Fill::tile`)
+pub const OPUB_FORMAT: u32 = 10;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -319,11 +321,14 @@ pub struct Shadow {
     pub matrix: Option<[f64; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<[f64; 2]>,
+    /// How far the shadow's edge fades, in points (0: a hard edge).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub blur: f64,
 }
 
 impl Default for Shadow {
     fn default() -> Self {
-        Shadow { color: "#808080".into(), opacity: 1.0, dx: 2.0, dy: 2.0, matrix: None, origin: None }
+        Shadow { color: "#808080".into(), opacity: 1.0, dx: 2.0, dy: 2.0, matrix: None, origin: None, blur: 0.0 }
     }
 }
 
@@ -422,6 +427,10 @@ pub struct Fill {
     /// Picture used as the fill.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<usize>,
+    /// The picture is a texture, repeated from the shape's top left: the size of one tile in
+    /// points (None: one picture, stretched over the shape).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile: Option<[f64; 2]>,
     /// A two-colour pattern: 8 × 8 dots, row by row from the top, as 16 hex digits; a set bit is
     /// drawn in `color`, a clear one in `back`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -439,7 +448,7 @@ pub struct Fill {
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill { color: "#ffffff".into(), opacity: 1.0, color2: None, angle: 0.0, image: None, pattern: None, back: None, stops: Vec::new(), radial: false }
+        Fill { color: "#ffffff".into(), opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, pattern: None, back: None, stops: Vec::new(), radial: false }
     }
 }
 
@@ -538,6 +547,13 @@ pub struct TextBody {
     /// chain holds the story's paragraphs; the text flows on into the others in order.
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub chain: u32,
+    /// "(Continued on page 2)" on this frame's last line, and "(Continued from page 1)" on its
+    /// first, when the text carries on in another frame (0.3.79). The `page` field in them is
+    /// the other frame's page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_on: Option<Box<Para>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<Box<Para>>,
     /// Rectangles (left, top, right, bottom, relative to the frame) of other shapes the text
     /// has to flow around.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -635,9 +651,32 @@ pub struct Para {
     pub spacing_exact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bullet: Option<Bullet>,
+    /// The paragraph's first letters drawn large, over several lines (0.3.79).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drop: Option<DropCap>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tabs: Vec<Tab>,
     pub runs: Vec<Run>,
+}
+
+/// A drop cap: the first `letters` letters, `lines` lines tall, standing `up` lines above the
+/// first line of the words. What isn't given is as in the words. (Measured with
+/// tools/makeprobe19.vbs and makeprobe20.vbs; drawn in web/render.js `dropCap`.)
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct DropCap {
+    pub lines: u32,
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub up: u32,
+    pub letters: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]

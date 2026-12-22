@@ -583,6 +583,20 @@ struct ParaProps {
     list_start: Option<u32>,
     /// (position in EMU, kind, leader character or 0)
     tabs: Vec<(u32, u32, u32)>,
+    drop: Option<DropProps>,
+}
+
+/// A drop cap as stored (measured with tools/makeprobe19.vbs): its height in lines, how many of
+/// them stand above the words, how many letters; and its own font, colour, bold and italic.
+#[derive(Default, Clone)]
+struct DropProps {
+    lines: u32,
+    up: u32,
+    letters: u32,
+    font: Option<u32>,
+    color: Option<u32>,
+    bold: bool,
+    italic: bool,
 }
 
 fn run_props(bs: &[Block]) -> RunProps {
@@ -644,6 +658,17 @@ fn run_props(bs: &[Block]) -> RunProps {
 
 fn para_props(bs: &[Block]) -> ParaProps {
     let mut p = ParaProps::default();
+    if let Some(lines) = int(bs, 0x08).filter(|n| (2..=30).contains(n)) {
+        p.drop = Some(DropProps {
+            lines,
+            up: int(bs, 0x2c).unwrap_or(0).min(lines - 1),
+            letters: int(bs, 0x2d).unwrap_or(1).clamp(1, 60),
+            font: int(bs, 0x53),
+            color: list(bs, 0x56).and_then(|l| int(l, 0)),
+            bold: has(bs, 0x54),
+            italic: has(bs, 0x55),
+        });
+    }
     for b in bs {
         match (b.id, &b.val) {
             (0x03, BVal::Int(v)) => p.bullet_font = Some(*v),
@@ -693,6 +718,7 @@ impl ParaProps {
             list_style: self.list_style.or(base.list_style),
             list_sep: self.list_sep.or(base.list_sep),
             list_start: self.list_start.or(base.list_start),
+            drop: self.drop.clone().or_else(|| base.drop.clone()),
             tabs: if self.tabs.is_empty() { base.tabs.clone() } else { self.tabs.clone() },
         }
     }

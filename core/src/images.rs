@@ -404,3 +404,28 @@ pub fn rgba(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let (w, h) = (img.width(), img.height());
     Some((img.into_raw(), w, h))
 }
+
+/// A picture's size in points at the dots per inch it says it has (96 when it doesn't say).
+pub fn natural_size(b: &[u8]) -> Option<[f64; 2]> {
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    let be = |i: usize, n: usize| b.get(i..i + n).map(|v| v.iter().fold(0u32, |a, x| a << 8 | *x as u32));
+    let dpi = if b.starts_with(&[0xff, 0xd8]) && b.get(6..11) == Some(b"JFIF\0") {
+        let k = match b.get(13) {
+            Some(1) => 1.0,
+            Some(2) => 2.54,
+            _ => 0.0,
+        };
+        (be(14, 2)? as f64 * k, be(16, 2)? as f64 * k)
+    } else if b.starts_with(b"\x89PNG") {
+        // (pixels per metre)
+        let at = b.windows(4).take(4096).position(|w| w == b"pHYs");
+        match at {
+            Some(i) if b.get(i + 12) == Some(&1) => (be(i + 4, 4)? as f64 * 0.0254, be(i + 8, 4)? as f64 * 0.0254),
+            _ => (0.0, 0.0),
+        }
+    } else {
+        (0.0, 0.0)
+    };
+    let of = |px: u32, d: f64| px as f64 * 72.0 / if (10.0..=2400.0).contains(&d) { d } else { 96.0 };
+    Some([of(w, dpi.0), of(h, dpi.1)]).filter(|s| s[0] >= 1.0 && s[1] >= 1.0)
+}
