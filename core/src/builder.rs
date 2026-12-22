@@ -225,6 +225,48 @@ struct PageInfo {
     visible: bool,
     /// The page-sized shape that carries the page background's fill.
     background: Option<u32>,
+    /// The master page's items are left off ("None" in Publisher's list of master pages).
+    ignore_master: bool,
+    /// The chunks with its margins and columns (a master page's) and its ruler guides.
+    layout: Option<u32>,
+    guides: Option<u32>,
+    name: String,
+}
+
+/// A chunk of guides (type 0x4c, measured with tools/makeprobe15.vbs): places across the page,
+/// then down it. For margins: the left and right margin with the middles of the gaps between the
+/// columns in between, then the same for the top and bottom; the gaps are kept as their halves.
+#[derive(Default, Debug, Clone)]
+struct GuideChunk {
+    v: Vec<f64>,
+    h: Vec<f64>,
+    gap: [f64; 2],
+}
+impl GuideChunk {
+    /// As margins, for a page `w` by `h` points; `None` if they can't be.
+    fn layout(&self, w: f64, h: f64) -> Option<Layout> {
+        let (l, r) = (*self.v.first()?, *self.v.last()?);
+        let (t, b) = (*self.h.first()?, *self.h.last()?);
+        if self.v.len() < 2 || self.h.len() < 2 || !(l >= 0.0 && t >= 0.0 && r > l && b > t && r <= w + 0.5 && b <= h + 0.5) {
+            return None;
+        }
+        let r2 = |v: f64| (v * 100.0).round() / 100.0;
+        Some(Layout {
+            left: r2(l),
+            top: r2(t),
+            right: r2((w - r).max(0.0)),
+            bottom: r2((h - b).max(0.0)),
+            columns: (self.v.len() - 1).min(20) as u32,
+            rows: (self.h.len() - 1).min(20) as u32,
+            column_gap: r2((self.gap[0] * 2.0).clamp(0.0, 200.0)),
+            row_gap: r2((self.gap[1] * 2.0).clamp(0.0, 200.0)),
+        })
+    }
+    /// As guides dragged out of the rulers.
+    fn guides(&self, w: f64, h: f64) -> Guides {
+        let on = |list: &[f64], max: f64| list.iter().copied().filter(|v| *v >= 0.0 && *v <= max).take(100).map(|v| (v * 100.0).round() / 100.0).collect();
+        Guides { h: on(&self.h, h), v: on(&self.v, w) }
+    }
 }
 
 #[derive(Default)]
@@ -232,6 +274,7 @@ struct ContentsInfo {
     width: Option<f64>,
     height: Option<f64>,
     pages: Vec<PageInfo>,
+    guides: HashMap<u32, GuideChunk>,
     palette: Vec<[u8; 3]>,
     default_tab: Option<f64>,
     /// page numbers: the first section's style (0 1, 1 I, 2 i, 3 A, 4 a) and first number
@@ -306,7 +349,17 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                     Some(BVal::Bytes(x)) => x.first().copied().unwrap_or(0) != 0,
                     _ => true,
                 };
-                pages.insert(*seq, PageInfo { seq: *seq, shapes, master: int(&bs, 0xd), is_master: kind == 3, visible, background: int(&bs, 0xa) });
+                let name = match find(&bs, 0xf).map(|b| &b.val) {
+                    Some(BVal::Str(s)) => s.trim().chars().take(80).collect(),
+                    _ => String::new(),
+                };
+                pages.insert(*seq, PageInfo { seq: *seq, shapes, master: int(&bs, 0xd), is_master: kind == 3, visible, background: int(&bs, 0xa), ignore_master: has(&bs, 7), layout: int(&bs, 3), guides: int(&bs, 4), name });
+            }
+            0x4c => {
+                let bs = chunk_blocks(d, *off);
+                let at: Vec<f64> = list(&bs, 2).unwrap_or(&[]).iter().filter_map(|b| if let BVal::List(e) = &b.val { Some(emu(int(e, 1).unwrap_or(0))) } else { None }).collect();
+                let across = (int(&bs, 6).unwrap_or(0) as usize).min(at.len());
+                info.guides.insert(*seq, GuideChunk { v: at[..across].to_vec(), h: at[across..].to_vec(), gap: [emu(int(&bs, 4).unwrap_or(0)), emu(int(&bs, 5).unwrap_or(0))] });
             }
             0x46 => {
                 // picture borders (BorderArt): each has a list of pictures and, for its eight
@@ -1479,7 +1532,12 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         let number = doc.pages.len() as u32 + 1;
         let mut page = Page { name: format!("Page {number}"), number, id: p.seq, shapes: Vec::new(), ..Default::default() };
         // the page's own background, or else its master page's
-        let master = p.master.and_then(|m| masters.get(&m));
+        let used = p.master.and_then(|m| masters.get(&m));
+        // ("Ignore master page": nothing of it on this page)
+        let master = used.filter(|_| !p.ignore_master);
+        page.master = Some(master.map_or(0, |m| m.seq));
+        page.guides = p.guides.and_then(|g| info.guides.get(&g)).map(|g| g.guides(page_w, page_h)).unwrap_or_default();
+        page.layout = used.and_then(|m| m.layout).and_then(|g| info.guides.get(&g)).and_then(|g| g.layout(page_w, page_h));
         let back = p.background.or(master.and_then(|m| m.background)).and_then(|seq| by_seq.get(&seq));
         if let Some(f) = back.and_then(|sh| cv.fill(sh, true)) {
             if f.color2.is_some() || f.image.is_some() || f.pattern.is_some() {
@@ -1510,6 +1568,35 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     if doc.pages.is_empty() {
         doc.notes.push("No pages could be read from this file.".into());
         doc.pages.push(Page { name: "Page 1".into(), number: 1, shapes: Vec::new(), ..Default::default() });
+    }
+    // the margins most pages have are the publication's; the master pages, with what is on one
+    // no page uses (its items are otherwise on the pages)
+    {
+        let common = doc.pages.iter().filter_map(|p| p.layout.as_ref()).max_by_key(|l| doc.pages.iter().filter(|p| p.layout.as_ref() == Some(*l)).count()).cloned();
+        for p in &mut doc.pages {
+            if p.layout == common {
+                p.layout = None;
+            }
+        }
+        doc.layout = common.filter(|l| *l != Layout::default());
+        let losses = cv.losses.clone();
+        for m in info.pages.iter().filter(|p| p.is_master) {
+            let mut out = Master { id: m.seq, name: m.name.clone(), ..Default::default() };
+            out.guides = m.guides.and_then(|g| info.guides.get(&g)).map(|g| g.guides(page_w, page_h)).unwrap_or_default();
+            if !doc.pages.iter().any(|p| p.master == Some(m.seq)) {
+                let mut v: Vec<u32> = m.shapes.clone();
+                v.sort_by_key(|s| stack.get(s).copied().unwrap_or((usize::MAX, 0)));
+                for sh in v.iter().filter_map(|s| by_seq.get(s)) {
+                    cv.convert(sh, None, true, &mut out.shapes);
+                }
+            }
+            doc.masters.push(out);
+        }
+        cv.losses = losses;
+        // the usual single master page needs no saying
+        if doc.masters.len() == 1 && doc.masters[0].guides.is_empty() && doc.masters[0].shapes.is_empty() && doc.masters[0].name == "Master Page A" {
+            doc.masters.clear();
+        }
     }
     doc.images = cv.images;
     if let Some(t) = &cv.text {

@@ -20,8 +20,17 @@ pub struct Document {
     pub number_start: u32,
     /// Guides to line things up with (0.3.66): dragged out of the rulers, the same on every
     /// page, never printed. Points from the page's top (`h`) and left (`v`).
+    /// (Since 0.3.79 a guide belongs to a page or to a master page - `Page::guides`,
+    /// `Master::guides` - and these, from older files, are given to the master pages.)
     #[serde(skip_serializing_if = "Guides::is_empty")]
     pub guides: Guides,
+    /// The master pages (0.3.79): their names, their guides, and - only while no page uses it -
+    /// what is on one (otherwise the pages hold it: `Shape::from_master`, `Page::master`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub masters: Vec<Master>,
+    /// The margins and column guides (0.3.79; none: Publisher's own, 36 pt all round).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
     /// The publication's text styles where they differ from OpenPub's own (0.3.65): name ->
     /// the look. Kept as the page wrote it (web/app.js STYLES).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -86,8 +95,45 @@ pub struct Guides {
     pub v: Vec<f64>,
 }
 impl Guides {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.h.is_empty() && self.v.is_empty()
+    }
+}
+
+/// A master page (`Document::masters`).
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct Master {
+    /// What `Page::master` says.
+    pub id: u32,
+    pub name: String,
+    /// Made by "Different first page" (used again when that is ticked again).
+    #[serde(skip_serializing_if = "is_false")]
+    pub first: bool,
+    #[serde(skip_serializing_if = "Guides::is_empty")]
+    pub guides: Guides,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<Shape>,
+}
+
+/// Margins, and the columns and rows they are divided into: lines to work to, never printed.
+/// Points; the gaps are the whole distance between two columns or rows.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Layout {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub columns: u32,
+    pub rows: u32,
+    pub column_gap: f64,
+    pub row_gap: f64,
+}
+impl Default for Layout {
+    fn default() -> Self {
+        // (what Publisher gives a blank publication)
+        Layout { left: 36.0, top: 36.0, right: 36.0, bottom: 36.0, columns: 1, rows: 1, column_gap: 5.67, row_gap: 5.67 }
     }
 }
 
@@ -141,6 +187,16 @@ pub struct Page {
     /// page when pages are moved: a link "page:<id>" on words goes to it (0.3.64).
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub id: u32,
+    /// The master page it uses (0.3.79): a `Master::id`, or 0 for none ("Ignore master page").
+    /// Not there in older files: pages that share master items then share a master.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master: Option<u32>,
+    /// Guides on this page only.
+    #[serde(skip_serializing_if = "Guides::is_empty")]
+    pub guides: Guides,
+    /// Margins of its own, where its master page's differ from `Document::layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
     pub shapes: Vec<Shape>,
     /// Colour behind everything on the page (set in OpenPub).
     #[serde(skip_serializing_if = "Option::is_none")]

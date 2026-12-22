@@ -59,6 +59,8 @@
     <symbol id="i-pagedel" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M5.8 7.3l4.4 4.4M10.2 7.3l-4.4 4.4"/></symbol>
     <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13.5V3M3.5 7 8 2.5 12.5 7"/></symbol>
     <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 2.5V13M3.5 9 8 13.5 12.5 9"/></symbol>
+    <symbol id="i-margins" viewBox="0 0 16 16"><path d="M2.5 1.5h11v13h-11z"/><path d="M5 1.5v13M11 1.5v13M2.5 4h11M2.5 12h11" stroke-width=".7"/></symbol>
+    <symbol id="i-guides" viewBox="0 0 16 16"><path d="M2.5 1.5h11v13h-11z" stroke-width=".8"/><path d="M6.5 0v16M0 9.5h16"/></symbol>
     <symbol id="i-master" viewBox="0 0 16 16"><path d="M5.5 1.5h7.5v10"/><path d="M3 4h7.5v10.5H3z"/><path d="M5 7h3.5"/></symbol>
     <symbol id="i-rowabove" viewBox="0 0 16 16"><rect x="1.5" y="7.5" width="13" height="7" rx=".5"/><path d="M1.5 11h13M8 1v5M5.5 3.5h5"/></symbol>
     <symbol id="i-rowbelow" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="7" rx=".5"/><path d="M1.5 5h13M8 10v5M5.5 12.5h5"/></symbol>
@@ -425,8 +427,46 @@
         </div>
         <div class="gl">Order</div>
       </div>
+      <div class="grp" role="group" aria-label="Margins and guides">
+        <div class="gb col">
+          <div class="r">
+            <button id="marginbtn" class="ib" aria-haspopup="true" aria-expanded="false" title="Margins and column guides: lines to work to, never printed"><svg class="i"><use href="#i-margins"/></svg>Margins ▾</button>
+            <div class="pop" id="marginpop" hidden>
+              <button data-margin="wide" title="2.54 cm on every side">Wide<span class="note">2.54 cm</span></button>
+              <button data-margin="moderate" title="1.27 cm on every side: the usual margins">Moderate<span class="note">1.27 cm</span></button>
+              <button data-margin="narrow" title="0.64 cm on every side">Narrow<span class="note">0.64 cm</span></button>
+              <button data-margin="none" title="Work right up to the edge of the page (most printers leave a white edge)">None<span class="note">0 cm</span></button>
+              <div class="mgrid">
+                <label class="popfield">Left <input id="mgl" type="text" inputmode="decimal" aria-label="Left margin in centimetres"></label>
+                <label class="popfield">Right <input id="mgr" type="text" inputmode="decimal" aria-label="Right margin in centimetres"></label>
+                <label class="popfield">Top <input id="mgt" type="text" inputmode="decimal" aria-label="Top margin in centimetres"></label>
+                <label class="popfield">Bottom <input id="mgb" type="text" inputmode="decimal" aria-label="Bottom margin in centimetres"></label>
+                <label class="popfield">Columns <input id="mgcols" type="number" min="1" max="20" aria-label="Column guides: number of columns"></label>
+                <label class="popfield">Rows <input id="mgrows" type="number" min="1" max="20" aria-label="Row guides: number of rows"></label>
+                <label class="popfield">Gap <input id="mggap" type="text" inputmode="decimal" aria-label="Gap between columns and rows in centimetres"></label>
+              </div>
+            </div>
+          </div>
+          <div class="r">
+            <button id="guidebtn" class="ib" aria-haspopup="true" aria-expanded="false" title="Guides: lines on this page that objects snap to. Drag them out of the rulers too"><svg class="i"><use href="#i-guides"/></svg>Guides ▾</button>
+            <div class="pop" id="guidepop" hidden>
+              <button id="guideh" title="A line across the middle of the page: drag it where you want it">Add a guide across</button>
+              <button id="guidev" title="A line down the middle of the page: drag it where you want it">Add a guide down</button>
+              <button id="guideclear" title="Take the guides off this page (not the ones on the master page)">Clear guides on this page</button>
+              <button id="guideshow" title="Margins and guides are never printed, shown or not" role="menuitemcheckbox" aria-checked="true">Show margins and guides</button>
+            </div>
+          </div>
+        </div>
+        <div class="gl">Margins and guides</div>
+      </div>
       <div class="grp" role="group" aria-label="Master page">
-        <div class="gb"><button id="mastermode" class="big tog" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Master page</button></div>
+        <div class="gb"><button id="mastersbtn" class="big" aria-haspopup="true" aria-expanded="false" title="Choose which master page this page uses, or make another"><svg class="i"><use href="#i-pagedup"/></svg>Master pages ▾</button>
+          <div class="pop right" id="masterpop" hidden>
+            <div id="masterlist" role="group" aria-label="Master page for this page"></div>
+            <button id="masterall" title="Every page uses the master page this one does">Use this one for all pages</button>
+            <button id="masterfirst" role="menuitemcheckbox" aria-checked="false" title="Page 1 gets a master page of its own, so that it can have another header and footer, or none">Different first page</button>
+            <button id="masternew" title="A blank master page for this page">New master page</button>
+          </div><button id="mastermode" class="big tog" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Master page</button></div>
         <div class="gl">Master page</div>
       </div>
     </div>
@@ -832,6 +872,7 @@
   <svg class="i"><use href="#i-master"/></svg>
   <span id="masterinfo">Editing the master page.</span>
   <span class="mbtns"><button id="mheader" title="Type in the header (Tab goes to the centre, then to the right)">Header</button><button id="mfooter" title="Type in the footer (Tab goes to the centre, then to the right)">Footer</button><button id="mnumber" title="Put the page number where the cursor is">Insert page number</button><button id="mdate" title="Put today's date where the cursor is: it updates by itself">Insert date</button></span>
+  <label title="Page 1 has its own header and footer, or none"><input id="mfirst" type="checkbox">Different first page</label>
   <button id="mastershut" title="Back to the pages (Esc)">Close master page</button>
 </div>
 <main>

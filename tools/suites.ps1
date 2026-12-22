@@ -49,6 +49,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'guidetest', 150),
   @('samples\Worksheet_8.pub', 'templatetest', 150),
   @('samples\Worksheet_8.pub', 'hftest', 150),
+  @('samples\Worksheet_8.pub', 'mastertest', 150),
   @('samples\Worksheet_8.pub', 'fixtest', 150),
   @('samples\Worksheet_8.pub', 'qrtest', 150),
   @('samples\Worksheet_8.pub', 'objtest', 150),

@@ -456,60 +456,139 @@
   }
   // ---- guides (0.3.66) ---------------------------------------------------------------------
   // The margins objects snap to are drawn on every page, and guides can be dragged out of the
-  // rulers: a line across every page of the publication that objects snap to. A guide is moved
-  // by dragging it and removed by dragging it off the page. None of this is ever printed or
-  // exported (the lines are laid over the sheets, not put in the pages).
+  // rulers: lines that objects snap to. As in Publisher (0.3.79) a guide belongs to the page it
+  // was put on; one put on the master page is on every page that uses it, and is moved there. A
+  // guide is moved by dragging it and removed by dragging it off the page. None of this is ever
+  // printed or exported (the lines are laid over the sheets, not put in the pages).
   const guidesOn = () => document.body.classList.contains('guides');
-  /** The publication's guides, known numbers only: { h: [points from the top], v: [from the left] }. */
-  function guidesOf() {
-    const g = doc && doc.guides && typeof doc.guides === 'object' ? doc.guides : {};
+  const guideList = (g) => {
     const list = (a, max) => (Array.isArray(a) ? a.filter((v) => typeof v === 'number' && isFinite(v) && v >= 0 && v <= max).slice(0, 100) : []);
-    return doc ? { h: list(g.h, doc.height), v: list(g.v, doc.width) } : { h: [], v: [] };
+    return { h: list(g && g.h, doc.height), v: list(g && g.v, doc.width) };
+  };
+  /** The guides of page `i` itself, or (`master`) of its master page: { h: [points from the
+   * top], v: [from the left] }. */
+  function guidesOf(i, master) {
+    if (!doc || !doc.pages[i]) return { h: [], v: [] };
+    return guideList(master ? (masterEntry(masterOf(i)) || {}).guides : doc.pages[i].guides);
   }
-  function setGuideList(g) {
-    if (g.h.length || g.v.length) doc.guides = g; else delete doc.guides;
-    setDirty(true);
-    for (const s of sheets) if (s && s.rendered) drawGuides(s);
+  /** Every guide that shows on page `i`. */
+  function shownGuides(i) {
+    const m = guidesOf(i, true), p = masterMode ? { h: [], v: [] } : guidesOf(i);
+    return { h: p.h.concat(m.h), v: p.v.concat(m.v) };
   }
-  /** Adds a guide (`axis` 'h' or 'v') `pos` points down or across the page; says whether it did. */
+  function setGuideList(i, master, g) {
+    const o = master ? masterEntry(masterOf(i), true) : doc.pages[i];
+    if (!o) return false;
+    pushUndo(master ? null : i);
+    masterBase = null;
+    if (g.h.length || g.v.length) o.guides = g; else delete o.guides;
+    sheets.forEach((s, q) => { if (s && s.rendered && (master || q === i)) drawGuides(s); });
+    return true;
+  }
+  /** Adds a guide (`axis` 'h' or 'v') `pos` points down or across the current page - the master
+   * page, while it is open; says whether it did. */
   function addGuide(axis, pos) {
     if (!doc || (axis !== 'h' && axis !== 'v') || !(pos >= 0) || pos > (axis === 'h' ? doc.height : doc.width)) return false;
-    const g = guidesOf();
+    const g = guidesOf(current, masterMode);
     if (g[axis].length >= 100) return false;
     g[axis].push(Math.round(pos * 100) / 100);
-    setGuideList(g);
-    return true;
+    return setGuideList(current, masterMode, g);
   }
   function removeGuide(axis, i) {
-    const g = guidesOf();
+    const g = guidesOf(current, masterMode);
     if (!(i >= 0 && i < g[axis].length)) return false;
     g[axis].splice(i, 1);
-    setGuideList(g);
+    return setGuideList(current, masterMode, g);
+  }
+  /** Takes every guide off the current page (or off the master page, while it is open). */
+  function removeAllGuides() {
+    const g = guidesOf(current, masterMode);
+    if (!g.h.length && !g.v.length) return false;
+    return setGuideList(current, masterMode, { h: [], v: [] });
+  }
+
+  // ---- margins and column guides (0.3.79) --------------------------------------------------
+  // Page > Margins, with Publisher's choices. The margins of a Publisher file are read with it.
+  const LAYOUT = { left: 36, top: 36, right: 36, bottom: 36, columns: 1, rows: 1, column_gap: 5.67, row_gap: 5.67 };
+  /** The margins, columns and rows of page `i`, made to fit the page. */
+  function layoutOf(i) {
+    const pg = doc && doc.pages[i], from = (pg && pg.layout) || (doc && doc.layout) || {}, o = {};
+    for (const key of Object.keys(LAYOUT)) {
+      const v = from[key];
+      o[key] = typeof v === 'number' && isFinite(v) && v >= 0 ? v : LAYOUT[key];
+    }
+    o.columns = Math.max(1, Math.min(20, Math.round(o.columns)));
+    o.rows = Math.max(1, Math.min(20, Math.round(o.rows)));
+    if (doc && o.left + o.right > doc.width * 0.9) o.left = o.right = Math.min(o.left, doc.width * 0.1);
+    if (doc && o.top + o.bottom > doc.height * 0.9) o.top = o.bottom = Math.min(o.top, doc.height * 0.1);
+    return o;
+  }
+  /** Where the column guides (`v`) and row guides (`h`) of page `i` are: both edges of each gap. */
+  function columnGuides(i) {
+    const L = layoutOf(i), out = { h: [], v: [] };
+    for (const [axis, a, size, n, gap] of [['v', L.left, doc.width - L.left - L.right, L.columns, L.column_gap], ['h', L.top, doc.height - L.top - L.bottom, L.rows, L.row_gap]]) {
+      const one = (size - gap * (n - 1)) / n;
+      if (n < 2 || !(one > 4)) continue;
+      for (let c = 1; c < n; c++) out[axis].push(a + c * one + (c - 1) * gap, a + c * (one + gap));
+    }
+    return out;
+  }
+  /** Changes the margins or column guides of every page; says whether they can be that. */
+  function setLayout(change) {
+    if (!doc) return false;
+    const o = Object.assign(layoutOf(current), change);
+    if (Object.keys(LAYOUT).some((key) => typeof o[key] !== 'number' || !isFinite(o[key]) || o[key] < 0)) return false;
+    if (o.left + o.right > doc.width * 0.9 || o.top + o.bottom > doc.height * 0.9) return false;
+    if (o.columns < 1 || o.columns > 20 || o.rows < 1 || o.rows > 20 || o.column_gap > 200 || o.row_gap > 200) return false;
+    commitEdit();
+    pushUndo(null);
+    masterBase = null;
+    for (const p of doc.pages) delete p.layout;
+    if (Object.keys(LAYOUT).every((key) => Math.abs(o[key] - LAYOUT[key]) < 0.01)) delete doc.layout; else doc.layout = o;
+    for (const s of sheets) if (s && s.rendered) drawGuides(s);
     return true;
   }
-  function removeAllGuides() {
-    if (doc && doc.guides) setGuideList({ h: [], v: [] });
+  const MARGINS = { wide: 72, moderate: 36, narrow: 18, none: 0 };
+  function fillMargins() {
+    if (!doc) return;
+    const L = layoutOf(current), same = [L.top, L.right, L.bottom].every((v) => Math.abs(v - L.left) < 0.5);
+    for (const b of document.querySelectorAll('#marginpop [data-margin]')) b.setAttribute('aria-pressed', String(same && Math.abs(L.left - MARGINS[b.dataset.margin]) < 0.5));
+    for (const [id, key] of [['mgl', 'left'], ['mgt', 'top'], ['mgr', 'right'], ['mgb', 'bottom'], ['mggap', 'column_gap']]) $(id).value = fmtCm(L[key]);
+    $('mgcols').value = String(L.columns);
+    $('mgrows').value = String(L.rows);
   }
   /** Lays the margins and the guides over a sheet (or takes them off, when guides are hidden). */
   function drawGuides(s) {
     if (!s || !s.el) return;
-    for (const e of s.el.querySelectorAll(':scope > .guideline, :scope > .marginbox')) e.remove();
-    if (!doc || !guidesOn()) return;
-    const m = document.createElement('div');
+    for (const e of s.el.querySelectorAll(':scope > .guideline, :scope > .marginbox, :scope > .colguide')) e.remove();
+    if (!doc || !guidesOn() || !doc.pages[s.index]) return;
+    const L = layoutOf(s.index), m = document.createElement('div');
     m.className = 'marginbox';
-    m.style.cssText = `left:${SNAP_MARGIN * k()}px;top:${SNAP_MARGIN * k()}px;right:${SNAP_MARGIN * k()}px;bottom:${SNAP_MARGIN * k()}px`;
+    m.style.cssText = `left:${L.left * k()}px;top:${L.top * k()}px;right:${L.right * k()}px;bottom:${L.bottom * k()}px`;
     s.el.appendChild(m);
-    const g = guidesOf();
+    const cg = columnGuides(s.index);
     for (const axis of ['h', 'v']) {
-      g[axis].forEach((pos, i) => {
+      for (const pos of cg[axis]) {
         const e = document.createElement('div');
-        e.className = 'guideline ' + axis;
-        e.dataset.i = i;
-        e.title = 'A guide: drag it to move it, drag it off the page to remove it';
-        e.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
-        e.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { ev.preventDefault(); ev.stopPropagation(); dragGuide(axis, i, s, ev); } });
+        e.className = 'colguide ' + axis;
+        e.style.cssText = axis === 'v' ? `left:${pos * k()}px;top:${L.top * k()}px;bottom:${L.bottom * k()}px` : `top:${pos * k()}px;left:${L.left * k()}px;right:${L.right * k()}px`;
         s.el.appendChild(e);
-      });
+      }
+    }
+    for (const master of masterMode ? [true] : [true, false]) {
+      const g = guidesOf(s.index, master), fixed = master && !masterMode;
+      for (const axis of ['h', 'v']) {
+        g[axis].forEach((pos, i) => {
+          const e = document.createElement('div');
+          e.className = 'guideline ' + axis + (fixed ? ' fixed' : '');
+          e.dataset.i = i;
+          if (!fixed) e.title = 'A guide: drag it to move it, drag it off the page to remove it';
+          e.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
+          // (one on the master page is moved there: here the pointer goes through it)
+          if (!fixed) e.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { ev.preventDefault(); ev.stopPropagation(); dragGuide(axis, i, s, ev); } });
+          s.el.appendChild(e);
+        });
+      }
     }
   }
   /** Dragging a guide: one being moved (`i`) or a new one out of a ruler (`i` null), over sheet `s`. */
@@ -519,7 +598,7 @@
     live.className = 'guideline live ' + axis;
     live.style.pointerEvents = 'none';
     s.el.appendChild(live);
-    const old = i != null ? s.el.querySelector(`:scope > .guideline.${axis}[data-i="${i}"]`) : null;
+    const old = i != null ? s.el.querySelector(`:scope > .guideline.${axis}:not(.fixed)[data-i="${i}"]`) : null;
     if (old) old.style.visibility = 'hidden';
     const max = axis === 'h' ? doc.height : doc.width;
     const at = (e) => { const p = sheetPoint(s.el, e.clientX, e.clientY); return axis === 'h' ? p.y : p.x; };
@@ -533,10 +612,11 @@
       window.removeEventListener('pointerup', up, true);
       live.remove();
       const pos = at(e), on = pos >= 0 && pos <= max;
-      const g = guidesOf();
+      const g = guidesOf(s.index, masterMode);
+      if (i == null && !on) return; // (let go before it reached the page)
       if (i != null) g[axis].splice(i, 1);
-      if (on) g[axis].push(Math.round(pos * 100) / 100);
-      setGuideList(g);
+      if (on && g[axis].length < 100) g[axis].push(Math.round(pos * 100) / 100);
+      setGuideList(s.index, masterMode, g);
     };
     window.addEventListener('pointermove', move, true);
     window.addEventListener('pointerup', up, true);
@@ -557,7 +637,7 @@
     // a guide is dragged out of a ruler: the top one gives a line across, the left one a line down
     for (const [id, axis] of [['hruler', 'h'], ['vruler', 'v']]) {
       $(id).addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || !doc || !guidesOn() || masterMode) return;
+        if (e.button !== 0 || !doc || !guidesOn()) return;
         const s = sheets[sel && sheets[sel.page] ? sel.page : current];
         if (!s || !s.rendered) return;
         e.preventDefault();
@@ -640,7 +720,7 @@
 
   function snapshot(page) {
     // (with every page go the publication's text styles: changing a style changes pages and style)
-    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0 } : { page, json: JSON.stringify(doc.pages[page]) };
+    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), masters: JSON.stringify(doc.masters || []), layout: JSON.stringify(doc.layout || null), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0 } : { page, json: JSON.stringify(doc.pages[page]) };
   }
   /** Call before changing a page (or, with no argument, the list of pages). */
   function pushUndo(page) {
@@ -675,6 +755,8 @@
       if (e.numFormat) doc.number_format = e.numFormat; else delete doc.number_format;
       if (e.numStart) doc.number_start = e.numStart; else delete doc.number_start;
       if (e.noFirst) doc.hide_first_number = true; else delete doc.hide_first_number;
+      if (e.masters) { const ms = JSON.parse(e.masters); if (ms.length) doc.masters = ms; else delete doc.masters; }
+      if (e.layout) { const ly = JSON.parse(e.layout); if (ly) doc.layout = ly; else delete doc.layout; }
       if (e.styles) { const st = JSON.parse(e.styles); if (Object.keys(st).length) doc.styles = st; else delete doc.styles; }
       renumberLabels();
       buildThumbs();
@@ -725,15 +807,203 @@
   function masterSeqs(i) {
     return new Set(doc.pages[i].shapes.filter((s) => s.from_master).map((s) => s.seq));
   }
-  /** The pages that show the same master page as page i (including i). */
-  function masterPeers(i) {
-    const mine = masterSeqs(i);
-    const out = [];
-    doc.pages.forEach((p, q) => {
-      const s = masterSeqs(q);
-      if (mine.size ? [...s].some((x) => mine.has(x)) : s.size === 0) out.push(q);
+  // Which master page each page uses is kept in it (`page.master`, 0.3.79; 0: none, Publisher's
+  // "Ignore master page"). What is on a master page is on the pages that use it, marked
+  // `from_master`; while no page uses it, `doc.masters` holds it.
+  const isMasterId = (v) => Number.isInteger(v) && v >= 0;
+  const usedMasters = () => [...new Set(doc.pages.map((p) => p.master).filter((id) => id > 0))];
+  const freshMasterId = () => Math.max(0, ...doc.pages.map((p) => (isMasterId(p.master) ? p.master : 0)), ...(doc.masters || []).map((m) => m.id || 0)) + 1;
+  /** Pages from before 0.3.79 don't say which master page they use: those with a master item in
+   * common share one, and so do those with none. */
+  function settleMasters() {
+    if (doc.pages.every((p) => isMasterId(p.master))) return;
+    const bySeq = new Map();
+    let empty = 0;
+    doc.pages.forEach((p, i) => { if (p.master > 0) for (const x of masterSeqs(i)) bySeq.set(x, p.master); });
+    doc.pages.forEach((p, i) => {
+      if (isMasterId(p.master)) return;
+      const mine = [...masterSeqs(i)];
+      const hit = mine.find((x) => bySeq.has(x));
+      if (hit !== undefined) p.master = bySeq.get(hit);
+      else if (mine.length) p.master = freshMasterId();
+      else p.master = empty || (empty = freshMasterId());
+      for (const x of mine) bySeq.set(x, p.master);
     });
-    return out;
+  }
+  /** The master page that page i uses (its number; 0: none). */
+  function masterOf(i) {
+    settleMasters();
+    return doc.pages[i] ? doc.pages[i].master : 0;
+  }
+  /** What is kept about a master page (`make`: made if there is nothing yet). */
+  function masterEntry(id, make) {
+    if (!(id > 0)) return null;
+    let e = (doc.masters || []).find((m) => m && m.id === id);
+    if (!e && make) {
+      e = { id, name: masterName(id) };
+      (doc.masters || (doc.masters = [])).push(e);
+    }
+    return e || null;
+  }
+  /** The master pages, each { id, name, pages: [the pages that use it] }. */
+  function masterList() {
+    if (!doc) return [];
+    settleMasters();
+    const ids = usedMasters();
+    for (const m of doc.masters || []) if (m && m.id > 0 && !ids.includes(m.id)) ids.push(m.id);
+    ids.sort((a, b) => a - b);
+    const named = new Map(ids.map((id) => [id, ((doc.masters || []).find((m) => m.id === id) || {}).name || '']));
+    const taken = new Set(named.values());
+    let n = 0;
+    return ids.map((id) => {
+      let name = named.get(id);
+      while (!name) {
+        const letters = OpenPub.pageText({ number_format: 'A' }, ++n);
+        if (!taken.has('Master Page ' + letters)) name = 'Master Page ' + letters;
+      }
+      return { id, name, pages: doc.pages.map((p, i) => (p.master === id ? i : -1)).filter((i) => i >= 0) };
+    });
+  }
+  const masterName = (id) => { const m = masterList().find((x) => x.id === id); return m ? m.name : 'Master Page'; };
+  /** What is on a master page. */
+  function masterItems(id) {
+    const pg = doc.pages.find((p) => p.master === id);
+    if (pg) return pg.shapes.filter((s) => s.from_master);
+    const e = masterEntry(id);
+    return (e && e.shapes) || [];
+  }
+  /** Before `pages` stop using their master pages (or go): one that is left with no page keeps its things. */
+  function keepMasters(pages) {
+    for (const id of new Set(pages.map((i) => doc.pages[i].master))) {
+      if (!(id > 0) || doc.pages.some((p, i) => p.master === id && !pages.includes(i))) continue;
+      const items = masterItems(id);
+      if (items.length || masterEntry(id)) masterEntry(id, true).shapes = clone(items);
+    }
+  }
+  function useMaster(pages, id) {
+    const items = id > 0 ? clone(masterItems(id)) : [];
+    keepMasters(pages.filter((i) => doc.pages[i].master !== id));
+    for (const i of pages) {
+      const pg = doc.pages[i];
+      pg.master = id;
+      pg.shapes = clone(items).concat(pg.shapes.filter((s) => !s.from_master));
+    }
+    const e = masterEntry(id);
+    if (e) delete e.shapes; // (the pages have them now)
+  }
+  function afterMasters(pages) {
+    sel = null;
+    textSel = null;
+    hideSel();
+    for (const i of pages) redraw(i);
+    if (sheets[current]) renderSheet(sheets[current], true);
+    setDirty(true);
+    if (masterMode) updateMasterBar();
+    updateButtons();
+    drawObjects();
+  }
+  /** Page > Master pages: `pages` use master page `id` (0: none). */
+  function applyMaster(pages, id) {
+    if (!doc || busy) return false;
+    commitEdit();
+    if (id !== 0 && !masterList().some((m) => m.id === id)) return false;
+    pages = pages.filter((i) => doc.pages[i] && masterOf(i) !== id);
+    if (!pages.length) return true;
+    pushUndo(null);
+    masterBase = null;
+    useMaster(pages, id);
+    afterMasters(pages);
+    return true;
+  }
+  /** Page > Master pages > New: a blank master page for the current page, opened to work on. */
+  function newMaster() {
+    if (!doc || busy) return false;
+    commitEdit();
+    settleMasters();
+    if (masterMode) setMasterMode(false);
+    pushUndo(null);
+    masterBase = null;
+    const id = freshMasterId();
+    for (const m of masterList()) if (m.pages.length) masterEntry(m.id, true); // (names stay as they are)
+    useMaster([current], id);
+    masterEntry(id, true);
+    afterMasters([current]);
+    setMasterMode(true);
+    return true;
+  }
+  /** "Different first page": page 1 has a master page to itself. */
+  const firstIsDifferent = () => !!doc && doc.pages.length > 1 && masterOf(0) > 0 && doc.pages.slice(1).every((p) => p.master !== doc.pages[0].master);
+  /** On: page 1 gets a master page of its own, with what is on it now but without the header and
+   * footer. Off: page 1 uses the second page's master page again. */
+  function setDifferentFirst(on) {
+    if (!doc || busy || doc.pages.length < 2 || on === firstIsDifferent()) return false;
+    commitEdit();
+    pushUndo(null);
+    masterBase = null;
+    if (on) {
+      const was = findHeaderFooter(0, 'header'), foot = findHeaderFooter(0, 'footer');
+      const kept = (doc.masters || []).find((m) => m.first && !doc.pages.some((p) => p.master === m.id));
+      const id = kept ? kept.id : freshMasterId();
+      if (masterOf(0) > 0) masterEntry(masterOf(0), true);
+      const items = clone(doc.pages[0].shapes.filter((s) => s.from_master && s !== was && s !== foot));
+      useMaster([0], id);
+      if (!kept) {
+        // (items of their own: seq numbers are what older versions tell master pages apart by)
+        for (const s of items) reseq(s);
+        doc.pages[0].shapes = items.concat(doc.pages[0].shapes);
+        masterEntry(id, true).name = 'First page';
+        masterEntry(id).first = true;
+      }
+    } else {
+      const next = masterOf(1);
+      useMaster([0], next);
+    }
+    afterMasters([0]);
+    return true;
+  }
+  /** A page to work on the master page from: the current one, or the first that uses one. */
+  function masterPage() {
+    if (masterOf(current) > 0) return current;
+    const i = doc.pages.findIndex((p) => p.master > 0);
+    return i;
+  }
+  /** The Master pages menu. */
+  function fillMasters() {
+    const box = $('masterlist');
+    box.textContent = '';
+    if (!doc) return;
+    const mine = masterOf(current);
+    const row = (id, name, note) => {
+      const b = mk('button', '', name);
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(id === mine));
+      b.dataset.master = id;
+      b.title = id ? 'This page uses ' + name : 'Nothing from a master page on this page';
+      if (note) b.appendChild(mk('span', 'note', note));
+      b.addEventListener('click', () => { closeMenus(); applyMaster([current], id); });
+      box.appendChild(b);
+    };
+    for (const m of masterList()) row(m.id, m.name, m.pages.length ? pageRange(m.pages) : 'not used');
+    row(0, 'None');
+    $('masterfirst').setAttribute('aria-checked', String(firstIsDifferent()));
+    $('masterfirst').disabled = doc.pages.length < 2;
+    $('masterall').disabled = doc.pages.every((p) => p.master === mine);
+  }
+  /** [0, 1, 2, 5] as "pages 1-3, 6". */
+  function pageRange(list) {
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      let j = i;
+      while (j + 1 < list.length && list[j + 1] === list[j] + 1) j++;
+      out.push(j > i ? `${list[i] + 1}\u2013${list[j] + 1}` : String(list[i] + 1));
+      i = j;
+    }
+    return (list.length === 1 ? 'page ' : 'pages ') + (out.length > 6 ? out.slice(0, 5).join(', ') + '\u2026' : out.join(', '));
+  }
+  /** The pages that use the same master page as page i (including i). */
+  function masterPeers(i) {
+    const id = masterOf(i);
+    return id > 0 ? doc.pages.map((p, q) => (p.master === id ? q : -1)).filter((q) => q >= 0) : [i];
   }
   /** Gives every peer page the master items of page i. */
   function spreadMaster(i, peers) {
@@ -747,6 +1017,12 @@
   }
   function setMasterMode(on) {
     commitEdit();
+    if (on && !masterMode && doc && !(masterOf(current) > 0)) {
+      // this page uses no master page: the first one that does shows it, or else it gets one
+      const i = masterPage();
+      if (i < 0) { newMaster(); return; }
+      goTo(i);
+    }
     select(0, null);
     const was = masterMode;
     masterMode = !!on;
@@ -758,12 +1034,20 @@
     $('masterbar').hidden = !masterMode;
     $('mastermode').setAttribute('aria-pressed', String(masterMode));
     if (masterMode) updateMasterBar();
+    if (was !== masterMode && doc) for (const s of sheets) if (s && s.rendered) drawGuides(s);
     updateButtons();
     updateSelInfo();
   }
   function updateMasterBar() {
     if (!doc) return;
     const peers = masterPeers(current);
+    if (!(masterOf(current) > 0)) {
+      setMasterMode(false);
+      showNotes([`Page ${current + 1} doesn't use a master page (Page > Master pages).`], 5000);
+      return;
+    }
+    $('mfirst').checked = firstIsDifferent();
+    $('mfirst').disabled = doc.pages.length < 2;
     const items = doc.pages[current].shapes.filter((s) => s.from_master).length;
     $('masterinfo').textContent = 'Master page: only the shared items (headers, footers, page numbers…) can be changed. ' +
       (items ? `Changes reach all ${peers.length} page${peers.length === 1 ? '' : 's'} that use this master.` : `This page has no master items yet: shapes you add go on all ${peers.length} page${peers.length === 1 ? '' : 's'} without one.`);
@@ -2725,17 +3009,19 @@
   // the right. The boxes are master-page items marked with their role; a header or footer read
   // from a Publisher file is known by its place.
   const HF_H = 21.6;
-  const hfTabs = () => { const w = doc.width - 2 * SNAP_MARGIN - 5.76; return [{ pos: w / 2, align: 'center' }, { pos: w - 1, align: 'right' }]; };
+  const hfTabs = () => { const L = layoutOf(current), w = doc.width - L.left - L.right - 5.76; return [{ pos: w / 2, align: 'center' }, { pos: w - 1, align: 'right' }]; };
   function newHeaderFooter(role) {
+    const L = layoutOf(current);
     const body = newTextBody('');
     body.paras = [Object.assign({}, DEFAULT_PARA, { tabs: hfTabs(), runs: [Object.assign({}, DEFAULT_RUN, { size: 10, text: '' })] })];
-    return { kind: 'text', shape_type: 202, from_master: true, role, wrap: 'through', x: SNAP_MARGIN, y: role === 'header' ? SNAP_MARGIN - HF_H : doc.height - SNAP_MARGIN, w: doc.width - 2 * SNAP_MARGIN, h: HF_H, text: body };
+    return { kind: 'text', shape_type: 202, from_master: true, role, wrap: 'through', x: L.left, y: role === 'header' ? Math.max(0, L.top - HF_H) : Math.min(doc.height - L.bottom, doc.height - HF_H), w: doc.width - L.left - L.right, h: HF_H, text: body };
   }
   /** The header or footer on a page, if it has one. */
   function findHeaderFooter(page, role) {
+    const L = layoutOf(page);
     const list = doc.pages[page].shapes.filter((s) => s.from_master && s.kind === 'text' && s.text && !s.rotation);
     return list.find((s) => s.role === role)
-      || list.find((s) => !s.role && s.w > doc.width / 2 && (role === 'header' ? s.y > -2 && s.y + s.h <= SNAP_MARGIN + 2 : s.y >= doc.height - SNAP_MARGIN - 2 && s.y + s.h <= doc.height + 2)) || null;
+      || list.find((s) => !s.role && s.w > doc.width / 2 && (role === 'header' ? s.y > -2 && s.y + s.h <= Math.max(L.top, 36) + 2 : s.y >= doc.height - Math.max(L.bottom, 36) - 2 && s.y + s.h <= doc.height + 2)) || null;
   }
   const noWords = (s) => s.text.paras.every((p) => p.runs.every((r) => !r.field && !r.object && !/\S/.test(r.text || '')));
   let hfMade = null; // the box just made for typing in: gone again if nothing is typed
@@ -2743,8 +3029,8 @@
   function editHeaderFooter(role) {
     if (!doc || busy) return false;
     commitEdit();
-    const page = current;
     if (!masterMode) setMasterMode(true);
+    const page = current;
     let s = findHeaderFooter(page, role);
     if (s) {
       s.role = role;
@@ -2844,7 +3130,9 @@
   function setPageNumber(at) {
     if (!doc || (at != null && !Object.prototype.hasOwnProperty.call(NUMBER_PLACES, at))) return false;
     commitEdit();
-    const page = current, peers = masterPeers(page), pg = doc.pages[page];
+    const page = masterPage();
+    if (page < 0) { showNotes(['No page uses a master page, so there is nowhere to put the page number. Choose one in Page > Master pages first.'], 7000); return false; }
+    const peers = masterPeers(page), pg = doc.pages[page];
     pushUndo(null);
     masterBase = null;
     for (const role of ['header', 'footer']) {
@@ -3376,8 +3664,8 @@
   }
   /** The box to line up with, when it isn't the objects themselves. */
   function alignBox() {
-    const m = alignTo === 'margins' ? SNAP_MARGIN : 0;
-    return { x0: m, y0: m, x1: doc.width - m, y1: doc.height - m };
+    const L = alignTo === 'margins' ? layoutOf(sel ? sel.page : current) : { left: 0, top: 0, right: 0, bottom: 0 };
+    return { x0: L.left, y0: L.top, x1: doc.width - L.right, y1: doc.height - L.bottom };
   }
   /** Lines objects up: with each other when several are selected, with the page when one is
    * (or with the page or its margins, whichever "Line up with" says). */
@@ -4160,12 +4448,12 @@
   // Edges and centres snap to the page's edges, centre and margins (1.27 cm) and to other objects'
   // edges and centres when they come within a few pixels; a pink guide shows what lined up. Hold
   // Alt to place freely.
-  const SNAP_MARGIN = 36;
   function snapTargets(page, skip) {
     const W = doc.width, H = doc.height;
-    const xs = [0, W / 2, W, SNAP_MARGIN, W - SNAP_MARGIN], ys = [0, H / 2, H, SNAP_MARGIN, H - SNAP_MARGIN];
-    // (the guides dragged out of the rulers, while they are shown)
-    if (guidesOn()) { const g = guidesOf(); xs.push(...g.v); ys.push(...g.h); }
+    const L = layoutOf(page);
+    const xs = [0, W / 2, W, L.left, W - L.right], ys = [0, H / 2, H, L.top, H - L.bottom];
+    // (the column guides and those dragged out of the rulers, while they are shown)
+    if (guidesOn()) for (const g of [shownGuides(page), columnGuides(page)]) { xs.push(...g.v); ys.push(...g.h); }
     for (const s of doc.pages[page].shapes) {
       if ((skip && skip.includes(s)) || !inMode(s)) continue;
       const b = aabb(s);
@@ -6513,7 +6801,11 @@
     pushUndo(null);
     const cur = doc.pages[current];
     const master = cur ? clone(cur.shapes.filter((s) => s.from_master)) : [];
-    doc.pages.splice(current + 1, 0, { name: '', number: 0, shapes: master });
+    const page = { name: '', number: 0, master: masterOf(current), shapes: master };
+    // (after a first page that is different, a new page is like the ones that follow)
+    const next = current === 0 && firstIsDifferent() ? doc.pages[1] : null;
+    if (next) { page.master = next.master; page.shapes = clone(next.shapes.filter((s) => s.from_master)); }
+    doc.pages.splice(current + 1, 0, page);
     afterPages(current + 1);
   }
   function duplicatePage() {
@@ -6532,6 +6824,8 @@
     if (doc.pages.length <= 1) return;
     commitEdit();
     pushUndo(null);
+    settleMasters();
+    keepMasters([current]);
     doc.pages.splice(current, 1);
     afterPages(Math.min(current, doc.pages.length - 1));
   }
@@ -7457,6 +7751,13 @@
     doc = data;
     if (typeof data.template === 'string' && !doc.path) applyTemplate(data.template);
     delete doc.template;
+    settleMasters();
+    if (doc.guides) {
+      // (guides of 0.3.66 to 0.3.78 were on every page: they are the master pages' now)
+      const g = guideList(doc.guides);
+      delete doc.guides;
+      if (g.h.length || g.v.length) for (const id of usedMasters()) masterEntry(id, true).guides = clone(g);
+    }
     sel = null;
     editing = null;
     textSel = null;
@@ -8563,6 +8864,35 @@
   on('pageup', () => movePage(current, current - 1));
   on('pagedown', () => movePage(current, current + 1));
   on('mastermode', () => setMasterMode(!masterMode));
+  $('mastersbtn').addEventListener('click', fillMasters, true);
+  on('masternew', () => { closeMenus(); newMaster(); });
+  on('masterall', () => { closeMenus(); applyMaster(doc.pages.map((p, i) => i), masterOf(current)); });
+  on('masterfirst', () => { closeMenus(); setDifferentFirst(!firstIsDifferent()); });
+  $('mfirst').addEventListener('change', () => {
+    setDifferentFirst($('mfirst').checked);
+    if (masterMode) { goTo(0); updateMasterBar(); }
+  });
+  $('marginbtn').addEventListener('click', fillMargins, true);
+  for (const b of document.querySelectorAll('#marginpop [data-margin]')) b.addEventListener('click', () => { const m = MARGINS[b.dataset.margin]; closeMenus(); setLayout({ left: m, top: m, right: m, bottom: m }); });
+  for (const [id, key] of [['mgl', 'left'], ['mgt', 'top'], ['mgr', 'right'], ['mgb', 'bottom'], ['mggap', 'column_gap'], ['mgcols', 'columns'], ['mgrows', 'rows']]) {
+    onChange(id, (v) => {
+      const n = key === 'columns' || key === 'rows' ? Math.round(parseFloat(v)) : parseFloat(String(v).replace(',', '.')) * 72 / 2.54;
+      const change = { [key]: n };
+      if (key === 'column_gap') change.row_gap = n;
+      if (!setLayout(change)) showNotes(['The margins and columns have to leave room on the page.'], 5000);
+      fillMargins();
+    });
+  }
+  on('guideh', () => { closeMenus(); if (!guidesOn()) setGuidesShown(true); addGuide('h', doc.height / 2); });
+  on('guidev', () => { closeMenus(); if (!guidesOn()) setGuidesShown(true); addGuide('v', doc.width / 2); });
+  on('guideclear', () => { closeMenus(); removeAllGuides(); });
+  on('guideshow', () => { closeMenus(); setGuidesShown(!guidesOn()); });
+  $('guidebtn').addEventListener('click', () => {
+    const g = guidesOf(current, masterMode);
+    $('guideclear').disabled = !g.h.length && !g.v.length;
+    $('guideclear').firstChild.textContent = masterMode ? 'Clear guides on the master page' : 'Clear guides on this page';
+    $('guideshow').setAttribute('aria-checked', String(guidesOn()));
+  }, true);
   on('mastershut', () => setMasterMode(false));
   // Shape format
   onChange('fill', (v) => setFill(v));
@@ -8678,7 +9008,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -8938,7 +9268,7 @@
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
-      addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
+      addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       addStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
