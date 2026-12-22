@@ -6579,6 +6579,7 @@
     if ((pane === 'open' || pane === 'new') && !doc) askAssoc(); else $('assocask').hidden = true;
     if (pane === 'info') { fillInfo(); fillTemplateSave(); }
     if (pane === 'print' || pane === 'export') bookletInfo();
+    if (pane === 'print' && !$('posterbox').hidden) posterInfo(true);
     $('file').hidden = false;
     $('filebody').scrollTop = 0;
     if (cur) cur.focus();
@@ -8031,6 +8032,151 @@
     preparePictures(PDF_DPI).then(prepareBooklet).then((b) => send({ cmd: 'pdf', width: b.paper[0], height: b.paper[1], path: exportBookletPdf.path }));
   }
 
+  // ---- large posters (0.3.73) ----------------------------------------------------------------
+  // One page over several sheets of paper. A printer can't reach the edge of the paper, so each
+  // sheet keeps a white edge of 1 cm; the parts overlap by 1 cm. A sheet with a neighbour on its
+  // left (or above it) has a dashed line where its white edge ends: cut there, it is glued over
+  // the neighbour's last centimetre.
+  const POSTER = { edge: 10 * MM, over: 10 * MM, most: 80 };
+  const PAPERS = { a4: [210 * MM, 297 * MM], a3: [297 * MM, 420 * MM] };
+  /** How a page goes over sheets of `paper` ('a4', 'a3'): `across` sheets side by side, or
+   * 'real' for its own size. { paper: [w, h], cols, rows, k (how much bigger), w, h (the
+   * finished poster), part: [w, h] (what fits a sheet), step: [x, y] } in points. */
+  function posterPlan(paper, across) {
+    const lay = (wide) => {
+      const p = PAPERS[paper] || PAPERS.a4, size = wide ? [p[1], p[0]] : [p[0], p[1]];
+      const part = [size[0] - 2 * POSTER.edge, size[1] - 2 * POSTER.edge];
+      const step = [part[0] - POSTER.over, part[1] - POSTER.over];
+      let k = across === 'real' ? 1 : (across * step[0] + POSTER.over) / doc.width;
+      // (a last row that would be only a strip: the poster a little smaller instead)
+      const down = (doc.height * k - POSTER.over) / step[1], full = Math.floor(down);
+      if (across !== 'real' && full >= 1 && down - full < 0.2) k = (full * step[1] + POSTER.over) / doc.height;
+      const count = (len, i) => Math.max(1, Math.ceil((len - POSTER.over) / step[i] - 1e-6));
+      const w = doc.width * k, h = doc.height * k;
+      return { paper: size, cols: count(w, 0), rows: count(h, 1), k, w, h, part, step };
+    };
+    // the sheets the way round of the page; at its own size, the way round that takes fewer
+    const same = lay(doc.width > doc.height);
+    if (across !== 'real') return same;
+    const other = lay(doc.width <= doc.height);
+    return other.cols * other.rows < same.cols * same.rows ? other : same;
+  }
+  const cmOf = (v) => Math.round(v / MM / 10);
+  /** The sizes offered: the page's own if it is bigger than the paper, then 2 to 6 sheets across. */
+  function posterSizes(paper) {
+    const p = PAPERS[paper] || PAPERS.a4, out = [];
+    const long = Math.max(doc.width, doc.height), short = Math.min(doc.width, doc.height);
+    if (long > p[1] + 1 || short > p[0] + 1) out.push('real');
+    for (let n = 2; n <= 6; n++) out.push(n);
+    return out.filter((n) => { const b = posterPlan(paper, n); return b.cols * b.rows <= POSTER.most && b.cols * b.rows > 1; });
+  }
+  const posterChoice = () => ({ page: Math.max(1, Math.min(doc.pages.length, Math.round(num('posterpage')) || 1)) - 1, paper: $('posterpaper').value, across: $('postersize').value === 'real' ? 'real' : parseInt($('postersize').value, 10) });
+  /** File > Print: the sizes for this paper, what the one chosen takes, and a map of the sheets. */
+  function posterInfo(fresh) {
+    if (!doc) return;
+    if (fresh) $('posterpage').value = String(current + 1);
+    $('posterpage').max = String(doc.pages.length);
+    const paper = $('posterpaper').value, list = $('postersize'), was = list.value;
+    const sizes = posterSizes(paper);
+    list.textContent = '';
+    for (const n of sizes) {
+      const b = posterPlan(paper, n), o = document.createElement('option');
+      o.value = String(n);
+      o.textContent = `${cmOf(b.w)} × ${cmOf(b.h)} cm: ${b.cols * b.rows} sheets${n === 'real' ? ' (real size)' : ''}`;
+      list.appendChild(o);
+    }
+    if (sizes.map(String).includes(was)) list.value = was;
+    const c = posterChoice(), b = posterPlan(c.paper, c.across);
+    $('posterinfo').textContent = `${b.cols * b.rows} sheets of ${c.paper.toUpperCase()}, ${b.cols} across and ${b.rows} down${b.paper[0] > b.paper[1] ? ', landscape' : ''}. The finished poster is ${cmOf(b.w)} × ${cmOf(b.h)} cm.`;
+    const map = $('postermap'), ks = Math.min(260 / doc.width, 260 / doc.height), z = ks / b.k;
+    map.textContent = '';
+    map.style.width = doc.width * ks + 'px';
+    map.style.height = doc.height * ks + 'px';
+    try {
+      const wrap = OpenPub.renderPage(doc, c.page, { scale: ks / PX, imageUrl, imageMask });
+      map.appendChild(wrap);
+      wrap.opFinish();
+    } catch (e) { /* (the map alone) */ }
+    const cut = (css) => { const d = mk('div', 'pcut'); d.style.cssText = css; map.appendChild(d); };
+    for (let i = 1; i < b.cols; i++) cut(`left:${i * b.step[0] * z}px;top:0;bottom:0;width:1.5px`);
+    for (let i = 1; i < b.rows; i++) cut(`top:${i * b.step[1] * z}px;left:0;right:0;height:1.5px`);
+    for (let r = 0; r < b.rows; r++) for (let i = 0; i < b.cols; i++) {
+      const n = mk('span', 'pno', String(r * b.cols + i + 1));
+      n.style.left = i * b.step[0] * z + 4 + 'px';
+      n.style.top = r * b.step[1] * z + 4 + 'px';
+      map.appendChild(n);
+    }
+  }
+  /** Lays the sheets out for printing (off screen until printed); `printRestore` takes them away. */
+  function preparePoster(c) {
+    commitEdit();
+    select(0, null);
+    busy = true;
+    const b = posterPlan(c.paper, c.across);
+    const style = document.createElement('style');
+    style.textContent = `@page { size: ${b.paper[0]}pt ${b.paper[1]}pt; margin: 0; }`;
+    document.head.appendChild(style);
+    const box = document.createElement('div');
+    box.id = 'printbook-out';
+    document.body.appendChild(box);
+    const wraps = [], failed = [];
+    const E = POSTER.edge;
+    for (let r = 0; r < b.rows; r++) {
+      for (let i = 0; i < b.cols; i++) {
+        const side = mk('div', 'bside pside');
+        side.style.width = b.paper[0] + 'pt';
+        side.style.height = b.paper[1] + 'pt';
+        const x = i * b.step[0], y = r * b.step[1], w = Math.min(b.part[0], b.w - x), h = Math.min(b.part[1], b.h - y);
+        const slot = mk('div', 'bslot');
+        slot.dataset.page = c.page + 1;
+        slot.style.cssText = `left:${E}pt;top:${E}pt;width:${w}pt;height:${h}pt`;
+        side.appendChild(slot);
+        try {
+          const wrap = OpenPub.renderPage(doc, c.page, { scale: b.k, imageUrl, imageMask });
+          wrap.style.left = -x + 'pt';
+          wrap.style.top = -y + 'pt';
+          slot.appendChild(wrap);
+          wraps.push(wrap);
+        } catch (e) {
+          failed.push(`The page couldn't be drawn: ${e && e.message ? e.message : e}`);
+        }
+        // where to cut: along the whole sheet, just outside the picture
+        const line = (cls, css) => { const d = mk('div', 'cut ' + cls); d.style.cssText = css; side.appendChild(d); };
+        if (i) line('v', `left:${E - 0.5}pt;height:${b.paper[1]}pt`);
+        if (r) line('h', `top:${E - 0.5}pt;width:${b.paper[0]}pt`);
+        const name = mk('div', 'pname', `Row ${r + 1}, sheet ${i + 1}  (${r * b.cols + i + 1} of ${b.cols * b.rows})`);
+        name.style.cssText = `left:${E + 4}pt;top:${E + b.part[1] + 3}pt`;
+        side.appendChild(name);
+        box.appendChild(side);
+      }
+    }
+    for (const w of wraps) { try { w.opFinish(); } catch (e) { failed.push(`The page may not be drawn completely: ${e && e.message ? e.message : e}`); } }
+    document.body.classList.add('bookprint');
+    printRestore = () => {
+      printRestore = null;
+      busy = false;
+      pdfMax = null;
+      pdfSplit = null;
+      style.remove();
+      box.remove();
+      document.body.classList.remove('bookprint');
+      updateButtons();
+    };
+    return loadPictures(box).then((pages) => notePictures(pages, [...new Set(failed)])).then(() => b);
+  }
+  /** Prints the poster chosen, or saves it as a PDF. Pictures are sent for their size on the poster. */
+  function doPoster(pdf) {
+    if (!doc || busy) return;
+    const c = posterChoice(), b = posterPlan(c.paper, c.across);
+    hideFile();
+    busy = true;
+    preparePictures((pdf ? PDF_DPI : PRINT_DPI) * Math.min(4, Math.max(1, b.k))).then(() => preparePoster(c)).then(() => {
+      if (pdf) { send({ cmd: 'pdf', width: b.paper[0], height: b.paper[1], path: doPoster.path }); return; }
+      window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
+      window.print();
+    });
+  }
+
   // ---- events ------------------------------------------------------------------------------
 
   const on = (id, fn) => $(id).addEventListener('click', fn);
@@ -8048,6 +8194,17 @@
   on('docxsame', () => { if (!doc) return; hideFile(); exportDocx(true); });
   on('print', () => { hideFile(); printAll(); });
   on('printbook', () => { hideFile(); printBooklet(); });
+  on('printposter', () => {
+    const open = $('posterbox').hidden;
+    $('posterbox').hidden = !open;
+    $('printposter').setAttribute('aria-expanded', String(open));
+    if (open) { posterInfo(true); $('posterbox').scrollIntoView({ block: 'nearest' }); }
+  });
+  onChange('posterpage', () => posterInfo(false));
+  onChange('posterpaper', () => posterInfo(false));
+  onChange('postersize', () => posterInfo(false));
+  on('postergo', () => doPoster(false));
+  on('posterpdf', () => doPoster(true));
   on('pdfbook', () => { hideFile(); exportBookletPdf(); });
   on('assoc', () => send({ cmd: 'associate' }));
   // File > Options: which OpenPub this is, and the licences (asked for only when wanted: long)
@@ -8625,6 +8782,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      posterPlan, posterSizes, posterInfo, preparePoster, doPoster,
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,

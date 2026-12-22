@@ -952,7 +952,27 @@
       <div class="rows">
         <button id="print" class="rowbtn" title="Print every page (Ctrl+P)"><b>Print every page</b><span>Each page on its own sheet of paper, at its real size.</span></button>
         <button id="printbook" class="rowbtn" title="Print the pages two to a sheet, in the order for folding into a booklet"><b>Print as a folded booklet</b><span id="bookinfo">Pages two to a side, in the order needed to fold the stack in half and staple it in the middle.</span></button>
+        <button id="printposter" class="rowbtn" aria-expanded="false" aria-controls="posterbox" title="Print one page large, over several sheets to trim and glue together"><b>Print as a large poster</b><span>One page made bigger, over several sheets of A4 or A3 to glue together.</span></button>
         <button id="printcheck" class="rowbtn" title="Look for things to fix before printing (File > Info)"><b>Check first</b><span>Text that doesn't fit, objects off the page, blurry pictures, placeholder text left in.</span></button>
+      </div>
+      <div id="posterbox" hidden>
+        <h2 id="posterh">Large poster</h2>
+        <div class="posterrow">
+          <div class="posterset">
+            <label class="askfield">Page <input id="posterpage" type="number" min="1" value="1" aria-label="Page to print as a poster"></label>
+            <label class="askfield">Paper <select id="posterpaper" aria-label="Paper in the printer"><option value="a4">A4</option><option value="a3">A3</option></select></label>
+            <label class="askfield">Size <select id="postersize" aria-label="Size of the finished poster"></select></label>
+            <p class="lead" id="posterinfo" aria-live="polite"></p>
+            <p><button id="postergo" class="primary" title="Opens Windows' print window">Print the poster</button> <button id="posterpdf" title="Save the poster's sheets as a PDF, to print later or somewhere else">Save as PDF</button></p>
+          </div>
+          <div id="postermap" role="img" aria-label="How the poster is cut into sheets"></div>
+        </div>
+        <ol class="steps">
+          <li>In the print window leave the scale at <b>100%</b> (or <b>Default</b>), so that the sheets fit together.</li>
+          <li>Lay the sheets out by the names at their foot: <i>Row 1, sheet 1</i> is the top left.</li>
+          <li>Cut each sheet along its <b>dashed lines</b>. The sheets on the left have none on the left, and the top ones none at the top.</li>
+          <li>Glue each cut edge over the edge of the sheet beside it: the pictures overlap by 1 cm, so nothing is missing.</li>
+        </ol>
       </div>
       <h2>Printing a booklet</h2>
       <p class="lead" id="bookblanks">A folded booklet needs a multiple of 4 pages: blank pages are added at the end when the publication has fewer.</p>
@@ -1017,6 +1037,7 @@
         <div><h3>Space things out evenly</h3><p>Select three or more objects (hold <kbd>Shift</kbd> and click each), then <b>Shape Format</b> &gt; <b>Space evenly</b>. <b>Line up with</b> chooses each other, the page or the margins.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>
         <div><h3>Make a PDF or print</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>PDF</b> to hand in or share; <b>File</b> &gt; <b>Print</b> (<kbd>Ctrl+P</kbd>) to print.</p></div>
+        <div><h3>Print a large poster</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a large poster</b>. Choose how many sheets, print, cut along the dashed lines and glue the sheets together.</p></div>
         <div><h3>Print a folded booklet</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a folded booklet</b>, then print on both sides, flipping on the short edge. Fold the stack in half and staple it.</p></div>
         <div><h3>Pages</h3><p>The <b>Page</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page.</p></div>
         <div><h3>Right-click</h3><p>Right-click an object for copy, paste, delete, bring to front and more; right-click an empty part of the page to add a text box there.</p></div>

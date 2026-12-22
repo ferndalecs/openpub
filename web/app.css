@@ -120,6 +120,25 @@ kbd { font: inherit; color: var(--muted); }
 #printbook-out { position: absolute; left: -100000px; top: 0; }
 #printbook-out .bside { display: flex; justify-content: center; align-items: center; background: #fff; overflow: hidden; }
 #printbook-out .bslot { position: relative; overflow: hidden; flex: none; }
+/* a poster over several sheets: each sheet's part of the page, where to cut, and its name */
+/* (contain: a sheet and its part of the page are never split over two sheets by the print engine,
+   which put the enlarged page out of place on some) */
+#printbook-out .pside { display: block; position: relative; contain: strict; }
+#printbook-out .pside .bslot { position: absolute; contain: strict; }
+#printbook-out .pside .bslot > .op-page-wrap { position: absolute !important; }
+#printbook-out .cut { position: absolute; border: 0 dashed #8a8a8a; }
+#printbook-out .cut.v { border-left-width: .5pt; top: 0; }
+#printbook-out .cut.h { border-top-width: .5pt; left: 0; }
+#printbook-out .pname { position: absolute; font: 7pt "Segoe UI", sans-serif; color: #777; white-space: nowrap; }
+/* File > Print: the poster's choices and how it is cut up */
+.posterrow { display: flex; flex-wrap: wrap; gap: 14px 36px; margin-bottom: 12px; }
+.posterset { width: 340px; }
+#posterbox button.primary { background: var(--accent); border-color: var(--accent); }
+.posterset .askfield { margin: 0 0 10px; }
+.posterset .askfield input, .posterset .askfield select { flex: 1; font: inherit; height: 30px; padding: 0 8px; border: 1px solid #8a8578; border-radius: 5px; background: #fff; color: var(--ink); }
+#postermap { position: relative; flex: none; background: #fff; border: 1px solid #b9b4aa; box-shadow: 0 1px 4px rgba(0,0,0,.18); overflow: hidden; }
+#postermap .pcut { position: absolute; background: rgba(23,103,201,.75); }
+#postermap .pno { position: absolute; font-size: 11px; line-height: 1; padding: 2px 4px; border-radius: 3px; background: rgba(23,103,201,.85); color: #fff; }
 .steps { line-height: 1.6; max-width: 760px; margin: 0 0 12px; padding-left: 22px; }
 /* File > Print: which pages go on each sheet of a booklet */
 #bookmap { display: flex; flex-wrap: wrap; gap: 10px 14px; max-width: 900px; margin: 0 0 18px; }
@@ -527,8 +546,8 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #checklist .pg { color: var(--muted); font-size: 13px; }
 #checklist .what b { color: #a3520c; font-weight: 600; margin-right: 4px; }
 #checklist .ok { color: #1f6f3f; font-weight: 600; }
-#checklist button { font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; cursor: pointer; }
-#checklist button:hover { border-color: var(--accent); }
+#checklist button, #posterbox button, #tplsave button { font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; cursor: pointer; }
+#checklist button:hover, #posterbox button:hover, #tplsave button:hover { border-color: var(--accent); }
 #infonotelist { margin: 0; padding-left: 20px; line-height: 1.5; }
 #filebody #bookblanks { max-width: 760px; margin-bottom: 12px; }
 body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 20px; background: rgba(213,235,230,.8); pointer-events: none; }

@@ -136,6 +136,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     box. The list is made again afterwards, and Undo takes a fix back. Findings with no safe
     fix (a blurry picture, placeholder words, a font that isn't installed) and master-page
     items have only Show.
+  * **Large posters** (0.3.73): File > Print > Print as a large poster prints one page over
+    several sheets of A4 or A3: 2 to 6 sheets across, or its own size when the page is bigger
+    than the paper, with a map of where it is cut. Every sheet keeps a white edge of 1 cm (a
+    printer can't reach the edge), neighbours overlap by 1 cm, dashed lines show where to cut
+    and each sheet says its row and number. It can be saved as a PDF instead. Pictures are
+    sent for their size on the poster. `tools/posterpdf.py` puts the PDF's sheets together as
+    they would be glued and compares the result with the page.
   * **Objects list** (0.3.72): Home > Objects list (Alt+F10, as Office's Selection pane) opens a
     panel with every object of the page, the front one first, named by its kind and its words.
     A click selects one, also when it lies under another (Ctrl or Shift for more); the eye

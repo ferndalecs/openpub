@@ -51,6 +51,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'fixtest', 150),
   @('samples\Worksheet_8.pub', 'qrtest', 150),
   @('samples\Worksheet_8.pub', 'objtest', 150),
+  @('samples\Worksheet_8.pub', 'postertest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
 )
@@ -70,6 +71,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx, out\gap-links.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pastetest') { Remove-Item out\paste-look.docx, out\paste-look.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'sametest') { Remove-Item out\same-look.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'postertest') { Remove-Item out\poster.pdf, out\poster-page.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'qrtest') { Remove-Item out\qr-page.png -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'styletest') { Remove-Item out\style.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'compattest') { Remove-Item out\compat.docx, out\compat-same.docx, out\compat.pdf -ErrorAction SilentlyContinue }
@@ -118,6 +120,8 @@ foreach ($t in $tests) {
     python tools\pagepics.py out\pagepics Worksheet_8 $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pagepics] ' + $_.Line }
     python tools\docx-inside.py pagepics out\pic-pages.docx $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
   }
+  # (the poster's sheets put together, against the page)
+  if ($t[1] -eq 'postertest') { python tools\posterpdf.py out\poster.pdf out\poster-page.pdf 2 2 --save out\poster-glued.png | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[posterpdf] ' + $_.Line } }
   # (the QR code on the page qrtest made, read as a phone would)
   if ($t[1] -eq 'qrtest') { python tools\qrread.py out\qr-page.png https://www.example.org/openpub-qr | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[qrread] ' + $_.Line } }
   # (paragraphs in a style are in Word's own styles, in what styletest wrote)
