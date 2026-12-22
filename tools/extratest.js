@@ -138,14 +138,14 @@ const change = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event('chan
   // ---- first-run question and designs
   $('filebtn').click();
   document.querySelector('#filenav [data-pane="new"]').click();
-  const cards = [...$('tplcards').children];
+  const cards = [...document.querySelectorAll('#tplcards .card')];
   check('New offers ready-made designs', cards.length >= 4 && cards.every((c) => c.querySelector('b').textContent), cards.length);
   if (window.EXTRATEST_STAY === 'new') return;
   const st = await (await fetch('start.json')).json();
   check('the first-run question is not asked while testing', st.askAssoc === false);
   for (const [title, pages, landscape] of [['Event flyer', 1, false], ['Newsletter', 2, false], ['Certificate', 1, true], ['Notice or poster', 1, false]]) {
     window.ipc.postMessage(JSON.stringify({ cmd: 'dirty', value: false }));
-    [...$('tplcards').children].find((c) => c.querySelector('b').textContent === title).click();
+    [...document.querySelectorAll('#tplcards .card')].find((c) => c.querySelector('b').textContent === title).click();
     await wait(2200);
     const d = doc();
     const texts = d.pages.flatMap((p) => p.shapes).filter((s) => s.text);

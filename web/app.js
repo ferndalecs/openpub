@@ -6804,7 +6804,17 @@
     card: { name: 'Greeting card', what: 'A4 landscape · 2 pages · folds in half', w: A4H, h: A4W, colors: ['#c2185b', '#fdd835', '#fff3f7'] },
     cover: { name: 'Project cover', what: 'A4 portrait', w: A4W, h: A4H, colors: ['#3949ab', '#e8eaf6', '#ffffff'] },
   };
+  // (more of them, each with its group, in designs.js; the first seven are placed among them)
+  const DESIGN_GROUPS = [
+    [OpenPubDesigns.POSTER, ['flyer', 'poster', 'show', 'sports', 'eisteddfod', 'facts', 'steps', 'timeline']],
+    [OpenPubDesigns.SCHOOL, ['cover', 'newsletter', 'worksheet', 'factfile', 'storyboard', 'timetable', 'certificate']],
+    [OpenPubDesigns.CUT, ['leaflet', 'programme', 'card', 'invitation', 'postcard', 'menu', 'tickets', 'badges', 'bookmarks']],
+  ];
+  TEMPLATES.leaflet.folds = [100 / 3, 200 / 3];
+  TEMPLATES.card.folds = [50];
+  for (const [id, t] of Object.entries(OpenPubDesigns.LIST)) TEMPLATES[id] = { name: t.name, what: t.what, w: t.size[0], h: t.size[1], folds: t.folds };
   function templatePages(id, W, H) {
+    if (OpenPubDesigns.LIST[id]) return OpenPubDesigns.pages(id, W, H);
     let seq = 1000000;
     const run = (text, o) => ({ text, font: o.font || 'Calibri', size: o.size || 12, color: o.color || '#23211d', bold: !!o.bold, italic: !!o.italic });
     const para = (text, o) => Object.assign({}, DEFAULT_PARA, { align: o.align || 'left', after: o.after == null ? 6 : o.after, spacing: o.spacing || 1.1 }, o.bullet ? { bullet: { text: '•' }, left: 18, first: -18 } : {}, { runs: [run(text, o)] });
@@ -6951,31 +6961,42 @@
     const pages = templatePages(id, doc.width, doc.height);
     doc.pages = pages.map((shapes, i) => ({ name: 'Page ' + (i + 1), number: i + 1, shapes }));
   }
+  /** File > New: the designs in their groups, each card with a small picture of its first page. */
   function fillTemplates() {
     const box = $('tplcards');
     if (box.children.length) return;
-    for (const id of Object.keys(TEMPLATES)) {
-      const t = TEMPLATES[id];
-      const card = mk('button', 'card');
-      const sheet = mk('div', 'sheetbox');
-      const mini = mk('div', 'mini tpl');
-      const k = 118 / (420 * MM);
-      mini.style.width = Math.round(t.w * k) + 'px';
-      mini.style.height = Math.round(t.h * k) + 'px';
-      mini.style.background = t.colors[2];
-      // a sketch of the design: a coloured band and a few lines
-      const band = mk('i'); band.style.cssText = `left:0;top:0;width:100%;height:${id === 'certificate' ? 100 : 34}%;background:${id === 'certificate' ? t.colors[1] : t.colors[0]}`;
-      mini.appendChild(band);
-      for (let n = 0; n < 4; n++) { const ln = mk('i'); ln.style.cssText = `left:14%;top:${46 + n * 11}%;width:${72 - n * 9}%;height:3%;background:${id === 'certificate' ? t.colors[0] : '#c9c5bc'}`; mini.appendChild(ln); }
-      const folds = id === 'leaflet' ? [33.3, 66.6] : id === 'card' ? [50] : [];
-      for (const f of folds) { const ln = mk('i'); ln.style.cssText = `left:${f}%;top:0;width:0;height:100%;border-left:1px dashed rgba(0,0,0,.35)`; mini.appendChild(ln); }
-      sheet.appendChild(mini);
-      card.appendChild(sheet);
-      card.appendChild(mk('b', '', t.name));
-      card.appendChild(mk('span', '', t.what));
-      card.addEventListener('click', () => send({ cmd: 'new', width: t.w, height: t.h, template: id }));
-      box.appendChild(card);
+    const k = 118 / (420 * MM), later = [];
+    for (const [group, ids] of DESIGN_GROUPS) {
+      box.appendChild(mk('h3', '', group));
+      const cards = mk('div', 'cards');
+      box.appendChild(cards);
+      for (const id of ids) {
+        const t = TEMPLATES[id];
+        const card = mk('button', 'card'), sheet = mk('div', 'sheetbox'), mini = mk('div', 'mini tpl');
+        card.dataset.design = id;
+        // (small sizes a little bigger than life, so that the picture can be made out)
+        const z = Math.max(k, 84 / Math.max(t.w, t.h));
+        mini.style.width = Math.round(t.w * z) + 'px';
+        mini.style.height = Math.round(t.h * z) + 'px';
+        for (const f of t.folds || []) { const ln = mk('i', 'fold'); ln.style.left = f + '%'; mini.appendChild(ln); }
+        later.push(() => {
+          const pages = [{ name: '', number: 1, shapes: templatePages(id, t.w, t.h)[0] }];
+          const wrap = OpenPub.renderPage({ width: t.w, height: t.h, pages, images: [], fonts: (doc && doc.fonts) || {}, default_tab: 36 }, 0, { scale: z / PX, imageUrl });
+          wrap.setAttribute('aria-hidden', 'true');
+          mini.appendChild(wrap);
+          wrap.opFinish();
+        });
+        sheet.appendChild(mini);
+        card.appendChild(sheet);
+        card.appendChild(mk('b', '', t.name));
+        card.appendChild(mk('span', '', t.what));
+        card.addEventListener('click', () => send({ cmd: 'new', width: t.w, height: t.h, template: id }));
+        cards.appendChild(card);
+      }
     }
+    // (drawn a few at a time once the cards are there, so that the screen opens at once)
+    const step = () => { for (let i = 0; i < 4 && later.length; i++) { try { later.shift()(); } catch (e) { /* (the card without its picture) */ } } if (later.length) setTimeout(step, 0); };
+    setTimeout(step, 0);
   }
 
   // ---- save a page as a picture ---------------------------------------------------------------
@@ -7156,7 +7177,7 @@
       for (const s of list) {
         for (const p of (s.text && s.text.paras) || []) {
           const t = p.runs.map((r) => r.text || '').join('').trim();
-          if (t.length >= 4) placeholderTexts.add(t);
+          if (t.length >= 4 && !OpenPubDesigns.fixed.has(t)) placeholderTexts.add(t);
         }
         if (s.children) walk(s.children);
       }
@@ -8844,7 +8865,7 @@
       setMargin, setVAlign, setColumns, setColumnGap,
       setBullet, setNumbering, clearList, toggleBullets, toggleNumbering, indent, setSpacing, setParaSpace,
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
-      addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages,
+      addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages, TEMPLATES, DESIGN_GROUPS, tryDesign: (id) => { const t = TEMPLATES[id]; commitEdit(); select(0, null); doc.width = t.w; doc.height = t.h; applyTemplate(id); current = 0; buildThumbs(); relayout(false); },
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,

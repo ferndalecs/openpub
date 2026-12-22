@@ -164,6 +164,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     `number_format`, `number_start`; format 9), both read from Publisher files too: a
     publication here has one style for all its pages, a Publisher file's first section's. Not
     yet: a different header on the first page, left and right pages, named master pages.
+  * **Ready-made designs**: 24 of them since 0.3.76 (File > New), in three groups - posters and
+    flyers; school work; cards, leaflets and things to cut out - each card showing a small
+    picture of the design itself. The seventeen new ones are in `web/designs.js`: school show,
+    sports day, eisteddfod (in Welsh), fact poster, five steps, timeline, worksheet, fact file,
+    storyboard, timetable, folded programme, invitation, postcard, menu, tickets, name badges
+    and bookmarks. They use fonts that come with Windows and Office, shapes and tables, no
+    pictures. `tools/designtest.js` lays out every design and checks that its text fits and
+    nothing is off the page.
   * **Key tips** (0.3.75, `web/keytips.js`): a tap of Alt (or F10) puts letters on the tabs, as in
     Office; a tab's letter opens it with letters on its controls, and a button that opens a menu
     goes on to letters in the menu. Alt+H at once works too. Home has Word's letters where it

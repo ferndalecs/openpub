@@ -180,6 +180,10 @@ kbd { font: inherit; color: var(--muted); }
 #assocask button.primary { background: var(--accent); }
 #assocask button.primary:hover { background: #0c5a4e; }
 .card .mini.tpl { position: relative; overflow: hidden; }
+#tplcards h3 { margin: 18px 0 10px; font-size: 15px; }
+#tplcards h3:first-child { margin-top: 4px; }
+.card .mini.tpl .op-page-wrap { position: absolute !important; left: 0; top: 0; }
+.card .mini.tpl .fold { position: absolute; top: 0; height: 100%; width: 0; border-left: 1px dashed rgba(0,0,0,.4); z-index: 9; }
 .card .mini.tpl i { position: absolute; display: block; }
 
 /* ---- shapes gallery --------------------------------------------------------------------------- */
