@@ -164,6 +164,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     `number_format`, `number_start`; format 9), both read from Publisher files too: a
     publication here has one style for all its pages, a Publisher file's first section's. Not
     yet: a different header on the first page, left and right pages, named master pages.
+  * **Key tips** (0.3.75, `web/keytips.js`): a tap of Alt (or F10) puts letters on the tabs, as in
+    Office; a tab's letter opens it with letters on its controls, and a button that opens a menu
+    goes on to letters in the menu. Alt+H at once works too. Home has Word's letters where it
+    has the same command (Alt, H, 1 is bold; Alt, H, A, C centres). The rest are made from each
+    control's name and never depend on the window or the selection; a folded group is Z1, Z2...
+    and what is in it can be reached directly. Esc goes back a step. F6 and Shift+F6 go round
+    the page, the ribbon, the Objects list, the page list and the bottom bar.
   * **Dates** (0.3.74): Insert > Date & time lists formats showing today, in the language of the
     text (Welsh names are OpenPub's own). With *Update automatically* the date is a field,
     `date:<pattern>`: today's whenever the page is drawn, printed or exported, and Word's own

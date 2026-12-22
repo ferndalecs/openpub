@@ -34,6 +34,7 @@ const APP_HTML: &str = include_str!("../../web/app.html");
 const APP_CSS: &str = include_str!("../../web/app.css");
 const APP_JS: &str = include_str!("../../web/app.js");
 const PASTE_JS: &str = include_str!("../../web/paste.js");
+const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
 /// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
 /// under File > Options: they ask to be passed on with the program.
 const LICENCES: &str = include_str!("../../THIRD-PARTY-LICENSES.txt");
@@ -281,6 +282,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "app.css" => respond("text/css; charset=utf-8", APP_CSS.as_bytes().into(), false),
         "app.js" => respond(js, APP_JS.as_bytes().into(), false),
         "paste.js" => respond(js, PASTE_JS.as_bytes().into(), false),
+        "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),
         "render.js" => respond(js, openpub_core::export::RENDER_JS.as_bytes().into(), false),
         "hyphen.js" => respond(js, openpub_core::export::HYPHEN_JS.as_bytes().into(), false),
         // what the start screen should offer

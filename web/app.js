@@ -8782,6 +8782,8 @@
   }, { passive: false });
 
   window.OpenPubApp = {
+    // (what the key tips need: web/keytips.js)
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || !!drag },
     reload: load,
     drag: (v) => {
       document.body.classList.toggle('drag', !!v);
