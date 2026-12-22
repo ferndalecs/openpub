@@ -121,6 +121,12 @@ elif what == 'same':
     check('...and so is the shape filled with a pattern (two pictures in the file)', len(pngs) >= 2 and len(re.findall(r'<pic:pic\b', xml)) >= 2, pngs)
     spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
     check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
+elif what == 'numbers':
+    # (tools/numdatetest.js) page numbers a, b, c from c (3), as Word's own
+    xml = body(files[0])
+    check('the section numbers its pages in that style, from that number', '<w:pgNumType w:fmt="lowerLetter" w:start="3"/>' in xml, re.findall(r'<w:pgNumType[^>]*>', xml))
+    got = re.findall(r'<w:fldSimple w:instr=" PAGE "><w:r>.*?<w:t[^>]*>([^<]*)</w:t>', xml, re.S)
+    check('each page has a page-number field, showing its number meanwhile', got[:3] == ['c', 'd', 'e'], got)
 elif what == 'styles':
     # (tools/styletest.js) paragraphs in a style are in Word's own style of that kind
     xml = body(files[0])
@@ -157,6 +163,7 @@ elif what == 'compat':
         check('...the kinds of underline are Word\'s own', {'single', 'words', 'double', 'dotted', 'thick', 'dash', 'dotDash', 'dotDotDash', 'wave', 'wavyHeavy', 'dottedHeavy', 'dashedHeavy', 'dashDotHeavy', 'dashDotDotHeavy', 'dashLong', 'dashLongHeavy', 'wavyDouble'} <= kinds, sorted(kinds))
         lums = re.findall(r'<a:lum bright="(-?\d+)" contrast="(-?\d+)"/>', doc)
         check('...and a watermark made in Publisher is one in Word (70% brighter, 70% less contrast)', ('70000', '-70000') in lums and ('40000', '0') in lums and ('0', '60000') in lums, lums)
+    check('the document to edit: a date that updates is Word\'s own date field', re.search(r'<w:fldSimple w:instr=" DATE \\@ &quot;dddd, dd MMMM yyyy&quot; "><w:r>.*?<w:t[^>]*>\w+day, \d\d \w+ \d{4}</w:t></w:r></w:fldSimple>', xml) is not None, re.findall(r'instr="[^"]*"', xml)[:4])
     leaders = re.findall(r'<w:tab w:val="(\w+)" w:leader="(\w+)" w:pos="(\d+)"/>', xml)
     check('the document to edit: tab stops have their leaders (dots, dashes, a line)', {('right', 'dot', '9200'), ('right', 'hyphen', '9200'), ('right', 'underscore', '9200'), ('center', 'dot', '6000'), ('decimal', 'dot', '6000'), ('left', 'dot', '6000')} <= set(leaders), sorted(set(leaders)))
     paras = re.findall(r'<w:p>.*?</w:p>', same, re.S)

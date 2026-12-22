@@ -743,6 +743,9 @@ struct QuillData {
     eobj: HashMap<usize, u32>,
     /// for each character, the link it is part of (an index into `links`)
     clink: Vec<Option<u32>>,
+    /// for each character, the date field it is part of (an index into `dates`: pattern, language)
+    cdate: Vec<Option<u32>>,
+    dates: Vec<(String, u32)>,
     /// web and e-mail addresses of the links on words
     links: Vec<String>,
     /// links on words that go somewhere OpenPub can't follow (another page, a file)
@@ -1018,11 +1021,28 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
     }
     // links on words
     let mut clink: Vec<Option<u32>> = vec![None; n];
+    let mut cdate: Vec<Option<u32>> = vec![None; n];
+    let mut dates: Vec<(String, u32)> = Vec::new();
     let mut links: Vec<String> = Vec::new();
     let mut other_links = 0;
     for r in refs.iter().filter(|r| r.name == "TOKN") {
         let Some(&(_, start, end)) = stories.get(r.id as usize) else { continue };
         for t in tokens(d, r) {
+            // a date or time Publisher keeps up to date: its string is [1] [number of the format]
+            // [language] [space] and the pattern
+            if t.kind == 6 {
+                let c: Vec<char> = t.text.as_deref().unwrap_or("").chars().collect();
+                let pattern: String = c.iter().skip(4).collect();
+                let a = start.saturating_add(t.start).min(end);
+                let b = a.saturating_add(t.len).min(end);
+                if c.len() > 4 && c[0] as u32 == 1 && crate::dates::is_pattern(&pattern) && b > a {
+                    dates.push((pattern, c[2] as u32));
+                    for x in &mut cdate[a..b] {
+                        *x = Some(dates.len() as u32 - 1);
+                    }
+                }
+                continue;
+            }
             if !matches!(t.kind, 1 | 3 | 4) {
                 continue;
             }
@@ -1051,7 +1071,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             }
         }
     }
-    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, clink, links, other_links })
+    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, cdate, dates, clink, links, other_links })
 }
 
 fn esc_text(chars: &[u16]) -> String {

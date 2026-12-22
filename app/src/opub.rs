@@ -54,6 +54,14 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 9) page numbers in another style or from another number; a date that updates
+    fn dates(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(dates),
+            serde_json::Value::Object(o) => o.get("field").and_then(|f| f.as_str()).is_some_and(|f| f.starts_with("date:")) || o.values().any(dates),
+            _ => false,
+        }
+    }
     // (format 8) a hidden object
     fn hidden(v: &serde_json::Value) -> bool {
         match v {
@@ -63,7 +71,9 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
         }
     }
     // (format 7) no page number on the first page
-    let needed = if hidden(doc) {
+    let needed = if doc.get("number_format").is_some_and(|v| v.is_string()) || doc.get("number_start").and_then(|v| v.as_u64()).unwrap_or(0) > 1 || dates(doc) {
+        9
+    } else if hidden(doc) {
         8
     } else if doc.get("hide_first_number").and_then(|v| v.as_bool()) == Some(true) {
         7
@@ -349,6 +359,17 @@ mod tests {
         write(&away, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.pages[0].shapes[0].hidden, back.pages[0].shapes[0].locked), (8, true, true));
+        // page numbers from 5, or i, ii, iii, and a date that updates are format 9
+        let mut numbered = doc_with_wordart(136);
+        numbered.number_start = 5;
+        write(&numbered, &hl).unwrap();
+        assert_eq!((read(&hl).unwrap().format, read(&hl).unwrap().number_start), (9, 5));
+        let mut dated = doc_with_wordart(136);
+        let run = openpub_core::model::Run { text: "#".into(), field: Some("date:d MMMM yyyy".into()), ..Default::default() };
+        let para = openpub_core::model::Para { runs: vec![run], ..Default::default() };
+        dated.pages[0].shapes[0].text = Some(openpub_core::model::TextBody { paras: vec![para], ..Default::default() });
+        write(&dated, &hl).unwrap();
+        assert_eq!(read(&hl).unwrap().format, 9);
         // (a link on an object is as old as format 1)
         let mut linked = doc_with_wordart(136);
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());

@@ -12,6 +12,12 @@ pub struct Document {
     /// The page number in the header or footer isn't shown on the first page (0.3.71).
     #[serde(skip_serializing_if = "is_false")]
     pub hide_first_number: bool,
+    /// How page numbers are written (0.3.74): "i", "I", "a" or "A"; none: 1, 2, 3.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number_format: Option<String>,
+    /// The first page's number, where it isn't 1 (0: not set).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub number_start: u32,
     /// Guides to line things up with (0.3.66): dragged out of the rulers, the same on every
     /// page, never printed. Points from the page's top (`h`) and left (`v`).
     #[serde(skip_serializing_if = "Guides::is_empty")]
@@ -61,7 +67,8 @@ pub struct Document {
 ///   6  (0.3.63) stretched or slanted shadows (`Shadow::matrix`)
 ///   7  (0.3.71) no page number on the first page (`Document::hide_first_number`)
 ///   8  (0.3.72) hidden objects (`Shape::hidden`)
-pub const OPUB_FORMAT: u32 = 8;
+///   9  (0.3.74) page numbers in another style or from another number, dates that update
+pub const OPUB_FORMAT: u32 = 9;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -642,7 +649,8 @@ pub struct Run {
     /// Width of the characters as a factor (Publisher's "scaling": 0.5 = half as wide); 0 = normal.
     #[serde(skip_serializing_if = "is_zero")]
     pub scale: f64,
-    /// "page" for a page-number field
+    /// "page" for a page number, "date:<pattern>" for a date or time that updates (0.3.74, see
+    /// dates.rs). The run's text is then "#": one character, as it is for the cursor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
     /// The text's language as a Windows language number (2057 English (UK), 1106 Welsh);

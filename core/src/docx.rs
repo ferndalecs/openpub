@@ -90,7 +90,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     };
     // The areas each frame's text keeps clear of, worked out afresh: a document edited in the
     // app may carry stale ones. (A copy without the pictures, which aren't needed for this.)
-    let mut laid = Document { width: doc.width, height: doc.height, default_tab: doc.default_tab, pages: doc.pages.clone(), fonts: doc.fonts.clone(), ..Default::default() };
+    let mut laid = Document { width: doc.width, height: doc.height, default_tab: doc.default_tab, pages: doc.pages.clone(), fonts: doc.fonts.clone(), number_format: doc.number_format.clone(), number_start: doc.number_start, ..Default::default() };
     crate::pubfile::compute_wraps(&mut laid);
     // Publisher mirrors a flipped line after turning it, which turns it the other way;
     // DrawingML flips first, then turns
@@ -137,7 +137,8 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         if doc.width > doc.height { " w:orient=\"landscape\"" } else { "" }
     );
     if ex.page_field {
-        let _ = write!(document, "<w:pgNumType w:start=\"{}\"/>", doc.pages.first().map(|p| p.number).unwrap_or(1));
+        let fmt = match doc.number_format.as_deref() { Some("i") => " w:fmt=\"lowerRoman\"", Some("I") => " w:fmt=\"upperRoman\"", Some("a") => " w:fmt=\"lowerLetter\"", Some("A") => " w:fmt=\"upperLetter\"", _ => "" };
+        let _ = write!(document, "<w:pgNumType{fmt} w:start=\"{}\"/>", doc.pages.first().map(|p| p.number).unwrap_or(1) + doc.number_start.max(1) - 1);
     }
     document.push_str("</w:sectPr></w:body></w:document>");
 
@@ -1985,7 +1986,19 @@ impl<'a> Exporter<'a> {
                 }
                 continue;
             }
+            // a date that updates: Word's own field, showing today's meanwhile
+            if let Some(pattern) = crate::dates::pattern(r.field.as_deref()) {
+                let shown = crate::dates::text(pattern, r.lang, crate::dates::now());
+                let _ = write!(
+                    runs,
+                    "<w:fldSimple w:instr=\" DATE \\@ &quot;{pattern}&quot; \"><w:r>{}{}</w:r></w:fldSimple>",
+                    rpr_raised(r, hide, self.raise(p, r)),
+                    text_xml(&shown, &r.font)
+                );
+                continue;
+            }
             if r.field.as_deref() == Some("page") {
+                let page = crate::dates::page_number(self.doc, page);
                 if self.page_field {
                     let _ = write!(runs, "<w:fldSimple w:instr=\" PAGE \"><w:r>{}<w:t>{}</w:t></w:r></w:fldSimple>", rpr_raised(r, hide, self.raise(p, r)), page);
                 } else {

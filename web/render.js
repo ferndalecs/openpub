@@ -492,7 +492,8 @@
           // Publisher hyphenates English text only: text marked as another language (Welsh in
           // the Cymru textbook, pages 34, 36, 37, 57) is never broken inside a word
           const english = !run.lang || (run.lang & 0x3ff) === 0x09;
-          span.textContent = run.field === 'page' ? (ctx.numberOff ? '' : String(ctx.pageNumber)) : hyphenate(symbolText(part, run.font), run.font, ctx.noHyphen || !english);
+          const shown = run.field ? fieldText(run, ctx.numberOff ? '' : String(ctx.pageNumber)) : null;
+          span.textContent = shown != null ? shown : hyphenate(symbolText(part, run.font), run.font, ctx.noHyphen || !english);
         }
         d.appendChild(span);
         any = true;
@@ -653,6 +654,49 @@
     for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s;
     return s;
   }
+  // ---- page numbers and dates (0.3.74) ----
+  /** A page's number as the publication writes it: doc.number_format ('i', 'I', 'a', 'A'; else
+   * 1, 2, 3), counted on from doc.number_start. */
+  function pageText(doc, number) {
+    const start = doc && Number.isInteger(doc.number_start) && doc.number_start > 1 ? doc.number_start : 1;
+    const n = number + start - 1, f = doc && doc.number_format;
+    // (letters go on as Word's: z, aa, bb)
+    const letter = () => String.fromCharCode(97 + ((n - 1) % 26)).repeat(Math.min(20, Math.floor((n - 1) / 26) + 1));
+    const s = !(n > 0) ? String(n) : f === 'i' || f === 'I' ? (n < 5000 ? roman(n) : String(n)) : f === 'a' || f === 'A' ? letter() : String(n);
+    return f === 'I' || f === 'A' ? s.toUpperCase() : s;
+  }
+  const DATE_FIELD = /^date:(?=.*[dMyhHmst])[\p{L}\p{N} ,.\/\-:']{1,60}$/u;
+  // (the web engine may not have Welsh dates)
+  const WELSH = {
+    days: ['Dydd Sul', 'Dydd Llun', 'Dydd Mawrth', 'Dydd Mercher', 'Dydd Iau', 'Dydd Gwener', 'Dydd Sadwrn'], ddd: ['Sul', 'Llu', 'Maw', 'Mer', 'Iau', 'Gwe', 'Sad'],
+    months: ['Ionawr', 'Chwefror', 'Mawrth', 'Ebrill', 'Mai', 'Mehefin', 'Gorffennaf', 'Awst', 'Medi', 'Hydref', 'Tachwedd', 'Rhagfyr'],
+  };
+  /** Today's date (or `now`) in a Windows date pattern ("dddd, d MMMM yyyy"), in a run's language. */
+  function dateText(pattern, lcid, now) {
+    const t = now || new Date(), tag = langTag(lcid) || 'en-GB', cy = /^cy/.test(tag);
+    const name = (o) => { try { return new Intl.DateTimeFormat(tag, o).format(t); } catch (e) { return new Intl.DateTimeFormat('en-GB', o).format(t); } };
+    const two = (v, n) => (n >= 2 ? String(v).padStart(2, '0') : String(v));
+    return String(pattern).replace(/'([^']*)'|d+|M+|y+|h+|H+|m+|s+|t+/g, (m, words) => {
+      if (words != null) return words;
+      const n = m.length;
+      switch (m[0]) {
+        case 'd': return n >= 4 ? (cy ? WELSH.days[t.getDay()] : name({ weekday: 'long' })) : n === 3 ? (cy ? WELSH.ddd[t.getDay()] : name({ weekday: 'short' })) : two(t.getDate(), n);
+        case 'M': return n >= 4 ? (cy ? WELSH.months[t.getMonth()] : name({ month: 'long' })) : n === 3 ? (cy ? WELSH.months[t.getMonth()].slice(0, 3) : name({ month: 'long' }).slice(0, 3)) : two(t.getMonth() + 1, n);
+        case 'y': return n >= 3 ? String(t.getFullYear()) : two(t.getFullYear() % 100, 2);
+        case 'h': return two((t.getHours() + 11) % 12 + 1, n);
+        case 'H': return two(t.getHours(), n);
+        case 'm': return two(t.getMinutes(), n);
+        case 's': return two(t.getSeconds(), n);
+        default: return t.getHours() < 12 ? 'am' : 'pm';
+      }
+    });
+  }
+  /** What a field shows: the page's number (`page`: as pageText gives it) or a date; null for no field. */
+  function fieldText(run, page) {
+    if (run.field === 'page') return page;
+    return typeof run.field === 'string' && DATE_FIELD.test(run.field) ? dateText(run.field.slice(5), run.lang) : null;
+  }
+
   const CARDINAL = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen', 'Twenty'];
   const ORDINAL = ['Zeroth', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth', 'Eleventh', 'Twelfth', 'Thirteenth', 'Fourteenth', 'Fifteenth', 'Sixteenth', 'Seventeenth', 'Eighteenth', 'Nineteenth', 'Twentieth'];
   function ordinalSuffix(n) {
@@ -3290,7 +3334,7 @@
       imageUrl: (opts && opts.imageUrl) || ((i) => 'images/' + i),
       // (the mask of a picture sent as a JPEG, or null)
       imageMask: (opts && opts.imageMask) || null,
-      pageNumber: page.number,
+      pageNumber: pageText(doc, page.number),
       tabs: [],
       after: [],
       wrapFlows: [],
@@ -3340,5 +3384,5 @@
     return wrap;
   }
 
-  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, langTag, spellChecked };
+  window.OpenPub = { renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

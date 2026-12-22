@@ -26,6 +26,7 @@
     <symbol id="i-noeye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM3 13.5 13 2.5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 16 16"><path d="M3.5 7.5h9V14h-9zM5.2 7.5V5a2.8 2.8 0 0 1 5.6 0v2.5"/></symbol>
     <symbol id="i-unlock" viewBox="0 0 16 16"><path d="M3.5 7.5h9V14h-9zM5.2 7.5V5a2.8 2.8 0 0 1 5.4-1"/></symbol>
+    <symbol id="i-date" viewBox="0 0 16 16"><path d="M2 3.5h12V14H2zM2 6.5h12M5 2v3M11 2v3M5 9h2M9 9h2M5 11.5h2"/></symbol>
     <symbol id="i-styles" viewBox="0 0 16 16"><path d="M2 12.5 5 3.5l3 9M3 9.8h4M10 6h4M10 9h4M10 12h3"/></symbol>
     <symbol id="i-sp" viewBox="0 0 16 16"><path d="M7.5 3.5H14M7.5 8H14M7.5 12.5H14M3.7 2v12M1.8 4 3.7 2l1.9 2M1.8 12l1.9 2 1.9-2"/></symbol>
     <symbol id="i-front" viewBox="0 0 16 16"><rect x="1.8" y="1.8" width="8" height="8" stroke-dasharray="2 1.4"/><rect x="6" y="6" width="8.2" height="8.2" fill="currentColor"/></symbol>
@@ -310,9 +311,18 @@
           <button id="addtext" class="big" title="Draw a text box: click on the page, or drag to choose its size"><svg class="i"><use href="#i-text"/></svg>Text box</button>
           <button id="addwa" class="big" title="Add WordArt: decorative text stretched to its box"><svg class="i"><use href="#i-wa"/></svg>WordArt</button>
           <div class="col">
-            <div class="r menu">
+            <div class="r">
+            <div class="menu">
               <button id="addsym" class="ib" title="Put in a symbol or a Welsh letter (ŵ, ŷ, â...) where the cursor is" aria-haspopup="true" aria-expanded="false" aria-controls="sympop"><span class="fa">Ω</span>Symbol ▾</button>
               <div class="pop gallery" id="sympop" hidden role="group" aria-label="Symbols"></div>
+            </div>
+            <div class="menu">
+              <button id="dtbtn" class="ib" title="Put today's date or the time where the cursor is" aria-haspopup="true" aria-expanded="false" aria-controls="dtpop"><svg class="i"><use href="#i-date"/></svg>Date &amp; time ▾</button>
+              <div class="pop" id="dtpop" hidden>
+                <div id="dtlist" role="group" aria-label="Date and time formats"></div>
+                <label class="popfield" title="The date changes by itself: it is always today's when the publication is opened or printed"><input id="dtauto" type="checkbox" checked> Update automatically</label>
+              </div>
+            </div>
             </div>
             <div class="r">
               <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
@@ -334,6 +344,8 @@
               <button data-pn="bl" title="In the footer, on the left">Bottom left</button>
               <button data-pn="bc" title="In the footer, in the middle">Bottom centre</button>
               <button data-pn="br" title="In the footer, on the right">Bottom right</button>
+              <div class="pnstyles" role="group" aria-label="Number style"><button data-pf="" title="1, 2, 3">1 2 3</button><button data-pf="i" title="i, ii, iii">i ii iii</button><button data-pf="I" title="I, II, III">I II III</button><button data-pf="a" title="a, b, c">a b c</button><button data-pf="A" title="A, B, C">A B C</button></div>
+              <label class="popfield">Start at <input id="pnstart" type="number" min="1" max="9999" value="1" aria-label="Number of the first page"></label>
               <button id="pnfirst" role="menuitemcheckbox" aria-checked="true" title="Untick for a cover page without a number">Show page number on first page</button>
               <button id="pnoff" title="Take the page number out of the header and footer">Remove page numbers</button>
             </div>
@@ -815,7 +827,7 @@
 <div id="masterbar" hidden role="status">
   <svg class="i"><use href="#i-master"/></svg>
   <span id="masterinfo">Editing the master page.</span>
-  <span class="mbtns"><button id="mheader" title="Type in the header (Tab goes to the centre, then to the right)">Header</button><button id="mfooter" title="Type in the footer (Tab goes to the centre, then to the right)">Footer</button><button id="mnumber" title="Put the page number where the cursor is">Insert page number</button></span>
+  <span class="mbtns"><button id="mheader" title="Type in the header (Tab goes to the centre, then to the right)">Header</button><button id="mfooter" title="Type in the footer (Tab goes to the centre, then to the right)">Footer</button><button id="mnumber" title="Put the page number where the cursor is">Insert page number</button><button id="mdate" title="Put today's date where the cursor is: it updates by itself">Insert date</button></span>
   <button id="mastershut" title="Back to the pages (Esc)">Close master page</button>
 </div>
 <main>
@@ -1022,7 +1034,8 @@
         <div><h3>Check before printing</h3><p><b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> (or <b>File</b> &gt; <b>Print</b> &gt; <b>Check first</b>) lists text that doesn't fit, things off the page, blurry pictures and placeholder text left in. <b>Show</b> takes you to each one.</p></div>
         <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
-        <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>.</p></div>
+        <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
+        <div><h3>The date</h3><p><b>Insert</b> &gt; <b>Date &amp; time</b>. With <b>Update automatically</b> ticked it is always today's date when you open or print the publication; without it, the date stays as it is.</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again.</p></div>
         <div><h3>Typing in Welsh, French, Spanish or German</h3><p>Select the text (or its box) and choose the language in the <b>Language</b> list at the bottom of the window. OpenPub then stops underlining those words as misspelt English, and Word checks them in the right language.</p></div>
         <div><h3>A faint picture behind text (watermark)</h3><p>Select the picture, <b>Picture</b> &gt; <b>Watermark</b>, then <b>Shape Format</b> &gt; <b>Wrap text</b> &gt; <b>Behind text</b>. <b>See-through</b> sets how faint.</p></div>

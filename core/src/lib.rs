@@ -1,4 +1,5 @@
 //! OpenPub core: reads Microsoft Publisher `.pub` files.
+pub mod dates;
 pub mod docx;
 pub mod export;
 pub mod fonts;

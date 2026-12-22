@@ -160,8 +160,15 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     beside what is in that place already; choosing another place moves it. *Show page number
     on first page* can be unticked (`hide_first_number`, format 7); *Insert in current text
     box* puts it where the cursor is. A header or footer from a Publisher file is found by its
-    place. Not yet: other number formats (i, ii; a, b), starting at another number, dates that
-    update, a different header on the first page, left and right pages, named master pages.
+    place. The same menu has the style (1, i, I, a, A) and the first page's number (0.3.74,
+    `number_format`, `number_start`; format 9), both read from Publisher files too: a
+    publication here has one style for all its pages, a Publisher file's first section's. Not
+    yet: a different header on the first page, left and right pages, named master pages.
+  * **Dates** (0.3.74): Insert > Date & time lists formats showing today, in the language of the
+    text (Welsh names are OpenPub's own). With *Update automatically* the date is a field,
+    `date:<pattern>`: today's whenever the page is drawn, printed or exported, and Word's own
+    date field in the document to edit. Without it, it is typed in as words. Dates that
+    Publisher keeps up to date are read as such fields.
   * **The school's template folder** (0.3.67): IT names a folder - `TEMPLATEFOLDER="..."` when
     installing, or the policy value `TemplateFolder` under `HKLM\Software\Policies\OpenPub`,
     which wins - and File > New lists the publications in it (`.opub` and `.pub`) under "From
@@ -531,8 +538,8 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     the text box, so the dots of its lines stand under each other; Publisher's grid is the
     page's, so the dots can stand up to one dot to the side of Publisher's. Only the dot, dash
     and line leaders could be made in Publisher to measure; another character is used as it is.
-    A date or time that Publisher keeps up to date is read as the text it had when the file was
-    saved.
+    Dates and times that Publisher keeps up to date
+    are read as dates that update (0.3.74).
 * Drop-down lists are drawn by OpenPub in its own page (0.3.48), not by Windows: with the
   window lying across two screens set to different sizes of text (125% and 100%), the web view
   opened Windows' lists 512 pixels to the left of any box on the part over the other screen.
@@ -628,7 +635,8 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   or links on words (so also a Publisher file that has such links, once saved as `.opub`), 3
   with a see-through picture, 4 with a kind of underline other than a single line, 5 with a
   picture made lighter, darker or stronger in Publisher, 6 with a stretched or slanted shadow,
-  7 with the page number left off the first page, 8 with a hidden object.
+  7 with the page number left off the first page, 8 with a hidden object, 9
+  with page numbers in another style or from another number, or a date that updates.
   OpenPub 0.3.46 and older can't give that warning: they open such a file and drop what they
   don't know when saving.
 * Saving back to `.pub` is not supported.

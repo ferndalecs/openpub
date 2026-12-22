@@ -148,6 +148,14 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     const mid = find(2, 'Turned and centred'), mw = wordBox(2, mid, 'Turned');
     check('turned text in the middle of its box is in the middle across it', Math.abs((mw.x0 + wordBox(2, mid, 'middle').x1) / 2 - mid.w / 2) < 6, [mw, mid.w]);
     check('no text is listed as shown the wrong way up, and no picture as unchanged', !(doc.losses && (doc.losses.text_turned || doc.losses.picture_look)), doc.losses);
+    // dates Publisher keeps up to date (0.3.74): today's, in the format the file names
+    const today = (o) => new Date().toLocaleDateString('en-GB', o);
+    const dated = find(2, 'Date field'), plainDate = find(2, 'Date as text'), iso = find(2, 'Long date field');
+    const drawnText = (s) => T.shapeEl(2, s).textContent.replace(/[\u00ad\u200b\u2060]/g, '').trim();
+    check('a date Publisher keeps up to date is read as a date field', dated.text.paras[0].runs.some((r) => r.field === 'date:dddd, dd MMMM yyyy' && r.text === '#') && iso.text.paras[0].runs.some((r) => r.field === 'date:yyyy-MM-dd'), dated.text.paras[0].runs);
+    const dd = new Date(), p2 = (v) => String(v).padStart(2, '0');
+    check('...and shows today', drawnText(dated) === `Date field: x${today({ weekday: 'long' })}, ${p2(dd.getDate())} ${today({ month: 'long' })} ${dd.getFullYear()}` && drawnText(iso) === `Long date field: x${dd.getFullYear()}-${p2(dd.getMonth() + 1)}-${p2(dd.getDate())}`, [drawnText(dated), drawnText(iso)]);
+    check('...one that was put in as words stays as it was', drawnText(plainDate) === 'Date as text: xSunday, 20 December 2026', drawnText(plainDate));
     // typing in a turned box
     T.startEdit(2, side, flowOf(2, side), null, { a: { p: 0, o: 1e9 }, b: { p: 0, o: 1e9 } });
     await wait(300);

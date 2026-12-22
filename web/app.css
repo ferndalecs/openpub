@@ -54,6 +54,11 @@ body:not(.has-doc) .ribbon { display: none; }
 #bar .pop.grid button.wide { grid-column: 1 / -1; font-size: 13px; height: 28px; }
 .pop hr { border: 0; border-top: 1px solid var(--bar-line); margin: 4px 2px; width: auto; }
 /* the Page number menu: the place chosen, and the tick */
+#bar .pop .pnstyles { display: flex; gap: 2px; padding: 4px; border-top: 1px solid var(--bar-line); }
+#bar .pop .pnstyles button { flex: 1; justify-content: center; padding: 0 5px; white-space: nowrap; height: 26px; }
+#dtlist { display: flex; flex-direction: column; }
+#dtpop .popfield { border-top: 1px solid var(--bar-line); margin-top: 3px; cursor: pointer; }
+#bar #dtpop .popfield input { width: auto; height: auto; margin: 0; }
 #bar .pop #pnfirst { justify-content: flex-start; gap: 6px; }
 #bar .pop #pnfirst::before { content: ""; width: 12px; flex: none; }
 #bar .pop #pnfirst[aria-checked=true]::before { content: "\2713"; }

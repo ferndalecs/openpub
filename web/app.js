@@ -640,7 +640,7 @@
 
   function snapshot(page) {
     // (with every page go the publication's text styles: changing a style changes pages and style)
-    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), noFirst: !!doc.hide_first_number } : { page, json: JSON.stringify(doc.pages[page]) };
+    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0 } : { page, json: JSON.stringify(doc.pages[page]) };
   }
   /** Call before changing a page (or, with no argument, the list of pages). */
   function pushUndo(page) {
@@ -672,6 +672,8 @@
     if (e.all) {
       doc.pages = JSON.parse(e.all);
       if (e.w && e.h) { doc.width = e.w; doc.height = e.h; }
+      if (e.numFormat) doc.number_format = e.numFormat; else delete doc.number_format;
+      if (e.numStart) doc.number_start = e.numStart; else delete doc.number_start;
       if (e.noFirst) doc.hide_first_number = true; else delete doc.hide_first_number;
       if (e.styles) { const st = JSON.parse(e.styles); if (Object.keys(st).length) doc.styles = st; else delete doc.styles; }
       renumberLabels();
@@ -1890,7 +1892,7 @@
     try {
       const cut = copiedParas();
       if (cut) {
-        e.clipboardData.setData('text/html', OpenPubPaste.toHtml(cut));
+        e.clipboardData.setData('text/html', OpenPubPaste.toHtml(cut.map((p) => Object.assign({}, p, { runs: p.runs.map((r) => (r.field ? Object.assign({}, r, { field: undefined, text: OpenPub.fieldText(r, OpenPub.pageText(doc, doc.pages[editing.page].number)) || r.text }) : r)) }))));
         e.clipboardData.setData(TEXT_CLIP, JSON.stringify({ v: 1, paras: cut }));
       }
     } catch (err) { /* the plain text is copied all the same */ }
@@ -2031,29 +2033,70 @@
     showNotes(['Click in some text first: the symbol goes where the cursor is.'], 5000);
     return false;
   }
-  /** Insert > Page number: at the cursor while typing; otherwise a small box at the foot of the
-   * page (of the master page in the master-page view, so every page using it is numbered). */
+  /** Puts a field (a page number, a date) where the cursor is, shown as `shown`; false when no
+   * text is being typed. It is read back as a field when the typing is finished. */
+  function insertField(field, shown) {
+    if (!editing) return false;
+    const flow = editing.flow;
+    flow.focus({ preventScroll: true });
+    const s = window.getSelection();
+    if (!s.rangeCount || !flow.contains(s.anchorNode)) return false;
+    const r = s.getRangeAt(0);
+    r.deleteContents();
+    const span = document.createElement('span');
+    span.dataset.field = field;
+    span.contentEditable = 'false';
+    span.textContent = shown;
+    r.insertNode(span);
+    r.setStartAfter(span);
+    r.collapse(true);
+    s.removeAllRanges();
+    s.addRange(r);
+    flow.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  // ---- dates (0.3.74): Insert > Date & time, as Publisher's list of formats with "Update
+  // automatically". One that updates is a field, "date:<pattern>": today's date whenever the
+  // page is drawn or printed. One that doesn't is typed in as words.
+  const DATE_FORMATS = ['dddd, d MMMM yyyy', 'd MMMM yyyy', 'dd/MM/yyyy', 'd MMM yyyy', 'dd.MM.yy', 'yyyy-MM-dd', 'MMMM yyyy', 'dddd', 'HH:mm', 'h:mm tt'];
+  let dateUpdates = true;
+  function insertDate(pattern, updates) {
+    if (!doc || !OpenPub.DATE_FIELD.test('date:' + pattern)) return false;
+    const st = currentStyle(), shown = OpenPub.dateText(pattern, st && st.lang);
+    const put = () => { if (updates) return insertField('date:' + pattern, shown); editing.flow.focus({ preventScroll: true }); return document.execCommand('insertText', false, shown); };
+    if (editing) return put();
+    if (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text) {
+      // a text box that is selected: at the end of its text
+      const el = shapeEl(sel.page, sel.shape), flow = el && el.querySelector('.op-flow');
+      if (!flow) return false;
+      startEdit(sel.page, sel.shape, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
+    } else addText();
+    if (!editing) return false;
+    put();
+    commitEdit();
+    return true;
+  }
+  /** The Date & time menu: every format showing today, in the language of the text. */
+  function fillDates() {
+    const box = $('dtlist'), st = currentStyle();
+    box.textContent = '';
+    for (const f of DATE_FORMATS) {
+      const b = document.createElement('button');
+      b.dataset.date = f;
+      b.textContent = OpenPub.dateText(f, st && st.lang);
+      b.addEventListener('click', () => { closeMenus(); insertDate(f, dateUpdates); });
+      box.appendChild(b);
+    }
+    $('dtauto').checked = dateUpdates;
+  }
+
+  /** Insert > Page number: at the cursor while typing, or at the end of a selected text box;
+   * otherwise in the footer of every page (setPageNumber). */
   function insertPageNumber() {
     if (!doc) return;
     if (editing) {
       const n = doc.pages[editing.page] ? doc.pages[editing.page].number : editing.page + 1;
-      const flow = editing.flow;
-      flow.focus({ preventScroll: true });
-      const s = window.getSelection();
-      if (!s.rangeCount || !flow.contains(s.anchorNode)) return;
-      // (put in as the page shows a page number - read back as one when the typing is finished)
-      const r = s.getRangeAt(0);
-      r.deleteContents();
-      const span = document.createElement('span');
-      span.dataset.field = 'page';
-      span.contentEditable = 'false';
-      span.textContent = String(Number(n) || '');
-      r.insertNode(span);
-      r.setStartAfter(span);
-      r.collapse(true);
-      s.removeAllRanges();
-      s.addRange(r);
-      flow.dispatchEvent(new Event('input', { bubbles: true }));
+      insertField('page', OpenPub.pageText(doc, Number(n) || 1));
       return;
     }
     // a text box that is selected: at the end of its text
@@ -2186,7 +2229,7 @@
     if (isHex(r.highlight)) o.highlight = r.highlight.toLowerCase();
     const link = OpenPubPaste.linkOf(r.link);
     if (link) o.link = link;
-    if (r.field === 'page') { o.field = 'page'; o.text = '#'; }
+    if (r.field === 'page' || (typeof r.field === 'string' && OpenPub.DATE_FIELD.test(r.field))) { o.field = r.field; o.text = '#'; }
     return o;
   }
   /** A paragraph from the clipboard, likewise. */
@@ -2845,6 +2888,21 @@
     setDirty(true);
     redraw(0);
   }
+  /** How page numbers are written ('' 1 2 3, 'i', 'I', 'a', 'A') and the first page's number. */
+  function setNumberStyle(change) {
+    if (!doc) return false;
+    const f = 'format' in change ? change.format : doc.number_format || '';
+    const n = 'start' in change ? Math.round(change.start) : doc.number_start || 1;
+    if (!['', 'i', 'I', 'a', 'A'].includes(f) || !(n >= 1 && n <= 9999)) return false;
+    if (f === (doc.number_format || '') && n === (doc.number_start || 1)) return true;
+    commitEdit();
+    pushUndo(null);
+    if (f) doc.number_format = f; else delete doc.number_format;
+    if (n > 1) doc.number_start = n; else delete doc.number_start;
+    setDirty(true);
+    doc.pages.forEach((p, i) => redraw(i));
+    return true;
+  }
   /** The Page number menu: what is chosen now. */
   function fillPageNumbers() {
     const at = pageNumberPlace();
@@ -2852,6 +2910,8 @@
     $('pnhere').disabled = !(editing || (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text));
     $('pnfirst').setAttribute('aria-checked', String(!(doc && doc.hide_first_number)));
     $('pnoff').disabled = !at;
+    for (const b of document.querySelectorAll('#pnpop [data-pf]')) b.setAttribute('aria-pressed', String(b.dataset.pf === ((doc && doc.number_format) || '')));
+    $('pnstart').value = String((doc && doc.number_start) || 1);
   }
   /** The stretch of a paragraph around `pos` that has the link `link`. */
   function linkExtent(owner, pos, link) {
@@ -7106,7 +7166,7 @@
     }
     return placeholderTexts;
   }
-  const textOfShape = (s) => owners(s).map((o) => o.paras.map((p) => p.runs.map((r) => (r.object ? '' : r.text || '')).join('')).join('\n')).join('\n');
+  const textOfShape = (s) => owners(s).map((o) => o.paras.map((p) => p.runs.map((r) => (r.object ? '' : (r.field && OpenPub.fieldText(r, '#')) || r.text || '')).join('')).join('\n')).join('\n');
   const snippet = (t) => { const s = t.replace(/[­⁠\u200B]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
   /** Everything worth fixing before printing: [{ page, shape, what, detail }], in page order. */
   async function checkPublication() {
@@ -8300,6 +8360,11 @@
   for (const b of document.querySelectorAll('#pnpop [data-pn]')) b.addEventListener('click', () => { closeMenus(); setPageNumber(b.dataset.pn); });
   on('pnhere', () => { closeMenus(); insertPageNumber(); });
   on('pnfirst', () => { closeMenus(); setFirstNumber(!!doc.hide_first_number); });
+  for (const b of document.querySelectorAll('#pnpop [data-pf]')) b.addEventListener('click', (e) => { e.stopPropagation(); setNumberStyle({ format: b.dataset.pf }); fillPageNumbers(); });
+  onChange('pnstart', (v) => { if (!setNumberStyle({ start: parseFloat(v) })) fillPageNumbers(); });
+  $('dtbtn').addEventListener('click', fillDates, true);
+  onChange('dtauto', () => { dateUpdates = $('dtauto').checked; });
+  on('mdate', () => insertDate(DATE_FORMATS[0], true));
   on('pnoff', () => { closeMenus(); setPageNumber(null); });
   $('stylebtn').addEventListener('click', fillStyles, true);
   on('styleupdate', () => { closeMenus(); updateStyle(); });
@@ -8529,7 +8594,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -8782,6 +8847,7 @@
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      insertDate, fillDates, setNumberStyle,
       posterPlan, posterSizes, posterInfo, preparePoster, doPoster,
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,

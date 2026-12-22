@@ -234,6 +234,9 @@ struct ContentsInfo {
     pages: Vec<PageInfo>,
     palette: Vec<[u8; 3]>,
     default_tab: Option<f64>,
+    /// page numbers: the first section's style (0 1, 1 I, 2 i, 3 A, 4 a) and first number
+    number_format: u32,
+    number_start: u32,
     tables: HashMap<u32, TableInfo>,
     cells: HashMap<u32, Vec<CellInfo>>,
     /// inline object number -> shape chunk seq
@@ -275,6 +278,15 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                     page_order = ints(pl);
                 }
                 info.default_tab = int(&bs, 0x15).map(emu).filter(|v| *v > 1.0);
+            }
+            // sections: the page numbers of each (measured with tools/makeprobe13.ps1); a
+            // publication here has one style for all its pages, the first section's
+            0x75 => {
+                let bs = chunk_blocks(d, *off);
+                if let Some(BVal::List(sec)) = list(&bs, 2).and_then(|l| l.first()).map(|b| &b.val) {
+                    info.number_start = int(sec, 2).unwrap_or(0);
+                    info.number_format = int(sec, 3).unwrap_or(0);
+                }
             }
             0x5c => {
                 let bs = chunk_blocks(d, *off);
@@ -454,8 +466,14 @@ impl TextCtx<'_> {
             let mut k = i;
             while k <= mark {
                 let mut m = k;
-                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] {
+                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] && q.cdate[m] == q.cdate[k] {
                     m += 1;
+                }
+                // a date field is one run, in the look of its first letter
+                let date = q.cdate[k].and_then(|i| q.dates.get(i as usize));
+                if date.is_some() && k > 0 && q.cdate[k - 1] == q.cdate[k] {
+                    k = m;
+                    continue;
                 }
                 let rp = q.cprops[k].map(|x| q.runs[x].clone()).unwrap_or_default().over(base_run);
                 let mut text = String::new();
@@ -473,6 +491,9 @@ impl TextCtx<'_> {
                         x if x < 0x20 => {}
                         x => text.push(char::from_u32(x as u32).unwrap_or('\u{fffd}')),
                     }
+                }
+                if date.is_some() {
+                    text = "#".into();
                 }
                 let run = Run {
                     text,
@@ -496,8 +517,8 @@ impl TextCtx<'_> {
                         Some(t) if t != 1000 && (10..=6000).contains(&t) => t as f64 / 1000.0,
                         _ => 0.0,
                     },
-                    field: if rp.field == Some(5) { Some("page".into()) } else { None },
-                    lang: rp.lang.filter(|l| *l > 0 && *l < 0x10000).unwrap_or(0),
+                    field: if let Some((p, _)) = date { Some(format!("date:{p}")) } else if rp.field == Some(5) { Some("page".into()) } else { None },
+                    lang: date.map(|(_, l)| *l).or(rp.lang).filter(|l| *l > 0 && *l < 0x10000).unwrap_or(0),
                     highlight: None,
                     link: q.clink[k].and_then(|i| q.links.get(i as usize)).cloned(),
                     underline_style: rp.underline_kind.filter(|_| rp.underline == Some(true)).and_then(underline_name).map(str::to_string),
@@ -1394,6 +1415,8 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     let page_w = info.width.unwrap_or(612.0).clamp(36.0, 14400.0);
     let page_h = info.height.unwrap_or(792.0).clamp(36.0, 14400.0);
     let mut doc = Document { width: page_w, height: page_h, default_tab: info.default_tab.unwrap_or(36.0), ..Default::default() };
+    doc.number_format = match info.number_format { 1 => Some("I"), 2 => Some("i"), 3 => Some("A"), 4 => Some("a"), _ => None }.map(str::to_string);
+    doc.number_start = if (2..100_000).contains(&info.number_start) { info.number_start } else { 0 };
 
     let mut by_seq: HashMap<u32, &EShape> = HashMap::new();
     let mut cell_shapes: HashMap<u32, HashMap<u32, &EShape>> = HashMap::new();
