@@ -8,6 +8,7 @@
 mod assoc;
 mod clip;
 mod convert;
+mod merge;
 mod opub;
 mod pdf;
 mod recent;
@@ -35,6 +36,7 @@ const APP_CSS: &str = include_str!("../../web/app.css");
 const APP_JS: &str = include_str!("../../web/app.js");
 const PASTE_JS: &str = include_str!("../../web/paste.js");
 const DESIGNS_JS: &str = include_str!("../../web/designs.js");
+const MERGE_JS: &str = include_str!("../../web/merge.js");
 const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
 /// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
 /// under File > Options: they ask to be passed on with the program.
@@ -160,6 +162,8 @@ enum Pending {
 }
 
 enum UserEvent {
+    /// The copies a mail merge made: a publication to open in a window of its own.
+    Merged(String),
     /// Ask for a file and open it.
     Choose { asked: bool },
     /// The answer to "Save the changes first?": carry on with what was waiting, or drop it.
@@ -284,6 +288,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "app.js" => respond(js, APP_JS.as_bytes().into(), false),
         "paste.js" => respond(js, PASTE_JS.as_bytes().into(), false),
         "designs.js" => respond(js, DESIGNS_JS.as_bytes().into(), false),
+        "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
         "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),
         "render.js" => respond(js, openpub_core::export::RENDER_JS.as_bytes().into(), false),
         "hyphen.js" => respond(js, openpub_core::export::HYPHEN_JS.as_bytes().into(), false),
@@ -398,8 +403,9 @@ fn is_opub(path: &Path) -> bool {
 /// Reads a `.pub` or `.opub` file: the document as JSON for the page, and its pictures.
 fn load(path: &Path) -> Result<(String, Vec<Image>), String> {
     let doc = if is_opub(path) { opub::read(path)? } else { openpub_core::pubfile::load(path)? };
-    // (one of the school's templates is an untitled copy: its name, and no path)
-    if templates::contains(path) {
+    // (one of the school's templates is an untitled copy: its name, and no path; so are the
+    // copies made by a mail merge)
+    if templates::contains(path) || merge::waiting(path) {
         return page_json(doc, &templates::name(path), None, false);
     }
     page_json(doc, &file_name(path), Some(path), false)
@@ -526,6 +532,9 @@ fn main() -> wry::Result<()> {
         // (objects copied for other windows more than a day ago are thrown away)
         if let Some(d) = clip::dir(testing) {
             clip::tidy(&d);
+        }
+        if let Some(d) = merge::dir(testing) {
+            merge::tidy(&d);
         }
     }
     // Once the program's page has loaded, the window never navigates again: no reloading (F5, the
@@ -764,7 +773,9 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Loaded { path, result }) => match result {
                 Ok((json, images)) => {
-                    let template = templates::contains(&path);
+                    // (the copies a mail merge made are read once and open untitled, like a template)
+                    let copies = merge::waiting(&path);
+                    let template = copies || templates::contains(&path);
                     drop_recovery(&state);
                     {
                         let mut st = state.lock().unwrap();
@@ -787,6 +798,9 @@ fn main() -> wry::Result<()> {
                     window.set_title(&format!("{} – OpenPub", if template { templates::name(&path) } else { file_name(&path) }));
                     if !testing && !template {
                         recent::add(&path);
+                    }
+                    if copies {
+                        merge::remove(&path);
                     }
                     let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.reload()");
                     // changes to this publication left over from a window that closed unexpectedly
@@ -823,6 +837,36 @@ fn main() -> wry::Result<()> {
                     error(&webview, &format!("Couldn't open {}: {e}", path.display()));
                 }
             },
+            Event::UserEvent(UserEvent::Merged(json)) => {
+                let made = (|| {
+                    let (name, images) = {
+                        let st = state.lock().unwrap();
+                        (st.name.clone(), st.images.clone())
+                    };
+                    let doc = document_from(&json, &images)?;
+                    let dir = merge::dir(testing).ok_or("no folder for the copies")?;
+                    let path = merge::target(&dir, &name)?;
+                    opub::write(&doc, &path).inspect_err(|_| merge::remove(&path))?;
+                    if testing {
+                        return Ok(path); // (the test opens it itself: no second window)
+                    }
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    match std::process::Command::new(exe).arg(&path).spawn() {
+                        Ok(_) => Ok(path),
+                        Err(e) => {
+                            merge::remove(&path);
+                            Err(e.to_string())
+                        }
+                    }
+                })();
+                match made {
+                    Ok(path) => {
+                        let shown = if testing { path.to_string_lossy().to_string() } else { String::new() };
+                        let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.merged({})", js_string(&shown)));
+                    }
+                    Err(e) => error(&webview, &format!("The copies couldn't be made: {e}")),
+                }
+            }
             Event::UserEvent(UserEvent::New { width, height, template, asked }) => {
                 if !asked && !discard_ok(&state, &webview, Pending::New { width, height, template: template.clone() }) {
                     return;
@@ -1701,6 +1745,8 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             Some(path) => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: Some(path) },
             None => return,
         },
+        // (0.3.80) the copies made by a mail merge
+        Some("merged") => UserEvent::Merged(doc()),
         // (0.3.70) a QR code for some words (a web address, mostly), added as a picture
         Some("addQr") => {
             let text = msg["text"].as_str().unwrap_or("").trim();

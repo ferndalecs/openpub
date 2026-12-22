@@ -18,10 +18,12 @@ const shut = async () => { document.body.click(); await wait(80); };
     for (const b of ['pnbtn', 'dtbtn', 'addsym']) { $(b).click(); await pic(tag + 'insert-' + b); await shut(); }
     T.showTab('page'); await pic(tag + 'page');
     for (const b of ['marginbtn', 'guidebtn', 'mastersbtn']) { $(b).click(); await pic(tag + 'page-' + b); await shut(); }
+    T.showTab('mail'); $('maillist').click(); $('listtext').value = 'First name\tSurname\tForm\nSiân\tJones\t7B\nLee\tAhmed\t8C\nMia\tEvans\t9A'; $('listtext').dispatchEvent(new Event('input')); await pic(tag + 'mail-list'); $('listok').click(); $('fieldbtn').click(); await pic(tag + 'mail-field'); await shut(); $('mailgo').click(); await pic(tag + 'mail-go'); await shut();
     const tab = (k) => T.doc().pages.findIndex((p) => p.shapes.some((s) => s.kind === k && !s.from_master));
     const pick = async (kind, tabName, name) => { const i = tab(kind); if (i < 0) return; const s = T.doc().pages[i].shapes.find((x) => x.kind === kind && !x.from_master); T.goTo(i); await wait(500); T.select(i, s); await wait(200); T.showTab(tabName); await pic(tag + name); };
     await pick('text', 'shape', 'shape');
     await pick('text', 'textbox', 'textbox');
+    if (!$('fitbtn').disabled) { $('fitbtn').click(); await pic(tag + 'textbox-fit'); await shut(); }
     await pick('picture', 'picture', 'picture');
     await pick('table', 'table', 'table');
     T.select(0, null); T.goTo(0); await wait(400);

@@ -781,6 +781,11 @@
   /** What a field shows: the page's number (`page`: as pageText gives it) or a date; null for no field. */
   function fieldText(run, page) {
     if (run.field === 'page') return page;
+    // (a word from a mail merge list: the person's being previewed, or the column's name)
+    if (typeof run.field === 'string' && run.field.startsWith('merge:')) {
+      const name = run.field.slice(6), row = window.OpenPub.mergeRow;
+      return row && Object.prototype.hasOwnProperty.call(row, name) ? row[name] : '«' + name + '»';
+    }
     return typeof run.field === 'string' && DATE_FIELD.test(run.field) ? dateText(run.field.slice(5), run.lang) : null;
   }
 
@@ -3544,5 +3549,5 @@
   /** The letters of a paragraph that are drawn as its drop cap ('' for none). */
   const dropText = (p) => { const c = dropCap(p); return c ? symbolText(c.text.map((r) => r.text).join(''), c.runs[0].font) : ''; };
 
-  window.OpenPub = { dropText, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

@@ -536,6 +536,11 @@ pub struct TextBody {
     /// Rotation of the text inside its frame in degrees (0, 90, 270).
     #[serde(skip_serializing_if = "is_zero")]
     pub rotate: f64,
+    /// How the box and its text keep fitting each other as they change (0.3.80): "grow" (the
+    /// box is as tall as its text), "shrink" (text that doesn't fit is made smaller) or "best"
+    /// (the text is as large as fits). The box and the sizes are stored as they are now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<String>,
     pub paras: Vec<Para>,
     /// The text as laid out on the page: set by the page for an export that must look the same,
     /// never saved.

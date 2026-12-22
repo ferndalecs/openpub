@@ -1140,6 +1140,9 @@ impl<'a> Conv<'a> {
                 2 => 270.0,
                 _ => 0.0,
             },
+            // (how Publisher stores its Text Fit isn't known: its automation doesn't set it, and
+            // tools/makeprobe21.vbs got no file with it. The sizes stored are the fitted ones.)
+            fit: None,
             paras,
             story,
             chain: 0,

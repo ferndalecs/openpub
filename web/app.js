@@ -730,6 +730,7 @@
       page = null;
     }
     undoStack.push(snapshot(page));
+    noteFits(page);
     if (undoStack.length > 200) undoStack.shift();
     redoStack.length = 0; // (in place: restore() may be holding it)
     setDirty(true);
@@ -789,6 +790,7 @@
     }
     const s = sheets[i];
     if (s) renderSheet(s, true);
+    keepFits(i);
     refreshThumb(i);
     drawObjects();
   }
@@ -2373,7 +2375,10 @@
   function insertDate(pattern, updates) {
     if (!doc || !OpenPub.DATE_FIELD.test('date:' + pattern)) return false;
     const st = currentStyle(), shown = OpenPub.dateText(pattern, st && st.lang);
-    const put = () => { if (updates) return insertField('date:' + pattern, shown); editing.flow.focus({ preventScroll: true }); return document.execCommand('insertText', false, shown); };
+    return putInText(() => { if (updates) return insertField('date:' + pattern, shown); editing.flow.focus({ preventScroll: true }); return document.execCommand('insertText', false, shown); });
+  }
+  /** Runs `put` with the cursor in text: where it is, at the end of the selected box, or in a new box. */
+  function putInText(put) {
     if (editing) return put();
     if (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text) {
       // a text box that is selected: at the end of its text
@@ -2539,7 +2544,7 @@
     if (isHex(r.highlight)) o.highlight = r.highlight.toLowerCase();
     const link = OpenPubPaste.linkOf(r.link);
     if (link) o.link = link;
-    if (r.field === 'page' || (typeof r.field === 'string' && OpenPub.DATE_FIELD.test(r.field))) { o.field = r.field; o.text = '#'; }
+    if (r.field === 'page' || OpenPubMerge.nameOf(r.field) != null || (typeof r.field === 'string' && OpenPub.DATE_FIELD.test(r.field))) { o.field = r.field; o.text = '#'; }
     return o;
   }
   /** A paragraph from the clipboard, likewise. */
@@ -3023,6 +3028,139 @@
       const at = stops.indexOf(document.activeElement);
       stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
     } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+
+  // ---- mail merge (0.3.80) -------------------------------------------------------------------
+  // The Mailings tab: a list of people (web/merge.js reads it), fields in the text that take
+  // words from it, a preview of each person's page, and the finished copies, which open in a
+  // window of their own (app/src/merge.rs) - so they can be printed, saved as a PDF or changed like
+  // any publication. The list is kept in this window only.
+  const mail = { list: null, text: '', at: null };
+  const listAskOpen = () => !$('listask').hidden;
+  function listCommand() {
+    if (!doc || busy) return;
+    commitEdit();
+    $('listtext').value = mail.text;
+    sayList();
+    $('listask').hidden = false;
+    $('listtext').focus();
+  }
+  function sayList() {
+    const l = OpenPubMerge.parse($('listtext').value), n = l.rows ? l.rows.length : 0;
+    $('listok').disabled = !l.rows;
+    $('listsay').textContent = l.rows ? `${n} ${n === 1 ? 'person' : 'people'}. Fields: ${l.fields.join(', ')}.` : l.error;
+    return l;
+  }
+  function answerList(use) {
+    if (use) {
+      const l = sayList();
+      if (!l.rows) { $('listtext').focus(); return; }
+      mail.list = l;
+      mail.text = $('listtext').value;
+      showPerson(mail.at == null ? null : 0);
+    }
+    $('listask').hidden = true;
+    view.focus();
+  }
+  function listKey(e) {
+    const stops = ['listtext', 'listok', 'listfile', 'listcancel'].map($).filter((b) => !b.disabled);
+    if (e.key === 'Escape') { e.preventDefault(); answerList(false); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+  /** Previews a person's page (null: the fields show their names again). */
+  function showPerson(at) {
+    commitEdit();
+    const l = mail.list;
+    mail.at = l && at != null ? at : null;
+    OpenPub.mergeRow = mail.at == null ? null : Object.fromEntries(l.fields.map((f, i) => [f, l.rows[mail.at][i]]));
+    doc.pages.forEach((p, i) => { if (OpenPubMerge.eachField(p.shapes, owners, () => {})) redraw(i); });
+    syncMail();
+    if (sel) showSel();
+  }
+  function syncMail() {
+    const l = mail.list, n = l ? l.rows.length : 0;
+    $('mailcount').textContent = l ? `${n} ${n === 1 ? 'person' : 'people'}` : 'No list yet';
+    for (const id of ['fieldbtn', 'mailprev', 'mailgo']) $(id).disabled = !l || busy;
+    $('mailprev').classList.toggle('on', mail.at != null);
+    $('mailprev').setAttribute('aria-pressed', String(mail.at != null));
+    $('mailback').disabled = mail.at == null || mail.at < 1;
+    $('mailnext').disabled = mail.at == null || mail.at >= n - 1;
+    $('mailwho').textContent = mail.at == null ? '' : `${mail.at + 1} of ${n}`;
+  }
+  function fillFields() {
+    const box = $('fieldlist');
+    box.textContent = '';
+    for (const f of mail.list ? mail.list.fields : []) {
+      const b = document.createElement('button');
+      b.textContent = f;
+      b.title = `Each copy gets its own "${f}" here`;
+      b.addEventListener('mousedown', (e) => e.preventDefault()); // (the cursor stays in the text)
+      b.addEventListener('click', () => { closeMenus(); insertMergeField(f); });
+      box.appendChild(b);
+    }
+  }
+  const insertMergeField = (name) => !!doc && OpenPubMerge.FIELD.test('merge:' + name) && putInText(() => insertField('merge:' + name, OpenPub.fieldText({ field: 'merge:' + name })));
+  /** The most places one field has on a page: how many people a page can hold. */
+  const mergePlaces = () => { commitEdit(); return Math.max(0, ...doc.pages.map((p) => OpenPubMerge.eachField(p.shapes, owners, () => {}))); };
+  /** The pages of the finished copies: the whole publication for each person, or (`fill`) each
+   * page over and over, every place on it taking the next person. */
+  function mergedPages(fill) {
+    const { fields, rows } = mail.list, out = [];
+    const col = new Map(fields.map((f, i) => [f, i]));
+    const live = OpenPub.storyChains(doc);
+    // (person: which row a field's nth place on the page takes)
+    const copy = (pi, person, stories) => {
+      const src = doc.pages[pi], pg = clone(src), hit = new Set();
+      for (const s of pg.shapes) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
+      OpenPubMerge.eachField(pg.shapes, owners, (r, name, nth) => {
+        const row = rows[person(nth)];
+        r.text = row && col.has(name) ? row[col.get(name)] : '';
+        delete r.field;
+      });
+      // boxes whose text keeps fitting are fitted to the person's own words
+      for (const s of pg.shapes) {
+        if (!hit.has(s.seq) || !s.text || !s.text.fit || s.wordart || s.kind === 'table' || live.has(s.text.story)) continue;
+        const at = src.shapes.findIndex((x) => x.seq === s.seq), keep = src.shapes[at];
+        src.shapes[at] = s;
+        fitting = true;
+        try { layoutAgain(pi); fitOne(pi, s); } finally { src.shapes[at] = keep; fitting = false; fitExact.delete(s.seq); }
+        layoutAgain(pi);
+      }
+      // each copy's text is its own (linked boxes stay linked within a copy)
+      const walk = (s) => {
+        if (s.text && s.text.story && !s.from_master) { if (!stories.has(s.text.story)) stories.set(s.text.story, freshStory()); s.text.story = stories.get(s.text.story); }
+        for (const c of s.children || []) walk(c);
+      };
+      pg.shapes.forEach(walk);
+      pg.number = out.length + 1;
+      pg.name = 'Page ' + pg.number;
+      out.push(pg);
+    };
+    if (fill) {
+      doc.pages.forEach((p, pi) => {
+        const n = OpenPubMerge.eachField(p.shapes, owners, () => {});
+        for (let at = 0; at === 0 || (n && at < rows.length); at += n) copy(pi, (nth) => at + nth, new Map());
+      });
+    } else {
+      rows.forEach((_, at) => { const stories = new Map(); doc.pages.forEach((p, pi) => copy(pi, () => at, stories)); });
+    }
+    return out;
+  }
+  function makeCopies(fill) {
+    if (!doc || busy || !mail.list) return;
+    const places = mergePlaces();
+    if (!places) { showNotes(['There is no field on the page yet. Click in some text, then choose Insert field.'], 7000); return; }
+    const total = fill ? doc.pages.reduce((n, p) => { const k = OpenPubMerge.eachField(p.shapes, owners, () => {}); return n + (k ? Math.ceil(mail.list.rows.length / k) : 1); }, 0) : doc.pages.length * mail.list.rows.length;
+    if (total > 1000) { showNotes([`That would make ${total} pages: 1000 at most in one go. Use a shorter list.`], 8000); return; }
+    if (masterMode) setMasterMode(false);
+    const pages = mergedPages(fill);
+    if (sel) showSel();
+    send({ cmd: 'merged', doc: JSON.stringify(Object.assign({}, doc, { pages })) });
+    showNotes([`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} made. They open in a new window, ready to print or save.`], 7000);
   }
 
   // ---- header, footer and page numbers, as in Publisher (0.3.71) -----------------------------
@@ -4247,6 +4385,111 @@
     if (turn) el.style.transform = turn;
     return bottom == null ? null : (bottom - top) / k();
   }
+  // ---- text that keeps fitting its box (Text fit, 0.3.80)
+  // As Publisher's Text Fit: `text.fit` is "grow", "shrink" or "best". Every change to a page is
+  // pushUndo(), the change, rerender(): the first notes what each such box was like, the last
+  // fits those that have changed - as part of the same step, so Undo takes both back. Nothing
+  // is fitted when a publication is opened, or by Undo.
+  let fitWas = null;     // seq -> the box and its text before the change
+  let fitting = false;
+  const fitExact = new Map(); // seq -> { size shown: size before rounding }, so that a heading and its text keep their proportions
+  const fitSig = (sh) => sh.text.fit + '|' + Math.round(sh.w * 100) + '|' + (sh.text.fit === 'grow' ? '' : Math.round(sh.h * 100)) + '|' + JSON.stringify([sh.text.paras, sh.text.margins, sh.text.columns, sh.text.column_gap, sh.text.rotate]);
+  function noteFits(page) {
+    fitWas = new Map();
+    for (const p of page == null ? doc.pages : [doc.pages[page]]) for (const sh of p.shapes) if (sh.text && sh.text.fit) fitWas.set(sh.seq, fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
+  }
+  function keepFits(i) {
+    if (!fitWas || fitting || editing || masterMode) return;
+    const chains = OpenPub.storyChains(doc);
+    const list = doc.pages[i].shapes.filter((sh) => sh.text && sh.text.fit && sh.kind !== 'table' && !sh.wordart && !chains.has(sh.text.story)
+      && fitWas.has(sh.seq) && fitWas.get(sh.seq) !== fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
+    if (!list.length) return;
+    fitting = true;
+    try { for (const sh of list) fitOne(i, sh); } finally { fitting = false; }
+    noteFits(i);
+    if (sel && sel.page === i) showSel();
+  }
+  /** Fits one box by its `text.fit`. */
+  function fitOne(page, sh) {
+    if (sh.text.fit === 'grow') growBox(page, sh);
+    else if (sh.text.fit === 'shrink') { if (overflowing(page, sh)) shrinkOne(page, sh); }
+    else bestFit(page, sh);
+  }
+  /** Chooses how the selected boxes keep fitting ('' - they don't), and fits them now. */
+  function setFit(how) {
+    const list = fitTargets();
+    if (!list.length) return;
+    commitEdit();
+    const page = sel.page;
+    pushUndo(page);
+    fitting = true;
+    try {
+      for (const sh of list) {
+        if (!how) { delete sh.text.fit; continue; }
+        sh.text.fit = how;
+        fitOne(page, sh);
+      }
+    } finally { fitting = false; }
+    noteFits(page);
+    rerender(page);
+    showSel();
+    syncToolbar();
+    if (list.some((sh) => overflowing(page, sh))) showNotes(["Even at 6 pt the text doesn't fit: make the box bigger."], 7000);
+  }
+  const layoutAgain = (page) => { const s = sheets[page]; if (s) renderSheet(s, true); };
+  /** Whether a word is wider than the lines of its box (it would be cut in two). */
+  function wordTooWide(sh) {
+    const t = sh.text, m = t.margins || [0, 0, 0, 0], n = Math.max(1, t.columns || 1);
+    const across = t.rotate ? sh.h - m[1] - m[3] : sh.w - m[0] - m[2];
+    const line = (across - (n - 1) * (t.column_gap || 0)) / n;
+    return t.paras.some((p) => {
+      const room = line - Math.max(0, p.indent_left || 0) - Math.max(0, p.indent_right || 0);
+      let w = 0;
+      for (const r of p.runs) {
+        if (r.object) { w = 0; continue; }
+        const parts = String(r.text || '').split(/(\s+)/);
+        for (const x of parts) {
+          if (!x) continue;
+          if (/^\s/.test(x)) { w = 0; continue; }
+          w += OpenPub.textWidth(r.size ? r : Object.assign({}, r, { size: 11 }), x);
+          if (w > room) return true;
+        }
+      }
+      return false;
+    });
+  }
+  /** Makes the text of a box as large as fits, its sizes in proportion. */
+  function bestFit(page, sh) {
+    const runs = (ps) => ps.flatMap((p) => p.runs.filter((r) => !r.object));
+    if (!runs(sh.text.paras).some((r) => /\S/.test(r.text || ''))) return;
+    const orig = clone(sh.text.paras), was = fitExact.get(sh.seq) || {};
+    const exact = runs(orig).map((r) => was[r.size || 11] || r.size || 11);
+    const max = Math.max(...exact);
+    const apply = (n) => { // (the largest text at n half points)
+      sh.text.paras = clone(orig);
+      runs(sh.text.paras).forEach((r, j) => { r.size = Math.max(6, Math.round(exact[j] * n / max) / 2); });
+      layoutAgain(page);
+      return !overflowing(page, sh) && !wordTooWide(sh);
+    };
+    let lo = 12, hi = 2 * Math.max(6, Math.min(400, Math.ceil(sh.text.rotate ? sh.w : sh.h)));
+    if (apply(lo)) while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (apply(mid)) lo = mid; else hi = mid - 1; }
+    apply(lo);
+    const now = {};
+    runs(sh.text.paras).forEach((r, j) => { now[r.size] = Math.max(6, exact[j] * lo / max / 2); });
+    fitExact.set(sh.seq, now);
+  }
+  /** Makes a box as tall as its text. */
+  function growBox(page, sh) {
+    const keep = { h: sh.h, valign: sh.text.valign };
+    // laid out from the top in a very tall box, to see where the text ends
+    sh.text.valign = 'top';
+    sh.h = Math.max(sh.h, doc.height * 2);
+    layoutAgain(page);
+    const end = textBottom(page, sh);
+    if (keep.valign === undefined) delete sh.text.valign; else sh.text.valign = keep.valign;
+    sh.h = end == null ? keep.h : Math.max(12, Math.ceil(end + (sh.text.margins ? sh.text.margins[3] : 0) + 2));
+    layoutAgain(page);
+  }
   /** Makes each selected box as tall as its text. */
   function fitBoxToText() {
     const list = fitTargets();
@@ -4256,20 +4499,40 @@
     pushUndo(page);
     let off = false;
     for (const sh of list) {
-      const keep = { h: sh.h, valign: sh.text.valign };
-      // laid out from the top in a very tall box, to see where the text ends
-      sh.text.valign = 'top';
-      sh.h = Math.max(sh.h, doc.height * 2);
-      rerender(page);
-      const end = textBottom(page, sh);
-      if (keep.valign === undefined) delete sh.text.valign; else sh.text.valign = keep.valign;
-      sh.h = end == null ? keep.h : Math.max(12, Math.ceil(end + (sh.text.margins ? sh.text.margins[3] : 0) + 2));
+      growBox(page, sh);
       if (sh.y + sh.h > doc.height + 0.5) off = true;
     }
     rerender(page);
     showSel();
     syncToolbar();
     if (off) showNotes(['The box now runs past the bottom of the page: move it up, or make the text smaller.'], 6000);
+  }
+  /** Makes the text of a box smaller, in half-point steps, until it all shows (false: it can't). */
+  function shrinkOne(page, sh) {
+    const orig = clone(sh.text.paras);
+    const sizes = orig.flatMap((p) => p.runs.filter((r) => !r.object).map((r) => r.size || 11));
+    const max = Math.max(6.5, ...sizes);
+    const steps = Math.ceil((max - 6) / 0.5);
+    const apply = (n) => {
+      const f = (max - 0.5 * n) / max;
+      sh.text.paras = clone(orig);
+      for (const p of sh.text.paras) for (const r of p.runs) if (!r.object) r.size = Math.max(6, Math.round((r.size || 11) * f * 2) / 2);
+      layoutAgain(page);
+      return !overflowing(page, sh);
+    };
+    // the fewest steps that make it fit (none do: the text keeps its sizes)
+    if (!apply(steps)) {
+      sh.text.paras = orig;
+      layoutAgain(page);
+      return false;
+    }
+    let lo = 1, hi = steps;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (apply(mid)) hi = mid; else lo = mid + 1;
+    }
+    apply(hi);
+    return true;
   }
   /** Makes the text of each selected box smaller, in half-point steps, until it all shows. */
   function shrinkTextToFit() {
@@ -4279,32 +4542,8 @@
     const page = sel.page;
     pushUndo(page);
     let stuck = false;
-    for (const sh of list) {
-      const orig = clone(sh.text.paras);
-      const sizes = orig.flatMap((p) => p.runs.filter((r) => !r.object).map((r) => r.size || 11));
-      const max = Math.max(6.5, ...sizes);
-      const steps = Math.ceil((max - 6) / 0.5);
-      const apply = (n) => {
-        const f = (max - 0.5 * n) / max;
-        sh.text.paras = clone(orig);
-        for (const p of sh.text.paras) for (const r of p.runs) if (!r.object) r.size = Math.max(6, Math.round((r.size || 11) * f * 2) / 2);
-        rerender(page);
-        return !overflowing(page, sh);
-      };
-      // the fewest steps that make it fit (none do: the text keeps its sizes)
-      if (!apply(steps)) {
-        sh.text.paras = orig;
-        rerender(page);
-        stuck = true;
-        continue;
-      }
-      let lo = 1, hi = steps;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (apply(mid)) hi = mid; else lo = mid + 1;
-      }
-      apply(hi);
-    }
+    for (const sh of list) if (!shrinkOne(page, sh)) stuck = true;
+    rerender(page);
     showSel();
     syncToolbar();
     if (stuck) showNotes(["Even at 6 pt the text doesn't fit: make the box bigger, or use Make box fit text."], 7000);
@@ -5597,6 +5836,7 @@
   function syncToolbar() {
     updateSelGeom();
     syncPageUi();
+    syncMail();
     fitRibbon(); // (groups come and go with what is selected)
     const st = currentStyle();
     const active = document.activeElement;
@@ -5772,7 +6012,7 @@
     en(['gx', 'gy', 'grot', 'rotl', 'rotr', 'rot0'], s);
     en(['gw', 'gh'], s && n === 1);
     en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap'], s && lv.some((x) => x.text));
-    en(['fitbox', 'fittext'], s && !busy && fitTargets().length > 0);
+    en(['fitbox', 'fittext', 'fitbtn'], s && !busy && fitTargets().length > 0);
     {
       const c = s && n === 1 ? chainOf(sel.shape) : null;
       const at = c ? c.findIndex((f) => f.shape === sel.shape) : -1;
@@ -5797,7 +6037,7 @@
 
   // ---- ribbon tabs -------------------------------------------------------------------------
 
-  const TABS = ['home', 'insert', 'page', 'shape', 'textbox', 'table', 'picture'];
+  const TABS = ['home', 'insert', 'page', 'mail', 'shape', 'textbox', 'table', 'picture'];
   let activeTab = 'home';
   function showTab(name) {
     if ($('t-' + name).hidden) name = 'home';
@@ -8794,6 +9034,11 @@
   on('savebarsave', () => { $('savebar').hidden = true; save(false); });
   on('savebarx', () => { $('savebar').hidden = true; remindAfter += 10 * 60000; });
   on('fittext', shrinkTextToFit);
+  $('fitbtn').addEventListener('click', () => {
+    const l = fitTargets(), how = l.length && l.every((s) => (s.text.fit || '') === (l[0].text.fit || '')) ? l[0].text.fit || '' : null;
+    for (const b of document.querySelectorAll('#fitpop [data-fit]')) b.setAttribute('aria-checked', String(b.dataset.fit === how));
+  }, true);
+  for (const b of document.querySelectorAll('#fitpop [data-fit]')) b.addEventListener('click', () => { closeMenus(); setFit(b.dataset.fit); });
   on('linkbox', armLink);
   on('unlinkbox', breakLink);
   on('contbtn', toggleContinued);
@@ -8838,6 +9083,26 @@
     }
   });
   on('qrok', () => answerQr('add'));
+  on('maillist', listCommand);
+  on('listok', () => answerList(true));
+  on('listcancel', () => answerList(false));
+  on('listfile', () => $('listpick').click());
+  $('listtext').addEventListener('input', sayList);
+  $('listpick').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    if (f.size > 5e6) { $('listsay').textContent = 'That file is too big for a list of people.'; return; }
+    $('listtext').value = OpenPubMerge.decode(new Uint8Array(await f.arrayBuffer()));
+    sayList();
+  });
+  on('mailprev', () => showPerson(mail.at == null ? 0 : null));
+  on('mailback', () => showPerson(Math.max(0, (mail.at || 0) - 1)));
+  on('mailnext', () => showPerson(Math.min(mail.list.rows.length - 1, (mail.at || 0) + 1)));
+  $('fieldbtn').addEventListener('click', fillFields, true);
+  $('mailgo').addEventListener('click', () => { $('mailfill').disabled = mergePlaces() < 2; }, true);
+  on('mailone', () => { closeMenus(); makeCopies(false); });
+  on('mailfill', () => { closeMenus(); makeCopies(true); });
   on('qrcancel', () => answerQr('cancel'));
   on('tplsavebtn', saveTemplate);
   for (const [id, role] of [['addheader', 'header'], ['addfooter', 'footer'], ['mheader', 'header'], ['mfooter', 'footer']]) on(id, () => editHeaderFooter(role));
@@ -9119,7 +9384,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -9176,6 +9441,7 @@
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
+    if (listAskOpen()) { listKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
@@ -9308,8 +9574,9 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || listAskOpen() || !!drag },
     reload: load,
+    merged: (path) => { mail.made = path; },
     drag: (v) => {
       document.body.classList.toggle('drag', !!v);
       document.body.classList.toggle('dragpics', v === 2 && !!doc);
@@ -9395,7 +9662,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

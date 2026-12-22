@@ -22,6 +22,17 @@ const NS_WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessi
 const NS_W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
+fn name_merge_fields(s: &mut Shape) {
+    let of_table = s.table.iter_mut().flat_map(|t| t.cells.iter_mut()).flat_map(|c| c.paras.iter_mut());
+    for r in s.text.iter_mut().flat_map(|t| t.paras.iter_mut()).chain(of_table).flat_map(|p| p.runs.iter_mut()) {
+        if let Some(name) = r.field.as_deref().and_then(|f| f.strip_prefix("merge:")) {
+            r.text = format!("\u{ab}{name}\u{bb}");
+            r.field = None;
+        }
+    }
+    s.children.iter_mut().for_each(name_merge_fields);
+}
+
 /// Writes `doc` as a Word document.
 pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String> {
     // hidden objects aren't exported
@@ -38,6 +49,16 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         d.pages.iter_mut().for_each(|p| drop_hidden(&mut p.shapes));
         shown = d;
         &shown
+    } else {
+        doc
+    };
+    // a place for a word from a mail merge list shows the column's name
+    let named;
+    let doc = if serde_json::to_string(&doc.pages).is_ok_and(|s| s.contains("\"field\":\"merge:")) {
+        let mut d = doc.clone();
+        d.pages.iter_mut().for_each(|p| p.shapes.iter_mut().for_each(name_merge_fields));
+        named = d;
+        &named
     } else {
         doc
     };
@@ -3131,7 +3152,7 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, lum_percent, over_white, rpr, rpr_spaced, web_link};
+    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, lum_percent, name_merge_fields, over_white, rpr, rpr_spaced, web_link};
     use crate::model::{AsPicture, Document, ExactText, Image, Page, Para, Shape, TextBody, VisLine, VisPiece};
     use std::io::Read as _;
 
@@ -3319,5 +3340,18 @@ mod tests {
         assert_eq!(over_white("FFCCCC", 0.5), "FFE6E6");
         assert_eq!(over_white("000000", 0.25), "BFBFBF");
         assert_eq!(over_white("123456", 1.0), "123456");
+    }
+
+    #[test]
+    fn merge_fields_show_their_names() {
+        let run = |field: &str| Run { text: "#".into(), field: Some(field.into()), ..Default::default() };
+        let mut s = Shape::default();
+        s.text = Some(TextBody { paras: vec![Para { runs: vec![run("merge:First name"), run("page")], ..Default::default() }], ..Default::default() });
+        let mut outer = Shape::default();
+        outer.children.push(s);
+        name_merge_fields(&mut outer);
+        let runs = &outer.children[0].text.as_ref().unwrap().paras[0].runs;
+        assert_eq!((runs[0].text.as_str(), runs[0].field.is_none()), ("\u{ab}First name\u{bb}", true));
+        assert_eq!(runs[1].field.as_deref(), Some("page"));
     }
 }

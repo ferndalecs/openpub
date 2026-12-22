@@ -108,6 +108,7 @@
     <button role="tab" id="t-home" aria-controls="p-home" aria-selected="true">Home</button>
     <button role="tab" id="t-insert" aria-controls="p-insert" aria-selected="false" tabindex="-1">Insert</button>
     <button role="tab" id="t-page" aria-controls="p-page" aria-selected="false" tabindex="-1">Page</button>
+    <button role="tab" id="t-mail" aria-controls="p-mail" aria-selected="false" tabindex="-1">Mailings</button>
     <button role="tab" id="t-shape" class="ctx" aria-controls="p-shape" aria-selected="false" tabindex="-1" hidden>Shape Format</button>
     <button role="tab" id="t-textbox" class="ctx" aria-controls="p-textbox" aria-selected="false" tabindex="-1" hidden>Text Box</button>
     <button role="tab" id="t-table" class="ctx" aria-controls="p-table" aria-selected="false" tabindex="-1" hidden>Table</button>
@@ -483,6 +484,34 @@
       </div>
     </div>
 
+    <!-- Mailings -->
+    <div class="panel" role="tabpanel" id="p-mail" aria-labelledby="t-mail" hidden>
+      <div class="grp" role="group" aria-label="List of people">
+        <div class="gb"><button id="maillist" class="big" title="Mail merge: paste a list of people from Excel, or open a CSV file. The list is not saved in the publication"><svg class="i"><use href="#i-table"/></svg><span>Choose list</span></button></div>
+        <div class="gl" id="mailcount">No list yet</div>
+      </div>
+      <div class="grp" role="group" aria-label="Fields">
+        <div class="gb"><div class="menu"><button id="fieldbtn" class="big" title="Put a word from the list here: each copy gets its own person's" aria-haspopup="true" aria-expanded="false" aria-controls="fieldpop" disabled><svg class="i"><use href="#i-text"/></svg><span>Insert field ▾</span></button>
+          <div class="pop" id="fieldpop" hidden><div id="fieldlist" role="group" aria-label="Columns of the list"></div></div></div></div>
+        <div class="gl">Fields</div>
+      </div>
+      <div class="grp" role="group" aria-label="Preview">
+        <div class="gb col">
+          <div class="r"><button id="mailprev" class="tog ib" title="Show the page as one person will get it" disabled>Preview</button></div>
+          <div class="r"><button id="mailback" class="ib" title="The person before" aria-label="Previous person" disabled>◀</button><span id="mailwho" role="status"></span><button id="mailnext" class="ib" title="The next person" aria-label="Next person" disabled>▶</button></div>
+        </div>
+        <div class="gl">Preview</div>
+      </div>
+      <div class="grp" role="group" aria-label="Finish">
+        <div class="gb"><div class="menu"><button id="mailgo" class="big" title="Make the finished copies, in a new window, ready to print or save as a PDF" aria-haspopup="true" aria-expanded="false" aria-controls="mailpop" disabled><svg class="i"><use href="#i-dup"/></svg><span>Make copies ▾</span></button>
+          <div class="pop" id="mailpop" hidden>
+            <button id="mailone" title="Certificates, letters: every person gets the whole publication">A copy for each person</button>
+            <button id="mailfill" title="Badges, tickets, labels: when a page holds the same field in several places, each place gets the next person">Fill each page with people</button>
+          </div></div></div>
+        <div class="gl">Finish</div>
+      </div>
+    </div>
+
     <!-- Shape Format (contextual) -->
     <div class="panel" role="tabpanel" id="p-shape" aria-labelledby="t-shape" hidden>
       <div class="grp" role="group" aria-label="Fill" data-fold="10">
@@ -726,10 +755,18 @@
         <div class="gl">Columns</div>
       </div>
       <div class="grp" role="group" aria-label="Text that doesn't fit">
-        <div class="gb col">
+        <div class="gb">
+          <div class="menu"><button id="fitbtn" class="big" title="Text fit: let the text or its box keep changing size so that they always fit" aria-haspopup="true" aria-expanded="false" aria-controls="fitpop"><svg class="i"><use href="#i-vm"/></svg><span>Text fit ▾</span></button>
+            <div class="pop" id="fitpop" hidden>
+              <button data-fit="" role="menuitemradio" aria-checked="true" title="The text and the box keep the sizes you give them">Do not fit</button>
+              <button data-fit="best" role="menuitemradio" aria-checked="false" title="The text is always as large as the box has room for: good for headings">Best fit</button>
+              <button data-fit="shrink" role="menuitemradio" aria-checked="false" title="Text that doesn't fit is made smaller (not below 6 pt)">Shrink text on overflow</button>
+              <button data-fit="grow" role="menuitemradio" aria-checked="false" title="The box is always as tall as its text">Grow text box to fit</button>
+            </div></div>
+        <div class="col">
           <div class="r"><button id="fitbox" class="ib" title="Make the box taller or shorter so all its text shows"><svg class="i"><use href="#i-vm"/></svg>Make box fit text</button></div>
           <div class="r"><button id="fittext" class="ib" title="Make the text smaller until it all fits in the box (not below 6 pt)"><span class="fa small">A</span><span class="fs">▼</span>Shrink text to fit</button></div>
-        </div>
+        </div></div>
         <div class="gl">Fit</div>
       </div>
       <div class="grp" role="group" aria-label="Linking text boxes">
@@ -1094,6 +1131,8 @@
         <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
+        <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
         <div><h3>Margins, columns and guides</h3><p><b>Page</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>
         <div><h3>A large first letter (drop cap)</h3><p>Click in the paragraph, then <b>Home</b> &gt; <b>Drop cap</b> (in the Paragraph group) and choose how tall.</p></div>
@@ -1170,6 +1209,20 @@
     </div>
   </div>
 </div>
+<div id="listask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="listq" aria-describedby="listd">
+    <h2 id="listq">List of people</h2>
+    <p id="listd">In Excel, select the cells with the headings in the first row (First name, Form...) and copy them. Then paste them here.</p>
+    <textarea id="listtext" spellcheck="false" autocomplete="off" aria-label="The list: headings, then a person on each row"></textarea>
+    <p id="listsay" role="status"></p>
+    <div class="askbtns">
+      <button id="listok" class="primary" title="Use this list" disabled>Use this list</button>
+      <button id="listfile" title="Read the list from a CSV file (in Excel: Save As, CSV UTF-8)">Open a CSV file…</button>
+      <button id="listcancel" title="Change nothing (Esc)">Cancel</button>
+    </div>
+    <input id="listpick" type="file" accept=".csv,.txt" hidden aria-label="CSV file">
+  </div>
+</div>
 <div id="linkask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="linkq" aria-describedby="linkd">
     <h2 id="linkq">Link these words</h2>
@@ -1201,6 +1254,7 @@
 <script src="render.js"></script>
 <script src="paste.js"></script>
 <script src="designs.js"></script>
+<script src="merge.js"></script>
 <script src="keytips.js"></script>
 <script src="app.js"></script>
 </body>

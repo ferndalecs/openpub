@@ -211,6 +211,20 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Mail merge** (0.3.80): the *Mailings* tab. *Choose list* takes a list of people pasted from
+    Excel (headings in the first row) or a CSV file; *Insert field* puts a column's word in the
+    text; *Preview* steps through the people; *Make copies* makes a copy of the publication for
+    each person, or fills each page with people (badges, tickets) when a field is on the page
+    several times. The copies open untitled in a window of their own, like Publisher's "Merge to
+    New Publication", and the original stays as it is. The list is kept in memory only: it is
+    never saved in the publication, and the file that hands the copies to the new window is
+    deleted once read (`app/src/merge.rs`, `web/merge.js`).
+  * **Text fit** (0.3.80): Text Box > *Text fit*, as in Publisher. *Best fit* keeps the text as
+    large as the box has room for, *Shrink text on overflow* only makes it smaller, *Grow text
+    box to fit* keeps the box as tall as its text. It is worked out after each change to the box
+    or its text (not while typing), in the same undo step. Not for linked boxes, tables or the
+    master page. How a Publisher file stores the choice isn't known (Publisher's automation
+    doesn't set it: `tools/makeprobe21.vbs`), so its boxes keep the sizes they have.
   * **Text styles** (0.3.65): Home > Styles lists Title, Heading, Subheading, Body and Caption,
     each in its look. Picking one gives the paragraph the cursor is in (or every paragraph of a
     selected box) the style's size, weight and spacing, and its name; the font and colour stay

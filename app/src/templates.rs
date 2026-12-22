@@ -98,7 +98,7 @@ pub fn target(name: &str) -> Option<PathBuf> {
     Some(folder()?.join(format!("{clean}.opub")))
 }
 /// `name` as a file name: without what Windows doesn't allow, any ending, or a name it reserves.
-fn file_name_of(name: &str) -> Option<String> {
+pub fn file_name_of(name: &str) -> Option<String> {
     let stem = name.trim().trim_end_matches(".opub").trim_end_matches(".pub");
     let clean: String = stem.chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()).take(80).collect();
     let clean = clean.trim().trim_matches('.').trim().to_string();
