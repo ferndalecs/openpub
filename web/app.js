@@ -4507,7 +4507,7 @@
     let look = null;
     if (!editing && sel && sel.shapes.length === 1 && !sel.shape.wordart && sel.shape.kind !== 'table' && sel.shape.kind !== 'group') {
       const s = sel.shape;
-      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, reflection: s.reflection ? clone(s.reflection) : null, kind: s.kind };
+      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind };
     }
     return text || look ? { text, look } : null;
   }
@@ -4522,6 +4522,7 @@
       if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
       if (t.look.soft_edge) shape.soft_edge = t.look.soft_edge; else delete shape.soft_edge;
       if (t.look.reflection) shape.reflection = clone(t.look.reflection); else delete shape.reflection;
+      if (t.look.extrude && OpenPub.canBeSolid(shape)) shape.extrude = clone(t.look.extrude); else delete shape.extrude;
     }
     if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
     if (t.text && shape.wordart) {
@@ -4701,6 +4702,7 @@
   function setShadow(on, color) {
     editShapes((s) => {
       if (!on) { delete s.shadow; return; }
+      delete s.extrude; // (a shape has a shadow or depth, as in Publisher)
       s.shadow = Object.assign({ color: $('shadowcolor').value, opacity: 1, dx: 3, dy: 3 }, s.shadow, color ? { color } : {});
     });
   }
@@ -4709,6 +4711,31 @@
   const REFLECTIONS = [[0, [0.35, 0.55, 0.9]], [4, [0.385, 0.555, 0.9]], [8, [0.4, 0.555, 0.92]]].flatMap(([gap, sizes]) => sizes.map((size, i) => ({
     name: ['Short', 'Half', 'Full'][i] + (gap ? `, ${gap} pt` : ''), title: ['Short', 'Half', 'Full'][i] + ' reflection, ' + (gap ? `${gap} pt below` : 'touching'),
     look: { opacity: !gap && !i ? 0.52 : 0.5, size, distance: gap, blur: 0.5 } })));
+  // ---- 3-D (0.3.99): Publisher's own styles that show depth, with its numbers. Which way the sides
+  // go (seen from a corner), or how the shape is turned
+  const SOLIDS = [['Up, right', 'Sides going up and to the right', { ox: 0.5, oy: -0.5, vx: 98.43, vy: -98.43, key: [50000, 0] }],
+    ['Up', 'Sides going up', { ox: 0, oy: -0.5, vx: 0, vy: -98.43, key: [50000, 0] }],
+    ['Down, left', 'Sides going down and to the left', { ox: -0.5, oy: 0.5, vx: -98.43, vy: 98.43, key: [-50000, 0] }],
+    ['Down', 'Sides going down', { ox: 0, oy: 0.5, vx: 0, vy: 98.43, key: [-50000, 0] }],
+    ['Turned 1', 'Turned, showing its right side and its foot', { rot_x: 25, rot_y: 25, key: [50000, -50000] }],
+    ['Turned 2', 'Turned, showing its left side and its foot', { rot_x: 25, rot_y: -25, key: [-50000, -50000] }],
+    ['Turned 3', 'Turned, showing its right side and its top', { rot_x: -25, rot_y: 25, key: [50000, 50000] }],
+    ['Turned 4', 'Turned, showing its left side and its top', { rot_x: -25, rot_y: -25, key: [-50000, 50000] }],
+  ].map(([name, title, q]) => ({ name, title, view: Object.assign({ depth: 36, rot_x: 0, rot_y: 0, parallel: false, skew_angle: 225, skew_amount: 0.5, vx: 0, vy: 0, vz: 708.66, ox: 0, oy: 0, ambient: 0.3384, light_face: true, metallic: false }, q,
+    { key: [q.key[0], q.key[1], 10000, 0.667], fill: [-q.key[0], 0, 10000, 0.667] }) }));
+  function setSolid(view) {
+    editShapes((s) => {
+      if (!view) { delete s.extrude; return; }
+      if (!OpenPub.canBeSolid(s)) return;
+      const was = s.extrude && s.extrude.view && s.extrude.view.depth;
+      s.extrude = Object.assign({ dx: 0, dy: 0 }, s.extrude, { view: Object.assign(clone(view), was > 0 && was <= 400 ? { depth: was } : {}) });
+      delete s.shadow;
+    });
+  }
+  function setDepth(v) {
+    const d = Math.max(1, Math.min(400, Number(v) || 0));
+    editShapes((s) => { if (s.extrude && s.extrude.view) s.extrude.view.depth = d; });
+  }
   /** The objects the Effects menu is for: not tables, nor the empty box round a group. */
   const fxShapes = () => (sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : []);
   function setSoftEdge(r) {
@@ -4742,7 +4769,7 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); pick(c.value); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
-        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art']) delete s[k];
+        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art', 'extrude']) delete s[k];
         Object.assign(s, { x: 4, y: 4, w, h, seq: 1, rotation: 0 }, c.show(z));
         if (bare || p.border_art) s.fill = { color: '#9aa5b1', opacity: 1 };
         if (s.line && s.line.width) s.line.width = Math.max(0.5, s.line.width * z);
@@ -4767,6 +4794,18 @@
     group('Reflection', 20, [{ key: 'r0', name: 'None', title: 'No reflection', value: null, show: () => ({}) }].concat(REFLECTIONS.map((q, i) => (
       { key: 'r' + (i + 1), name: q.name, title: q.title, value: q.look, show: (z) => ({ reflection: Object.assign({}, q.look, { distance: q.look.distance * z, blur: 0 }) }) }))),
     r ? 1 + REFLECTIONS.findIndex((q) => Math.abs(q.look.size - r.size) < 0.02 && Math.abs(q.look.distance - (r.distance || 0)) < 0.5) || -1 : 0, setReflection);
+    if (!OpenPub.canBeSolid(p)) return;
+    const x = p.extrude && p.extrude.view, off = (a, b) => ['ox', 'oy', 'rot_x', 'rot_y'].reduce((t, k) => t + Math.abs((a[k] || 0) - (b[k] || 0)), 0);
+    group('3-D', 34, [{ key: 'd0', name: 'None', title: 'Flat', value: null, show: () => ({}) }].concat(SOLIDS.map((q, i) => (
+      { key: 'd' + (i + 1), name: q.name, title: q.title, value: q.view, show: (z) => ({ extrude: { dx: 0, dy: 0, view: Object.assign({}, q.view, { depth: 14, vx: q.view.vx * z, vy: q.view.vy * z, vz: 180 }) } }) }))),
+    x ? (x.parallel ? -1 : 1 + SOLIDS.findIndex((q) => off(q.view, x) < 0.5) || -1) : 0, setSolid);
+    if (!x || x.parallel) return;
+    const dl = mk('label', 'popfield', 'Depth (pt) '), dn = mk('input', '');
+    Object.assign(dn, { type: 'number', min: 1, max: 400, step: 6, id: 'fxdepth', value: Math.round(Math.min(400, x.depth) * 10) / 10 });
+    dn.setAttribute('aria-label', '3-D depth in points');
+    dn.addEventListener('change', () => { closeMenus(); setDepth(dn.value); });
+    dl.appendChild(dn);
+    pop.appendChild(dl);
   }
   /** A typed address as a link: web and e-mail addresses only. */
   function normalLink(v) {
@@ -5915,7 +5954,7 @@
         add(ctxItem(y ? 'Another year…' : 'Another month…', '', calAsk));
       }
       if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { openRibbonMenu('picture', 'recbtn'); }));
-      if (one && fxShapes().length) add(ctxItem('Soft edges, reflection…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
+      if (one && fxShapes().length) add(ctxItem('Soft edges, reflection, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
       if (pic) add(ctxItem('Caption…', '', () => { openRibbonMenu('picture', 'capbtn'); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
@@ -8683,7 +8722,7 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); recolourPicture(key === 'none' ? null : key); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
-        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'reflection']) delete s[k];
+        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'reflection', 'extrude']) delete s[k];
         Object.assign(s, { x: 0, y: 0, w, h, seq: 1, rotation: 0, line: null, gray: key === 'gray', recolor: isHex(key) ? { color: key } : undefined });
         const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
         wrap.setAttribute('aria-hidden', 'true');
@@ -9500,7 +9539,8 @@
     // (told of in files saved before 0.3.97, which draws every WordArt shape)
     wordart_plain: () => null,
     wordart_near: () => null,
-    shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
+    // (since 0.3.99 only of lines and tables; in files saved before that, of any shape)
+    shape_3d: (n) => `The 3-D effect on ${n} object${n > 1 ? "s isn't" : " isn't"} drawn. If this was saved in OpenPub 0.3.98 or older, open the Publisher file again to see ${n > 1 ? 'them' : 'it'} in 3-D.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     // (files opened from Publisher and saved before 0.3.97, which reads them)
     effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? 's were' : ' was'} left out when this was made from the Publisher file. Open the Publisher file again to have ${n > 1 ? 'them' : 'it'}.`,
@@ -10762,9 +10802,9 @@
       }
     }
   }
-  /** A shape Word can't draw as OpenPub does: WordArt (Word has its own, flatter, kind), and a
-   * shape filled with a pattern (Word gets a plain colour). */
-  const needsPicture = (s) => !!s.wordart || !!(s.fill && s.fill.pattern);
+  /** A shape Word can't draw as OpenPub does: WordArt (Word has its own, flatter, kind), a shape
+   * filled with a pattern (Word gets a plain colour), and a 3-D one (its words turn with it). */
+  const needsPicture = (s) => !!s.wordart || !!(s.fill && s.fill.pattern) || !!(s.extrude && OpenPub.solidBox(s));
   /**
    * For the Word export that looks the same: a picture of each such shape as the page draws
    * it - without its text, which is placed line by line over it - on clear paper. Returns the
@@ -10787,13 +10827,14 @@
         if (!copy.wordart) delete copy.text;
         delete copy.link;
         delete copy.as_picture;
-        const b = aabb(s);
+        const b = aabb(s), solid = s.extrude && OpenPub.solidBox(s);
         // room around it: a shadow, an outline, the depth of letters turned in space
         const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + 6 : 0;
         // (the lines of words round a circle lie outside and inside it; a reflection hangs below)
         const round = s.wordart && s.shape_type >= 144 && s.shape_type <= 147 && /\n/.test(String(s.wordart.text || '').trim());
         const mirror = s.reflection ? (s.reflection.size || 0) * b.h + (s.reflection.distance || 0) + 4 : 0;
-        const m = Math.ceil(Math.max(6, shadow, mirror, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2));
+        const m = Math.ceil(Math.max(6, shadow, mirror, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2,
+          ...(solid ? [b.x - solid[0], b.y - solid[1], solid[2] - b.x - b.w, solid[3] - b.y - b.h].map((v) => Math.min(1000, v + 2)) : [])));
         const crop = { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m };
         const dpi = Math.max(72, Math.min(200, 4000 * 72 / Math.max(crop.w, crop.h)));
         const alone = Object.assign({}, doc, { pages: [Object.assign({}, doc.pages[i], { shapes: [copy], background: null, background_fill: null })] });
@@ -11812,12 +11853,17 @@
     });
   }
   /** A menu opens with its left edge under its button; one that would stick out of the window
-   * on the right (a wide menu under a button near the edge) is moved left to fit. */
+   * on the right (a wide menu under a button near the edge) is moved left to fit, and a tall
+   * one that scrolls ends at the bottom of the window (0.3.99: low down in a folded group). */
   function keepMenuInWindow(m) {
     if (m.classList.contains('right')) return;
     m.style.left = '';
     const over = m.getBoundingClientRect().right - (window.innerWidth - 6);
     if (over > 0) m.style.left = -Math.min(over, Math.max(0, m.getBoundingClientRect().left - 6)) + 'px';
+    if (!m.classList.contains('parts')) return;
+    m.style.maxHeight = '';
+    const r = m.getBoundingClientRect(), room = window.innerHeight - 6 - r.top;
+    if (r.height > room) m.style.maxHeight = Math.max(160, room) + 'px';
   }
   /** Closes the drop-down menus and folded ribbon groups (but not the folded group holding `keep`). */
   function closeMenus(keep) {

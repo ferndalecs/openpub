@@ -94,8 +94,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 15) a 3-D shape (`fields` is of what is inside `v`; WordArt always had its own)
+    fn solid(v: &serde_json::Value, wordart: bool) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(|x| solid(x, false)),
+            serde_json::Value::Object(o) => (!wordart && o.get("extrude").is_some_and(|x| x.is_object())) || o.iter().any(|(k, x)| solid(x, k == "wordart")),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if soft(doc) {
+    let needed = if solid(doc, false) {
+        15
+    } else if soft(doc) {
         14
     } else if doc.get("pages").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|p| p.get("section").is_some_and(|s| s.is_object()))) {
         13
@@ -486,6 +496,17 @@ mod tests {
         write(&mirrored, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.pages[0].shapes[0].reflection.as_ref().unwrap().size), (14, 0.55));
+        // 3-D on a shape is format 15; WordArt's own depth is as old as format 1
+        let depth = || Some(openpub_core::model::Extrude { view: Some(openpub_core::model::View3d { depth: 36.0, ..Default::default() }), ..Default::default() });
+        let mut block = doc_with_wordart(136);
+        block.pages[0].shapes[0].extrude = depth();
+        write(&block, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].extrude.as_ref().unwrap().view.as_ref().unwrap().depth), (15, 36.0));
+        let mut letters = doc_with_wordart(136);
+        letters.pages[0].shapes[0].wordart.as_mut().unwrap().extrude = depth();
+        write(&letters, &hl).unwrap();
+        assert_eq!(read(&hl).unwrap().format, 1);
         // from a later OpenPub with a higher format number and a field this one doesn't know
         let later = dir.join("later.opub");
         {

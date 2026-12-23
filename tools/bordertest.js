@@ -50,7 +50,7 @@ const check = (name, cond, detail) => {
     await wait(300);
     [...document.querySelectorAll('#filenav button')].find((b) => /Info/.test(b.textContent)).click();
     await wait(300);
-    check('...and listed in words under File > Info', !$('infonotes').hidden && /3-D effect on 2 shapes/.test($('infonotelist').textContent), $('infonotelist').textContent);
+    check('...and listed in words under File > Info', !$('infonotes').hidden && /3-D effect on 2 objects/.test($('infonotelist').textContent), $('infonotelist').textContent);
     check('...an older file is not said to draw WordArt wrongly, and says how to get its soft edges back', !/WordArt/.test($('infonotelist').textContent) && /Open the Publisher file again/.test($('infonotelist').textContent), $('infonotelist').textContent);
     $('fileback').click();
     await wait(200);

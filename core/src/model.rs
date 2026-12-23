@@ -119,7 +119,8 @@ pub struct FontScheme {
 ///  12  (0.3.92) objects parked beside the pages (`Document::scratch`)
 ///  13  (0.3.94) sections with page numbers of their own (`Page::section`)
 ///  14  (0.3.97) soft edges and reflections (`Shape::soft_edge`, `Shape::reflection`)
-pub const OPUB_FORMAT: u32 = 14;
+///  15  (0.3.99) 3-D shapes (`Shape::extrude`)
+pub const OPUB_FORMAT: u32 = 15;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -386,6 +387,9 @@ pub struct Shape {
     /// A reflection under the shape (0.3.97).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reflection: Option<Reflection>,
+    /// 3-D (0.3.99): the shape as the front of a solid. (WordArt has its own: `WordArt::extrude`.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extrude: Option<Extrude>,
     /// WordArt: text drawn as a shape (fill and outline come from the shape).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wordart: Option<WordArt>,
@@ -506,6 +510,9 @@ pub struct Extrude {
     /// (none in files saved before 0.3.45: then `dx`, `dy` are drawn flat).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<View3d>,
+    /// The sides take the second colour of the shape's colour blend, not the first (0.3.99).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub alt: bool,
 }
 
 /// Office 3-D (shape properties 0x280-0x2ff): depth, turn, how it is seen and lit. Distances in
@@ -531,6 +538,9 @@ pub struct View3d {
     pub fill: [f64; 4],
     pub light_face: bool,
     pub metallic: bool,
+    /// only the edges are drawn (0.3.99)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wire: bool,
 }
 
 fn is_le_one(v: &u8) -> bool {

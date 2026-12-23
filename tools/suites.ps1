@@ -77,6 +77,7 @@ $tests = @(
   @('samples\probe\probe-sections.pub', 'sectiontest', 150),
   @('samples\probe\probe-links.pub', 'objlinktest', 120),
   @('samples\probe\probe-curves.pub', 'lookstest', 150),
+  @('samples\probe\probe-solid.pub', 'solidtest', 150),
   @('samples\probe\probe-frames.pub', 'framestest2', 60),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
@@ -95,6 +96,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'pdftest') { Remove-Item out\pdf-y7.pdf, out\pdfbook-y7.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'objlinktest') { Remove-Item out\objlink.pdf, out\objlink.docx, out\objlink-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'lookstest') { Remove-Item out\looks.docx, out\looks-same.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'solidtest') { Remove-Item out\solid.docx, out\solid-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'sectiontest') { Remove-Item out\sections.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'parktest') { Remove-Item out\park.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'splittest') { Remove-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue }
@@ -176,6 +178,7 @@ foreach ($t in $tests) {
     python tools\docx-inside.py pagelinks out\objlink.docx out\objlink-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
   }
   # (soft edges and reflections are Word's own; curved WordArt a picture where it must look the same)
+  if ($t[1] -eq 'solidtest') { python tools\docx-inside.py solid out\solid.docx out\solid-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   if ($t[1] -eq 'lookstest') { python tools\docx-inside.py looks out\looks.docx out\looks-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   # (the poster's sheets put together, against the page)
   if ($t[1] -eq 'postertest') { python tools\posterpdf.py out\poster.pdf out\poster-page.pdf 2 2 --save out\poster-glued.png | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[posterpdf] ' + $_.Line } }

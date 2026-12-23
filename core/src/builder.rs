@@ -1117,8 +1117,9 @@ impl<'a> Conv<'a> {
             fill: [int(0x2d7, -50000), int(0x2d8, 0), int(0x2d9, 10000), fixed(0x2da, 43712)],
             light_face: b & 0x1_0000 == 0 || b & 0x1 != 0,
             metallic: b & 0x4_0000 != 0 && b & 0x4 != 0,
+            wire: s.props.get(&0x2c9) == Some(&1),
         };
-        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), sc: s.props.get(&0x287).and_then(|v| scheme_slot(*v)), view: Some(view) })
+        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), sc: s.props.get(&0x287).and_then(|v| scheme_slot(*v)), view: Some(view), alt: false })
     }
 
     fn rect_pt(&self, r: [f64; 4]) -> [f64; 4] {
@@ -1336,6 +1337,18 @@ impl<'a> Conv<'a> {
         if !is_table {
             sh.shadow = self.shadow(s);
             (sh.soft_edge, sh.reflection) = (soft_edge(s), reflection(s));
+            if !is_line && !s.complex.contains_key(&0xc0) {
+                sh.extrude = self.extrude(s);
+                // (some of Publisher's styles go back "for ever": to a point, nearly)
+                if let (Some(v), Some(d)) = (sh.extrude.as_mut().and_then(|e| e.view.as_mut()), s.props.get(&0x285)) {
+                    v.depth = emu(*d).clamp(0.0, 20_000.0);
+                }
+                // (the sides are in the fill colour, which a colour blend may end with)
+                let own = s.props.get(&0x181).and_then(|v| self.color(*v));
+                if let (Some(e), Some(f), Some(c)) = (sh.extrude.as_mut(), &sh.fill, own) {
+                    e.alt = f.color != c && f.color2.as_ref() == Some(&c);
+                }
+            }
         }
         if let Some(&n) = self.info.border_art_of.get(&seq) {
             let size = s.props.get(&0x1cb).map(|v| emu(*v)).unwrap_or(0.0);
@@ -1480,8 +1493,8 @@ impl<'a> Conv<'a> {
         if s.props.get(&0x104).is_some_and(|pib| *pib != 0 && !self.empty_frame(*pib)) && sh.image.is_none() {
             lost.push("picture");
         }
-        // (every WordArt shape is drawn since 0.3.97)
-        if sh.wordart.is_none() && on(0x2bf, 3) {
+        // (every WordArt shape is drawn since 0.3.97, 3-D shapes since 0.3.99; not lines or tables)
+        if sh.wordart.is_none() && sh.extrude.is_none() && on(0x2bf, 3) {
             lost.push("shape_3d");
         }
         // (shadow type 0 is the plain offset shadow OpenPub draws, and 2 the stretched or slanted

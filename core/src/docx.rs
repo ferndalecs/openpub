@@ -1201,10 +1201,11 @@ impl<'a> Exporter<'a> {
             Some(fill) if fill.image.is_none() => g.push_str(&self.fill_xml(Some(fill))),
             _ => {}
         }
-        if s.line.is_some() || s.shadow.is_some() || s.reflection.is_some() || s.soft_edge.is_some() {
+        if s.line.is_some() || s.shadow.is_some() || s.reflection.is_some() || s.soft_edge.is_some() || s.extrude.is_some() {
             g.push_str(&ln_xml(s.line.as_ref(), inset_shape(s)));
         }
         g.push_str(&effects_xml(s));
+        g.push_str(&solid_xml(s));
         g.push_str("</pic:spPr></pic:pic>");
         g
     }
@@ -1265,12 +1266,13 @@ impl<'a> Exporter<'a> {
         g.push_str(if own_text.is_some() { "<wps:cNvSpPr txBox=\"1\"/>" } else { "<wps:cNvSpPr/>" });
         let _ = write!(
             g,
-            "<wps:spPr>{}{}{}{}{}</wps:spPr>",
+            "<wps:spPr>{}{}{}{}{}{}</wps:spPr>",
             f.xfrm(),
             geometry(s),
             self.fill_xml(fill.as_ref()),
             ln_xml(s.line.as_ref(), inset_shape(s)),
-            effects_xml(s)
+            effects_xml(s),
+            solid_xml(s)
         );
         if let Some(t) = own_text {
             let linked = self.chains.get(&t.story).cloned();
@@ -2757,6 +2759,47 @@ fn effects_xml(s: &Shape) -> String {
         let _ = write!(o, "<a:softEdge rad=\"{}\"/>", (r.min(400.0) * 12700.0).round() as i64);
     }
     if o.is_empty() { o } else { format!("<a:effectLst>{o}</a:effectLst>") }
+}
+
+/// A 3-D shape (`Shape::extrude`) in Word's own 3-D, which has Publisher's old settings by name.
+fn solid_xml(s: &Shape) -> String {
+    let Some((ex, v)) = s.extrude.as_ref().and_then(|e| e.view.as_ref().map(|v| (e, v))) else { return String::new() };
+    let sign = |a: f64| if a > 1e-3 { 1 } else if a < -1e-3 { -1 } else { 0 };
+    let turned = v.rot_x.abs() > 0.01 || v.rot_y.abs() > 0.01;
+    let place = match (sign(v.oy), sign(v.ox)) {
+        (-1, -1) => "TopLeft",
+        (-1, 0) => "Top",
+        (-1, 1) => "TopRight",
+        (0, -1) => "Left",
+        (0, 1) => "Right",
+        (1, -1) => "BottomLeft",
+        (1, 0) => "Bottom",
+        (1, 1) => "BottomRight",
+        _ => "Front",
+    };
+    // (Publisher draws a parallel one flat, with only the light on it)
+    let camera = if v.parallel { "legacyPerspectiveFront".to_string() } else { format!("legacyPerspective{place}") };
+    let turned = turned && !v.parallel;
+    let turn = |a: f64| ((a.rem_euclid(360.0) * 60000.0).round() as i64).rem_euclid(21_600_000);
+    let rot = if turned { format!("<a:rot lat=\"{}\" lon=\"{}\" rev=\"0\"/>", turn(-v.rot_x), turn(v.rot_y)) } else { String::new() };
+    let rig = if v.ambient < 0.105 { "legacyHarsh" } else if v.ambient < 0.245 { "legacyNormal" } else { "legacyFlat" };
+    // (Word's names for these lights are a quarter turn on; it has none quite like Publisher's
+    // from a corner, so those are the nearest: all measured on what Word draws)
+    let dir = match (sign(v.key[1]), sign(v.key[0])) {
+        (-1, 0) => "r",
+        (1, _) => "l",
+        (0, 1) | (-1, -1) => "b",
+        _ => "t",
+    };
+    let material = if v.wire { "legacyWireframe" } else if v.metallic { "legacyMetal" } else { "legacyMatte" };
+    let side = ex.color.as_deref().or(s.fill.as_ref().map(|f| f.color2.as_deref().filter(|_| ex.alt).unwrap_or(&f.color)));
+    // (a picture's sides are black)
+    let side = side.or(s.image.map(|_| "#000000"));
+    let side = side.map(|c| format!("<a:extrusionClr><a:srgbClr val=\"{}\"/></a:extrusionClr>", hex(c))).unwrap_or_default();
+    format!(
+        "<a:scene3d><a:camera prst=\"{camera}\">{rot}</a:camera><a:lightRig rig=\"{rig}3\" dir=\"{dir}\"/></a:scene3d><a:sp3d extrusionH=\"{}\" prstMaterial=\"{material}\">{side}</a:sp3d>",
+        if v.parallel { 0 } else { emu(v.depth.clamp(0.0, 2000.0)) }
+    )
 }
 
 /// The numbers of a reflection, for DrawingML (`ns` "") and for Word's text effects ("w14:").

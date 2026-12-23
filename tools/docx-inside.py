@@ -156,6 +156,15 @@ elif what == 'looks':
     warps = set(re.findall(r'prst="(text(?:Circle|Button|ArchUp|ArchDown|RingInside|RingOutside)(?:Pour)?)"', a))
     check('the document to edit has Word\'s own curved WordArt', len(warps) >= 8, warps)
     check('...the one that looks the same has pictures of it', 'prst="textCircle"' not in b and b.count('<pic:pic') > a.count('<pic:pic'), (a.count('<pic:pic'), b.count('<pic:pic')))
+elif what == 'solid':
+    # (tools/solidtest.js) 3-D shapes are Word's own in the document to edit; those with depth are
+    # pictures in the one that looks the same
+    a, b = body(files[0]), body(files[1])
+    cams = set(re.findall(r'<a:camera prst="(\w+)"', a))
+    check('the document to edit has Word\'s own 3-D', a.count('<a:sp3d ') > 40 and {'legacyPerspectiveTopRight', 'legacyPerspectiveFront', 'legacyPerspectiveBottom'} <= cams, cams)
+    check('...in the place Word wants it', not re.search(r'</a:sp3d>(?!</(?:wps|pic):spPr>)', a))
+    check('the parallel ones have no depth, as Publisher draws them', 'extrusionH="0"' in a and 'legacyOblique' not in a)
+    check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') > a.count('<pic:pic') + 10 and 'extrusionH="457200"' not in b, (a.count('<pic:pic'), b.count('<pic:pic')))
 elif what == 'sections':
     # (tools/sectiontest.js) i ii | 1 2 3 | carries on | E F: Word's own sections
     xml = body(files[0])

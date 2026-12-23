@@ -2327,9 +2327,9 @@
         }
         continue;
       }
-      if (inset) {
+      if (inset || l.shift > 0) {
         evenStroke(node);
-        node.setAttribute('transform', scaleAbout(lw / 2));
+        node.setAttribute('transform', scaleAbout(inset ? lw / 2 : l.shift));
       }
       svg.appendChild(node);
     }
@@ -2417,10 +2417,12 @@
       parent.appendChild(d);
       return;
     }
+    // a 3-D shape: its front is painted as the light falls on it (0.3.99)
+    const solid = solidOf(shape), front = solid ? solid.front : shape;
     // fill first, then picture, then text, then the outline on top
     if (shape.fill && shape.kind !== 'line') {
       const bg = mkSvg();
-      drawPaths(bg, shape, geo, 'fill');
+      drawPaths(bg, front, geo, 'fill');
       d.appendChild(bg);
     }
     if (shape.image != null) {
@@ -2519,13 +2521,294 @@
     if (shape.text) d.appendChild(renderTextBody((ctx.chains && ctx.chains.get(shape)) || shape.text, ctx, shape, area));
     if (shape.line) {
       const fg = mkSvg();
-      drawPaths(fg, shape, geo, 'stroke');
+      drawPaths(fg, front, geo, 'stroke');
       d.appendChild(fg);
     }
     if (shape.border_art) d.appendChild(renderBorderArt(shape, ctx));
-    addShadow(d, shape, ctx);
+    if (solid) addSolid(d, shape, geo, solid);
+    else addShadow(d, shape, ctx); // (one or the other, as in Publisher)
     addLooks(d, shape);
     parent.appendChild(d);
+  }
+
+  // ---- 3-D shapes (0.3.99) ----
+  // Measured on Publisher's own drawing (tools/makeprobe30.vbs and out/probe-light*.vbs: greys on
+  // faces turned every way). The light is reckoned in linear light: an even light, a key light
+  // and a fill light opposite it, each strength * cos(angle)^power. One line for each of the three
+  // softnesses Publisher offers (harsh, normal, soft): even; the key light as two (strength, how
+  // many degrees it stands in front of the shape's plane, power); the fill light.
+  const LIGHT_SIDE = [[0.008, [0.563, 9.95, 2.214], [0.136, 19.089, 1.047], [0.069, 7.542, 1.231]],
+    [0.108, [0.15, 10.965, 0.7], [0.43, 20.812, 1.777], [0.147, 6.629, 1.023]],
+    [0.336, [0.327, 37.03, 1.617], [0.189, 11.657, 0.7], [0.444, 3.122, 1.038]]];
+  // light from the front: even, strength, power
+  const LIGHT_FRONT = [[0.032, 1.097, 2.044], [0.158, 1.283, 1.692], [0.401, 1.885, 1.514]];
+  // light from a corner (the top left; the others are its mirror images): even, and three lights
+  // with the way each comes from in the shape's plane
+  const LIGHT_CORNER = [0.265, [0.303, 44.32, 0.979, -1.354], [0.595, 3.804, 1.155, -2.07], [0.48, -0.008, 1.707, 0.401]];
+  /** How brightly a face with the normal n (right, down, towards the reader) is lit. */
+  function solidLight(v, n) {
+    const soft = v.ambient < 0.105 ? 0 : v.ambient < 0.245 ? 1 : 2;
+    const lamp = ([i, deg, pow], az, q) => {
+      const t = deg * Math.PI / 180, c = Math.cos(t);
+      return i * Math.pow(Math.max(1e-9, q[0] * c * Math.cos(az) + q[1] * c * Math.sin(az) + q[2] * Math.sin(t)), pow);
+    };
+    const kx = v.key[0], ky = v.key[1];
+    let k;
+    if (Math.abs(kx) < 1 && Math.abs(ky) < 1) {
+      const f = LIGHT_FRONT[soft];
+      k = f[0] + f[1] * Math.pow(Math.max(0, n[2]), f[2]);
+    } else if (Math.abs(kx) >= 1 && Math.abs(ky) >= 1 && soft === 2) {
+      const q = [kx > 0 ? -n[0] : n[0], ky > 0 ? -n[1] : n[1], n[2]];
+      k = LIGHT_CORNER[0] + LIGHT_CORNER.slice(1).reduce((s, L) => s + lamp(L, L[3], q), 0);
+    } else {
+      const L = LIGHT_SIDE[soft], az = Math.atan2(ky, kx);
+      k = L[0] + lamp(L[1], az, n) + lamp(L[2], az, n) + lamp(L[3], az + Math.PI, n);
+    }
+    return v.metallic ? k * 0.44 : k;
+  }
+  /** A colour in a light of strength k. */
+  function litColor(hex, k) {
+    if (!HEX6.test(hex || '')) return hex;
+    const n = parseInt(hex.slice(1), 16);
+    return '#' + [n >> 16, (n >> 8) & 255, n & 255].map((c) => {
+      const s = c / 255, lin = s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      const o = k * lin * Math.pow(Math.max(lin, 0.002) / 0.2159, -0.03);
+      const e = o <= 0.0031308 ? o * 12.92 : 1.055 * Math.pow(o, 1 / 2.4) - 0.055;
+      return Math.max(0, Math.min(255, Math.round(e * 255))).toString(16).padStart(2, '0');
+    }).join('');
+  }
+  /** A 3-D shape's settings made ready to draw with (they come from a file), or null. */
+  function solidOf(shape) {
+    const ex = shape.extrude, w = ex && typeof ex === 'object' && ex.view;
+    if (!w || typeof w !== 'object' || shape.wordart || shape.kind === 'line' || shape.kind === 'table') return null;
+    if (!shape.fill && !shape.line && shape.image == null) return null; // (only words: they stay flat)
+    const num = (v, d, a, b) => (typeof v === 'number' && isFinite(v) ? Math.max(a, Math.min(b, v)) : d);
+    const four = (q, d) => (Array.isArray(q) && q.length === 4 ? q.map((x, i) => num(x, d[i], -1e6, 1e6)) : d);
+    const v = {
+      depth: num(w.depth, 36, 0, 20000), rx: num(w.rot_x, 0, -360, 360), ry: num(w.rot_y, 0, -360, 360), parallel: !!w.parallel,
+      vx: num(w.vx, 0, -5000, 5000), vy: num(w.vy, 0, -5000, 5000), vz: num(w.vz, 708.66, 50, 50000), ox: num(w.ox, 0, -10, 10), oy: num(w.oy, 0, -10, 10),
+      ambient: num(w.ambient, 0.338, 0, 1), key: four(w.key, [50000, 0, 10000, 0.667]), metallic: !!w.metallic, wire: !!w.wire,
+    };
+    const W = Math.max(shape.w, 0.1), H = Math.max(shape.h, 0.1), rad = Math.PI / 180;
+    const th = (num(shape.rotation, 0, -1e6, 1e6)) * rad, ct = Math.cos(th), st = Math.sin(th);
+    const ay = v.ry * rad, ax = -v.rx * rad;
+    // turned on the page first, then in space: round the upright axis, then the level one. (A
+    // parallel one is drawn flat: Publisher shows neither its turn nor its depth.)
+    v.turn = v.parallel ? (x, y, z) => [x * ct - y * st, x * st + y * ct, z] : (x, y, z) => {
+      const x0 = x * ct - y * st, y0 = x * st + y * ct;
+      const x1 = x0 * Math.cos(ay) + z * Math.sin(ay), z1 = -x0 * Math.sin(ay) + z * Math.cos(ay);
+      return [x1, y0 * Math.cos(ax) - z1 * Math.sin(ax), y0 * Math.sin(ax) + z1 * Math.cos(ax)];
+    };
+    // the eye, from the shape's middle: it stays put when the shape is turned on the page (and is
+    // set by the box the turned shape takes up)
+    const EX = v.ox * (Math.abs(W * ct) + Math.abs(H * st)) + v.vx, EY = v.oy * (Math.abs(W * st) + Math.abs(H * ct)) + v.vy;
+    v.eye = [EX, EY, -v.vz];
+    // the point (u, w) of the shape at the depth z, in the shape's own box: [x, y, 1] scaled
+    v.see = (u, w, z) => {
+      const [x, y, zz] = v.turn(u - W / 2, w - H / 2, z), k = zz / v.vz;
+      const X = x + EX * k, Y = y + EY * k, q = 1 + k;
+      return [X * ct + Y * st + W / 2 * q, -X * st + Y * ct + H / 2 * q, q];
+    };
+    if (!v.parallel) {
+      // (so near the eye that it can't be drawn: flat)
+      for (const u of [0, W]) for (const w1 of [0, H]) for (const z of [0, v.depth]) if (!(v.see(u, w1, z)[2] > 0.02)) return null;
+    }
+    v.light = (n) => { const q = v.turn(...n); return solidLight(v, [q[0], q[1], -q[2]]); };
+    const flat = (u, w) => { const p = v.see(u, w, 0); return [p[0] / p[2], p[1] / p[2]]; };
+    const [a, b, c] = [flat(0, 0), flat(W, 0), flat(0, H)];
+    v.back = !v.parallel && (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0; // (turned right round)
+    v.faceK = v.parallel ? solidLight(v, [0, 0, 1]) : v.light([0, 0, v.back ? 1 : -1]);
+    v.side = HEX6.test(ex.color || '') ? ex.color : null;
+    // (with a colour of its own for the sides, Publisher colours the front with it too)
+    const mix = (hex) => {
+      if (!v.side || !HEX6.test(hex || '')) return hex;
+      return '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * parseInt(v.side.slice(i, i + 2), 16) / 255).toString(16).padStart(2, '0')).join('');
+    };
+    const lit = (hex) => litColor(mix(hex), v.faceK);
+    const front = Object.assign({}, shape);
+    if (shape.fill) {
+      front.fill = Object.assign({}, shape.fill, { color: lit(shape.fill.color) });
+      if (shape.fill.color2) front.fill.color2 = lit(shape.fill.color2);
+      if (shape.fill.back || shape.fill.pattern) front.fill.back = lit(shape.fill.back || '#ffffff');
+      if (Array.isArray(shape.fill.stops)) front.fill.stops = shape.fill.stops.map((s) => (Array.isArray(s) ? [lit(s[0]), s[1]] : s));
+    }
+    if (shape.line) {
+      front.line = Object.assign({}, shape.line, { color: lit(shape.line.color) });
+      // (Publisher draws the outline of a solid 1.4 times as wide, all of it inwards)
+      const lw = shape.line.width || 0;
+      if (!(shape.line.inset && insetShape(shape)) && shape.fill && W > 3 * lw && H > 3 * lw) Object.assign(front.line, { width: lw * 1.4, shift: lw * 0.2 });
+    }
+    v.front = front;
+    return v;
+  }
+  /** The box on the page a 3-D shape takes up, [x0, y0, x1, y1], or null when it has no depth. */
+  function solidBox(shape) {
+    const v = shape.hidden ? null : solidOf(shape);
+    if (!v || v.parallel) return null;
+    const W = shape.w, H = shape.h, o = shape.line ? shape.line.width || 0 : 0, th = (+shape.rotation || 0) * Math.PI / 180, xs = [], ys = [];
+    for (const u of [-o, W + o]) for (const w of [-o, H + o]) for (const z of [0, v.depth]) {
+      const p = v.see(u, w, z), x = p[0] / p[2] - W / 2, y = p[1] / p[2] - H / 2;
+      xs.push(shape.x + W / 2 + x * Math.cos(th) - y * Math.sin(th));
+      ys.push(shape.y + H / 2 + x * Math.sin(th) + y * Math.cos(th));
+    }
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+  /** Whether a shape can be made 3-D: as in Publisher, not one that is drawn as a solid already
+   * (a can, a cube, a bevel: outlines with lighter and darker parts). */
+  function canBeSolid(shape) {
+    if (shape.wordart || shape.kind === 'line' || shape.kind === 'table' || shape.kind === 'group' || shape.border_art) return false;
+    return !geometryOf(shape).paths.some((p) => p.shade);
+  }
+  /** A path as loops of points: [{ pts: [[x, y], ...], shut }]. */
+  function pathLoops(d) {
+    const loops = [], t = String(d).match(/[a-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [];
+    let i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0, px = 0, py = 0, was = '', cur = null;
+    const num = () => parseFloat(t[i++]) || 0;
+    const to = (X, Y) => { if (!cur) { cur = { pts: [[x, y]], shut: false }; loops.push(cur); } cur.pts.push([X, Y]); x = X; y = Y; };
+    const curve = (f) => { const n = 20; for (let k = 1; k <= n; k++) { const q = f(k / n); if (!cur) to(x, y); cur.pts.push(q); } const e = f(1); x = e[0]; y = e[1]; };
+    for (let guard = 0; i < t.length && guard < 200000; guard++) {
+      if (/[a-z]/i.test(t[i])) cmd = t[i++];
+      else if (!cmd || /z/i.test(cmd)) { i++; continue; }
+      const C = cmd.toUpperCase(), rel = cmd !== C, ox = rel ? x : 0, oy = rel ? y : 0;
+      if (C === 'Z') { if (cur) { cur.shut = true; cur = null; } x = sx; y = sy; was = C; continue; }
+      if (i >= t.length) break;
+      if (C === 'M') { x = ox + num(); y = oy + num(); sx = x; sy = y; cur = null; cmd = rel ? 'l' : 'L'; was = C; continue; }
+      if (C === 'L') to(ox + num(), oy + num());
+      else if (C === 'H') to(ox + num(), y);
+      else if (C === 'V') to(x, oy + num());
+      else if (C === 'C' || C === 'S') {
+        const x0 = x, y0 = y;
+        let x1, y1;
+        if (C === 'C') { x1 = ox + num(); y1 = oy + num(); } else { const s = /[CS]/.test(was); x1 = s ? 2 * x - px : x; y1 = s ? 2 * y - py : y; }
+        const x2 = ox + num(), y2 = oy + num(), x3 = ox + num(), y3 = oy + num();
+        curve((k) => { const m = 1 - k; return [m * m * m * x0 + 3 * m * m * k * x1 + 3 * m * k * k * x2 + k * k * k * x3, m * m * m * y0 + 3 * m * m * k * y1 + 3 * m * k * k * y2 + k * k * k * y3]; });
+        px = x2; py = y2;
+      } else if (C === 'Q' || C === 'T') {
+        const x0 = x, y0 = y;
+        let x1, y1;
+        if (C === 'Q') { x1 = ox + num(); y1 = oy + num(); } else { const s = /[QT]/.test(was); x1 = s ? 2 * x - px : x; y1 = s ? 2 * y - py : y; }
+        const x2 = ox + num(), y2 = oy + num();
+        curve((k) => { const m = 1 - k; return [m * m * x0 + 2 * m * k * x1 + k * k * x2, m * m * y0 + 2 * m * k * y1 + k * k * y2]; });
+        px = x1; py = y1;
+      } else if (C === 'A') {
+        let rx = Math.abs(num()), ry = Math.abs(num());
+        const f = num() * Math.PI / 180, large = num() !== 0, sweep = num() !== 0, X = ox + num(), Y = oy + num(), x0 = x, y0 = y;
+        if (!rx || !ry || (X === x0 && Y === y0)) { to(X, Y); was = C; continue; }
+        const c = Math.cos(f), s = Math.sin(f), dx = (x0 - X) / 2, dy = (y0 - Y) / 2, a = c * dx + s * dy, b = -s * dx + c * dy;
+        const L = a * a / (rx * rx) + b * b / (ry * ry);
+        if (L > 1) { rx *= Math.sqrt(L); ry *= Math.sqrt(L); }
+        const q = Math.sqrt(Math.max(0, (rx * rx * ry * ry - rx * rx * b * b - ry * ry * a * a) / (rx * rx * b * b + ry * ry * a * a))) * (large === sweep ? -1 : 1);
+        const ca = q * rx * b / ry, cb = -q * ry * a / rx, mx = c * ca - s * cb + (x0 + X) / 2, my = s * ca + c * cb + (y0 + Y) / 2;
+        const a0 = Math.atan2((b - cb) / ry, (a - ca) / rx);
+        let da = Math.atan2((-b - cb) / ry, (-a - ca) / rx) - a0;
+        if (sweep && da < 0) da += 2 * Math.PI;
+        if (!sweep && da > 0) da -= 2 * Math.PI;
+        const n = Math.max(2, Math.ceil(Math.abs(da) / (Math.PI / 36)));
+        if (!cur) to(x, y);
+        for (let k = 1; k <= n; k++) { const w = a0 + da * k / n, u = rx * Math.cos(w), v = ry * Math.sin(w); cur.pts.push([c * u - s * v + mx, s * u + c * v + my]); }
+        x = X; y = Y;
+      } else { i++; }
+      was = C;
+    }
+    return loops;
+  }
+  /**
+   * Makes a solid of a shape already drawn flat in `d`: everything but its words (they stay flat
+   * and upright, as in Publisher) becomes the front, seen as it is turned, with the sides behind
+   * it, one for each edge of the outline, each lit as it faces.
+   */
+  function addSolid(d, shape, geo, v) {
+    const words = (e) => e.classList.contains('op-text') || e.classList.contains('op-turn') || !!e.querySelector('.op-flow');
+    const drawn = [...d.children].filter((e) => !words(e));
+    if (!drawn.length) return;
+    const W = Math.max(shape.w, 0.1), H = Math.max(shape.h, 0.1), PX = 96 / 72;
+    const face = el('div', 'op-look op-face');
+    drawn[0].before(face);
+    for (const e of drawn) face.appendChild(e);
+    // a picture (on the shape or filling it) is darkened by a sheet over it; brightened, by the browser
+    const dim = Math.pow(v.faceK, 1 / 2.2);
+    if (shape.image != null || (shape.fill && shape.fill.image != null)) {
+      if (dim >= 1) face.style.filter = `brightness(${dim.toFixed(3)})`;
+      else {
+        const veil = svgEl('svg', { class: 'op-svg', width: pt(W), height: pt(H), viewBox: `0 0 ${W} ${H}` });
+        if (shape.flip_h || shape.flip_v) veil.style.transform = `scale(${shape.flip_h ? -1 : 1}, ${shape.flip_v ? -1 : 1})`;
+        const plain = [0, 1, 75, 201, 202].includes(shape.shape_type);
+        for (const p of plain ? [{ d: `M0 0H${W}V${H}H0Z` }] : geo.paths.filter((q) => q.fill !== false)) {
+          const n = svgEl('path', { d: p.d, fill: '#000000', 'fill-opacity': ((1 - dim) * (1 - Math.min(0.95, shape.transparency || 0))).toFixed(3) });
+          if (p.evenodd) n.setAttribute('fill-rule', 'evenodd');
+          veil.appendChild(n);
+        }
+        // (under the outline, which is the last thing drawn)
+        const last = face.lastElementChild;
+        if (shape.line && last && last.classList.contains('op-svg')) last.before(veil); else face.appendChild(veil);
+      }
+    }
+    if (v.parallel && !v.wire) return;
+    // the outline as loops, each with the shape on its right as it goes round
+    const l = shape.line, lw = l ? l.width || 0 : 0, inset = !!l && l.inset && insetShape(shape);
+    const bare = !shape.fill && shape.image == null;
+    let loops = [];
+    for (const p of geo.paths) if (p.fill !== false || (bare && p.stroke !== false)) loops.push(...pathLoops(p.d).map((q) => q.pts));
+    loops = loops.map((pts) => {
+      const o = pts.map(([x, y]) => [shape.flip_h ? W - x : x, shape.flip_v ? H - y : y]).filter((q, i, a) => !i || Math.hypot(q[0] - a[i - 1][0], q[1] - a[i - 1][1]) > 0.01);
+      while (o.length > 2 && Math.hypot(o[0][0] - o[o.length - 1][0], o[0][1] - o[o.length - 1][1]) < 0.01) o.pop();
+      return o;
+    }).filter((q) => q.length > 2).slice(0, 60);
+    const area = (q) => q.reduce((s, a, i) => { const b = q[(i + 1) % q.length]; return s + a[0] * b[1] - a[1] * b[0]; }, 0);
+    const inside = ([x, y], q) => q.reduce((c, a, i) => { const b = q[(i + 1) % q.length]; return (a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] ? !c : c; }, false);
+    const grown = (q, by) => q.map(([x, y]) => [W / 2 + (x - W / 2) * (W + 2 * by) / W, H / 2 + (y - H / 2) * (H + 2 * by) / H]);
+    loops = loops.map((q, i) => {
+      const hole = loops.reduce((n, o, j) => (j !== i && inside(q[0], o) ? n + 1 : n), 0) % 2 === 1;
+      return { q: (area(q) < 0) !== hole ? [...q].reverse() : q, hole };
+    });
+    // the outline is part of the solid; a shape that is all outline is a frame
+    const out = inset ? 0 : lw / 2;
+    if (bare) loops = loops.flatMap((o) => [{ q: grown(o.q, out), hole: o.hole }, { q: [...grown(o.q, out - lw)].reverse(), hole: !o.hole }]);
+    else if (out) loops = loops.map((o) => ({ q: grown(o.q, o.hole ? -out : out), hole: o.hole }));
+    const svg = svgEl('svg', { class: 'op-svg op-sides', width: pt(W), height: pt(H), viewBox: `0 0 ${W} ${H}` });
+    const at = (p, z) => { const q = v.see(p[0], p[1], z); return `${(q[0] / q[2]).toFixed(2)} ${(q[1] / q[2]).toFixed(2)}`; };
+    const base = v.side || (bare ? l.color : shape.fill && shape.fill.image == null ? (shape.extrude.alt && shape.fill.color2) || shape.fill.color : '#000000');
+    if (v.wire) {
+      const deep = v.parallel ? 0 : v.depth;
+      let line = '';
+      for (const { q } of loops) {
+        for (const z of deep ? [0, deep] : [0]) line += 'M' + q.map((p) => at(p, z)).join('L') + 'Z';
+        if (deep) q.forEach((p, i) => {
+          const a = q[(i + q.length - 1) % q.length], b = q[(i + 1) % q.length];
+          const turn = Math.abs(Math.atan2((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]), (p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1])));
+          if (turn > 0.35) line += `M${at(p, 0)}L${at(p, deep)}`;
+        });
+      }
+      svg.appendChild(svgEl('path', { d: line, fill: 'none', stroke: litColor(base, v.faceK), 'stroke-width': 0.2 }));
+      face.replaceWith(svg);
+      return;
+    }
+    const seeThrough = bare || (shape.fill && shape.fill.opacity < 1) || shape.transparency > 0 || (shape.image != null && !shape.fill);
+    const sides = [];
+    for (const { q } of loops) {
+      q.forEach((p, i) => {
+        const b = q[(i + 1) % q.length], len = Math.hypot(b[0] - p[0], b[1] - p[1]);
+        let n = [(b[1] - p[1]) / len, -(b[0] - p[0]) / len, 0];
+        const mid = v.turn((p[0] + b[0]) / 2 - W / 2, (p[1] + b[1]) / 2 - H / 2, v.depth / 2), t = v.turn(...n);
+        const seen = t[0] * (v.eye[0] - mid[0]) + t[1] * (v.eye[1] - mid[1]) + t[2] * (v.eye[2] - mid[2]) > 0;
+        if (!seen && !seeThrough) return;
+        if (!seen) n = [-n[0], -n[1], 0];
+        const c = litColor(base, v.light(n));
+        // (on a curve, each reaches under half of the next: no streaks where they meet)
+        const next = q[(i + 2) % q.length], bend = Math.abs(Math.atan2((b[0] - p[0]) * (next[1] - b[1]) - (b[1] - p[1]) * (next[0] - b[0]), (b[0] - p[0]) * (next[0] - b[0]) + (b[1] - p[1]) * (next[1] - b[1])));
+        const e = [(b[0] + next[0]) / 2, (b[1] + next[1]) / 2], over = bend < 0.35;
+        sides.push({ far: Math.hypot(mid[0] - v.eye[0], mid[1] - v.eye[1], mid[2] - v.eye[2]), seen, c,
+          d: over ? `M${at(p, 0)}L${at(b, 0)}L${at(e, 0)}L${at(e, v.depth)}L${at(b, v.depth)}L${at(p, v.depth)}Z` : `M${at(p, 0)}L${at(b, 0)}L${at(b, v.depth)}L${at(p, v.depth)}Z` });
+      });
+    }
+    sides.sort((a, b) => (a.seen === b.seen ? b.far - a.far : a.seen ? 1 : -1));
+    // (a hair of their own colour round them, or the page shows between them)
+    for (const s of sides) svg.appendChild(svgEl('path', { d: s.d, fill: s.c, stroke: s.c, 'stroke-width': 0.15, 'stroke-linejoin': 'round' }));
+    face.before(svg);
+    const z = v.back ? v.depth : 0, o = v.see(0, 0, z), a = v.see(1, 0, z), b = v.see(0, 1, z);
+    const cu = a.map((x, i) => x - o[i]), cw = b.map((x, i) => x - o[i]);
+    face.style.transformOrigin = '0 0';
+    face.style.transform = `matrix3d(${cu[0]},${cu[1]},0,${cu[2] / PX},${cw[0]},${cw[1]},0,${cw[2] / PX},0,0,1,0,${o[0] * PX},${o[1] * PX},0,${o[2]})`;
   }
 
   /** A shape's soft edges and reflection as numbers to draw with, or null (they come from a file). */
@@ -4041,5 +4324,5 @@
     return span;
   }
 
-  window.OpenPub = { runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { solidBox, canBeSolid, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();
