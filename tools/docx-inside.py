@@ -165,6 +165,18 @@ elif what == 'solid':
     check('...in the place Word wants it', not re.search(r'</a:sp3d>(?!</(?:wps|pic):spPr>)', a))
     check('the parallel ones have no depth, as Publisher draws them', 'extrusionH="0"' in a and 'legacyOblique' not in a)
     check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') > a.count('<pic:pic') + 10 and 'extrusionH="457200"' not in b, (a.count('<pic:pic'), b.count('<pic:pic')))
+elif what == 'solidline':
+    # (tools/solidlinetest.js) 3-D lines are Word's own plain bars in the document to edit, and
+    # pictures in the one that looks the same
+    a, b = body(files[0]), body(files[1])
+    lines = re.findall(r'<wps:cNvCnPr/><wps:spPr>.*?</wps:spPr>', a)
+    solid = [x for x in lines if '<a:sp3d ' in x]
+    check('the document to edit has Word\'s own 3-D lines', len(solid) > 30, (len(lines), len(solid)))
+    check('...plain ones, as in Publisher', not any('prstDash' in x and 'val="solid"' not in x or 'headEnd' in x or 'tailEnd' in x for x in solid))
+    check('...and the flat ones keep their dashes and arrowheads', any('prstDash' in x for x in lines if x not in solid) and any('tailEnd' in x for x in lines if x not in solid))
+    check('a filled open shape is closed, or Word leaves its fill out', '<a:custGeom>' in a and '<a:close/>' in a)
+    # (those of the parallel styles are flat: they stay lines)
+    check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') >= a.count('<pic:pic') + 14, (a.count('<pic:pic'), b.count('<pic:pic')))
 elif what == 'sections':
     # (tools/sectiontest.js) i ii | 1 2 3 | carries on | E F: Word's own sections
     xml = body(files[0])

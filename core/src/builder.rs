@@ -1227,7 +1227,7 @@ impl<'a> Conv<'a> {
                 cell.fill = self.cell_fill(cs);
             }
             // each side takes the last border segment drawn over it
-            let (r0, r1, c0, c1) = (cell.r0, cell.r1 + 1, cell.c0, cell.c1 + 1);
+            let (r0, r1, c0, c1) = (cell.r0, cell.r1.saturating_add(1), cell.c0, cell.c1.saturating_add(1));
             for b in &borders {
                 let Some((_, kind, [br0, bc0, br1, bc1])) = b.border_ref else { continue };
                 let line = self.border_line(b);
@@ -1337,7 +1337,7 @@ impl<'a> Conv<'a> {
         if !is_table {
             sh.shadow = self.shadow(s);
             (sh.soft_edge, sh.reflection) = (soft_edge(s), reflection(s));
-            if !is_line && !s.complex.contains_key(&0xc0) {
+            if !s.complex.contains_key(&0xc0) {
                 sh.extrude = self.extrude(s);
                 // (some of Publisher's styles go back "for ever": to a point, nearly)
                 if let (Some(v), Some(d)) = (sh.extrude.as_mut().and_then(|e| e.view.as_mut()), s.props.get(&0x285)) {
@@ -1484,7 +1484,6 @@ impl<'a> Conv<'a> {
     /// Notes what this shape has in Publisher that OpenPub doesn't draw the same way
     /// (`Document::losses`).
     fn count_losses(&mut self, s: &EShape, sh: &Shape) {
-        let on = |id: u16, bit: u32| s.props.get(&id).is_some_and(|v| v & (1 << bit) != 0 && v & (1 << (bit + 16)) != 0);
         let mut lost = Vec::new();
         // (its words are named but aren't in the file's text)
         if s.text_id.is_some_and(|id| id != 0 && !self.stories.contains_key(&id)) {
@@ -1493,10 +1492,8 @@ impl<'a> Conv<'a> {
         if s.props.get(&0x104).is_some_and(|pib| *pib != 0 && !self.empty_frame(*pib)) && sh.image.is_none() {
             lost.push("picture");
         }
-        // (every WordArt shape is drawn since 0.3.97, 3-D shapes since 0.3.99; not lines or tables)
-        if sh.wordart.is_none() && sh.extrude.is_none() && on(0x2bf, 3) {
-            lost.push("shape_3d");
-        }
+        // (every WordArt shape is drawn since 0.3.97, 3-D shapes since 0.3.99 and 3-D lines since
+        // 0.4.0; Publisher won't make a table 3-D: tools/makeprobe31.vbs)
         // (shadow type 0 is the plain offset shadow OpenPub draws, and 2 the stretched or slanted
         // one it draws for WordArt since 0.3.63)
         if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0 && !(*v == 2 && sh.wordart.is_some())) {

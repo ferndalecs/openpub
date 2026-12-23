@@ -1143,12 +1143,15 @@ impl<'a> Exporter<'a> {
             }
             "line" => {
                 let f = Frame::of(s);
+                // (a 3-D line is a plain bar, as Publisher draws it)
+                let bar = s.line.as_ref().filter(|_| s.extrude.is_some()).map(|l| Line { dash: 0, start_arrow: 0, end_arrow: 0, compound: 0, round: false, ..l.clone() });
                 let g = format!(
-                    "<wps:wsp><wps:cNvCnPr/><wps:spPr>{}{}<a:noFill/>{}{}</wps:spPr><wps:bodyPr/></wps:wsp>",
+                    "<wps:wsp><wps:cNvCnPr/><wps:spPr>{}{}<a:noFill/>{}{}{}</wps:spPr><wps:bodyPr/></wps:wsp>",
                     f.xfrm(),
                     geometry(s),
-                    ln_xml(s.line.as_ref(), false),
-                    effects_xml(s)
+                    ln_xml(bar.as_ref().or(s.line.as_ref()), false),
+                    effects_xml(s),
+                    solid_xml(s)
                 );
                 out.push(self.anchor(&f, &format!("Line {}", s.seq), NS_WPS, &g));
             }
@@ -1262,13 +1265,19 @@ impl<'a> Exporter<'a> {
         // line in a frame of its own over the shape: `exact_text`
         let exact = s.text.as_ref().and_then(|t| t.exact.as_ref()).filter(|_| s.text.as_ref().is_some_and(|t| t.rotate == 0.0));
         let own_text = if exact.is_some() { None } else { s.text.as_ref() };
+        // (the outline of a filled 3-D shape goes all the way round, as in Publisher; Word leaves
+        // the fill out of one that doesn't)
+        let mut geom = geometry(s);
+        if s.extrude.is_some() && s.fill.is_some() && geom.contains("<a:custGeom>") && !geom.contains("<a:close/>") {
+            geom = geom.replace("</a:path>", "<a:close/></a:path>");
+        }
         let mut g = String::from("<wps:wsp>");
         g.push_str(if own_text.is_some() { "<wps:cNvSpPr txBox=\"1\"/>" } else { "<wps:cNvSpPr/>" });
         let _ = write!(
             g,
             "<wps:spPr>{}{}{}{}{}{}</wps:spPr>",
             f.xfrm(),
-            geometry(s),
+            geom,
             self.fill_xml(fill.as_ref()),
             ln_xml(s.line.as_ref(), inset_shape(s)),
             effects_xml(s),
@@ -2794,7 +2803,7 @@ fn solid_xml(s: &Shape) -> String {
     let material = if v.wire { "legacyWireframe" } else if v.metallic { "legacyMetal" } else { "legacyMatte" };
     let side = ex.color.as_deref().or(s.fill.as_ref().map(|f| f.color2.as_deref().filter(|_| ex.alt).unwrap_or(&f.color)));
     // (a picture's sides are black)
-    let side = side.or(s.image.map(|_| "#000000"));
+    let side = side.or(s.image.map(|_| "#000000")).or(s.line.as_ref().map(|l| l.color.as_str()));
     let side = side.map(|c| format!("<a:extrusionClr><a:srgbClr val=\"{}\"/></a:extrusionClr>", hex(c))).unwrap_or_default();
     format!(
         "<a:scene3d><a:camera prst=\"{camera}\">{rot}</a:camera><a:lightRig rig=\"{rig}3\" dir=\"{dir}\"/></a:scene3d><a:sp3d extrusionH=\"{}\" prstMaterial=\"{material}\">{side}</a:sp3d>",

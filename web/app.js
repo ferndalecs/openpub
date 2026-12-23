@@ -4757,7 +4757,7 @@
       const cells = mk('div', 'partcells');
       cells.setAttribute('role', 'radiogroup');
       cells.setAttribute('aria-label', title);
-      const z = Math.min(56 / Math.max(1, p.w), tall / Math.max(1, p.h)), w = Math.max(6, p.w * z), h = Math.max(4, p.h * z);
+      const z = Math.min(56 / Math.max(1, p.w), tall / Math.max(1, p.h)), least = p.kind === 'line' ? [0, 0] : [6, 4], w = Math.max(least[0], p.w * z), h = Math.max(least[1], p.h * z);
       list.forEach((c, i) => {
         const b = mk('button', 'part'), pic = mk('span', 'partpic');
         b.dataset.fx = c.key;
@@ -9540,7 +9540,7 @@
     wordart_plain: () => null,
     wordart_near: () => null,
     // (since 0.3.99 only of lines and tables; in files saved before that, of any shape)
-    shape_3d: (n) => `The 3-D effect on ${n} object${n > 1 ? "s isn't" : " isn't"} drawn. If this was saved in OpenPub 0.3.98 or older, open the Publisher file again to see ${n > 1 ? 'them' : 'it'} in 3-D.`,
+    shape_3d: (n) => `The 3-D effect on ${n} object${n > 1 ? "s isn't" : " isn't"} drawn. If this was saved in OpenPub 0.3.99 or older, open the Publisher file again to see ${n > 1 ? 'them' : 'it'} in 3-D.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     // (files opened from Publisher and saved before 0.3.97, which reads them)
     effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? 's were' : ' was'} left out when this was made from the Publisher file. Open the Publisher file again to have ${n > 1 ? 'them' : 'it'}.`,
@@ -10818,7 +10818,7 @@
       const walk = (s) => {
         // (the members of a turned or flipped group are left to the ordinary export)
         if (s.kind === 'group') { if (!s.rotation && !s.flip_h && !s.flip_v) (s.children || []).forEach(walk); return; }
-        if (needsPicture(s) && s.w > 0 && s.h > 0) list.push(s);
+        if (needsPicture(s) && ((s.w > 0 && s.h > 0) || s.kind === 'line')) list.push(s);
       };
       doc.pages[i].shapes.forEach(walk);
       for (const s of list) {

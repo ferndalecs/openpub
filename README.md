@@ -231,7 +231,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   * **3-D shapes** (0.3.99): the same *Effects* menu makes a picture, shape or text box solid, in
     eight styles shown on the object itself, with a box for the depth. Those in a Publisher file
     are drawn from Publisher's own settings (depth, turn, viewpoint, lights, wireframe), and
-    *Word document* exports keep them as Word's own 3-D. Kept in format 15.
+    *Word document* exports keep them as Word's own 3-D. Kept in format 15. Lines, straight or
+    bent, can be 3-D too (0.4.0): as in Publisher, a plain bar without dashes or arrowheads.
   * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
     in black and white, sepia, one of the publication's scheme colours or any other colour, as
     Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes
@@ -431,7 +432,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   (`openpub-survey.csv` unless `--out` names another): whether it opened and how long that took,
   its pages, text boxes, pictures, tables and WordArt, the fonts it uses that this computer
   doesn't have, and how many of its objects OpenPub doesn't draw as Publisher does (pictures it
-  can't draw, 3-D lines and tables, slanted shadows, objects from other
+  can't draw, slanted shadows, objects from other
   programs, links to a file). Beside it, `<report>-summary.txt` has the totals with no file
   names - which fonts are missing from the most files, for one - so it can be passed on.
   Nothing of what the publications say is written. Exit code 0 when the survey was made.
@@ -656,10 +657,12 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   * Not drawn as in Publisher, and counted for each file (File > Info, `--survey`): soft and double shadows, and slanted ones on anything but WordArt, are drawn as a plain
     offset shadow (the stretched and slanted shadows of Publisher's WordArt gallery are drawn
     since 0.3.63: the copy of the letters is put through the four numbers Publisher stores,
-    about its fixed point; format 6); 3-D effects on lines and tables aren't drawn (on shapes,
-    pictures and text boxes they are since 0.3.99, `tools/makeprobe30.vbs`; a corner view turned
-    further by hand can be 2-3 points out, and in the Word document to edit the words turn with
-    their box); objects from other
+    about its fixed point; format 6); 3-D effects are drawn on shapes, pictures and text
+    boxes since 0.3.99 (`tools/makeprobe30.vbs`) and on lines since 0.4.0
+    (`tools/makeprobe31.vbs`; Publisher's own drawing leaves a gap or a clipped corner at the
+    start of a 3-D line, which OpenPub doesn't copy, and it won't make a table or an arc 3-D). A
+    corner view turned further by hand can be 2-3 points out, and in the Word document to edit
+    the words turn with their box; objects from other
     programs (an Excel chart) are shown as their picture; links to a file aren't kept (links
     to web and e-mail addresses are, and links to pages of the publication).
     System colours (Windows' own "window text" and the like) come out black.

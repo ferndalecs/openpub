@@ -2403,10 +2403,17 @@
     const mkSvg = () => {
       const s = svgEl('svg', { class: 'op-svg', width: pt(W), height: pt(H), viewBox: `0 0 ${W} ${H}` });
       if (shape.flip_h || shape.flip_v) s.style.transform = `scale(${shape.flip_h ? -1 : 1}, ${shape.flip_v ? -1 : 1})`;
+      // (mirrored about its own middle, not that of the 1pt it is given)
+      if (shape.w < 1 || shape.h < 1) s.style.transformOrigin = `${pt(shape.w / 2)} ${pt(shape.h / 2)}`;
       return s;
     };
     let geo = geometryOf(shape);
-    if (shape.kind === 'line' || geo.paths.every((p) => p.fill === false)) geo = trimForArrows(shape, geo);
+    // a 3-D shape: its front is painted as the light falls on it (0.3.99)
+    const solid = solidOf(shape), front = solid ? solid.front : shape;
+    // (the outline of a filled one goes all the way round)
+    if (solid && geo.join) geo = Object.assign({}, geo, { join: null }); // (its corners are sharp)
+    if (solid && shape.fill) geo = Object.assign({}, geo, { paths: geo.paths.map((p) => (p.fill === false || /z\s*$/i.test(p.d) ? p : Object.assign({}, p, { d: p.d + 'Z' }))) });
+    if (solid && solid.bar) { /* (no arrowheads) */ } else if (shape.kind === 'line' || geo.paths.every((p) => p.fill === false)) geo = trimForArrows(shape, geo);
 
     if (shape.wordart) {
       const svg = renderWordArt(shape, mkSvg());
@@ -2417,8 +2424,6 @@
       parent.appendChild(d);
       return;
     }
-    // a 3-D shape: its front is painted as the light falls on it (0.3.99)
-    const solid = solidOf(shape), front = solid ? solid.front : shape;
     // fill first, then picture, then text, then the outline on top
     if (shape.fill && shape.kind !== 'line') {
       const bg = mkSvg();
@@ -2580,8 +2585,8 @@
   /** A 3-D shape's settings made ready to draw with (they come from a file), or null. */
   function solidOf(shape) {
     const ex = shape.extrude, w = ex && typeof ex === 'object' && ex.view;
-    if (!w || typeof w !== 'object' || shape.wordart || shape.kind === 'line' || shape.kind === 'table') return null;
-    if (!shape.fill && !shape.line && shape.image == null) return null; // (only words: they stay flat)
+    if (!w || typeof w !== 'object' || shape.wordart || shape.kind === 'table') return null;
+    if (shape.kind === 'line' ? !shape.line : !shape.fill && !shape.line && shape.image == null) return null; // (only words: they stay flat)
     const num = (v, d, a, b) => (typeof v === 'number' && isFinite(v) ? Math.max(a, Math.min(b, v)) : d);
     const four = (q, d) => (Array.isArray(q) && q.length === 4 ? q.map((x, i) => num(x, d[i], -1e6, 1e6)) : d);
     const v = {
@@ -2590,7 +2595,7 @@
       ambient: num(w.ambient, 0.338, 0, 1), key: four(w.key, [50000, 0, 10000, 0.667]), metallic: !!w.metallic, wire: !!w.wire,
     };
     const W = Math.max(shape.w, 0.1), H = Math.max(shape.h, 0.1), rad = Math.PI / 180;
-    const th = (num(shape.rotation, 0, -1e6, 1e6)) * rad, ct = Math.cos(th), st = Math.sin(th);
+    const th = num(drawnTurn(shape), 0, -1e6, 1e6) * rad, ct = Math.cos(th), st = Math.sin(th);
     const ay = v.ry * rad, ax = -v.rx * rad;
     // turned on the page first, then in space: round the upright axis, then the level one. (A
     // parallel one is drawn flat: Publisher shows neither its turn nor its depth.)
@@ -2626,6 +2631,7 @@
     };
     const lit = (hex) => litColor(mix(hex), v.faceK);
     const front = Object.assign({}, shape);
+    v.bar = isBar(shape);
     if (shape.fill) {
       front.fill = Object.assign({}, shape.fill, { color: lit(shape.fill.color) });
       if (shape.fill.color2) front.fill.color2 = lit(shape.fill.color2);
@@ -2636,16 +2642,45 @@
       front.line = Object.assign({}, shape.line, { color: lit(shape.line.color) });
       // (Publisher draws the outline of a solid 1.4 times as wide, all of it inwards)
       const lw = shape.line.width || 0;
-      if (!(shape.line.inset && insetShape(shape)) && shape.fill && W > 3 * lw && H > 3 * lw) Object.assign(front.line, { width: lw * 1.4, shift: lw * 0.2 });
+      // (a line is a plain bar: no dashes, arrowheads or second strand)
+      if (v.bar) Object.assign(front.line, { dash: 0, start_arrow: 0, end_arrow: 0, compound: 0, round: false });
+      else if (!(shape.line.inset && insetShape(shape)) && shape.fill && W > 3 * lw && H > 3 * lw) Object.assign(front.line, { width: lw * 1.4, shift: lw * 0.2 });
     }
     v.front = front;
     return v;
+  }
+  /** How far a shape is turned as it is drawn: a line flipped once, the other way (see renderShape). */
+  function drawnTurn(shape) {
+    return shape.kind === 'line' && !!shape.flip_h !== !!shape.flip_v ? -(+shape.rotation || 0) : shape.rotation;
+  }
+  /** Whether a 3-D shape is only a line, straight or not, whose ends don't meet: its stroke is
+   * made solid, a bar as wide as the line (0.4.0; tools/makeprobe31.vbs). */
+  function isBar(shape) {
+    if (shape.kind === 'line') return true;
+    if (shape.fill || shape.image != null || !shape.line) return false;
+    return geometryOf(shape).paths.some((p) => p.stroke !== false && pathLoops(p.d).some((q) => !q.shut && !meets(q.pts)));
+  }
+  const meets = (q) => q.length > 2 && Math.hypot(q[0][0] - q[q.length - 1][0], q[0][1] - q[q.length - 1][1]) < 0.01;
+  /** The outline of a stroke lw wide along a line, its ends cut square and its corners sharp. */
+  function strokeLoop(pts, lw) {
+    const o = lw / 2, side = [[], []];
+    const dir = (a, b) => { const n = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / n, (b[1] - a[1]) / n]; };
+    pts.forEach((p, i) => {
+      const a = i ? dir(pts[i - 1], p) : null, b = i < pts.length - 1 ? dir(p, pts[i + 1]) : null;
+      const [u, w] = [a || b, b || a], n = [u[1] + w[1], -u[0] - w[0]], k = 2 / (n[0] * n[0] + n[1] * n[1]);
+      for (const s of [1, -1]) {
+        // (a corner sharper than the outline of a shape may have is cut off)
+        if (k < 50) side[s < 0 ? 1 : 0].push([p[0] + s * n[0] * k * o, p[1] + s * n[1] * k * o]);
+        else for (const q of [u, w]) side[s < 0 ? 1 : 0].push([p[0] + s * q[1] * o, p[1] - s * q[0] * o]);
+      }
+    });
+    return [...side[0], ...side[1].reverse()];
   }
   /** The box on the page a 3-D shape takes up, [x0, y0, x1, y1], or null when it has no depth. */
   function solidBox(shape) {
     const v = shape.hidden ? null : solidOf(shape);
     if (!v || v.parallel) return null;
-    const W = shape.w, H = shape.h, o = shape.line ? shape.line.width || 0 : 0, th = (+shape.rotation || 0) * Math.PI / 180, xs = [], ys = [];
+    const W = shape.w, H = shape.h, o = shape.line ? shape.line.width || 0 : 0, th = (+drawnTurn(shape) || 0) * Math.PI / 180, xs = [], ys = [];
     for (const u of [-o, W + o]) for (const w of [-o, H + o]) for (const z of [0, v.depth]) {
       const p = v.see(u, w, z), x = p[0] / p[2] - W / 2, y = p[1] / p[2] - H / 2;
       xs.push(shape.x + W / 2 + x * Math.cos(th) - y * Math.sin(th));
@@ -2654,9 +2689,10 @@
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
   /** Whether a shape can be made 3-D: as in Publisher, not one that is drawn as a solid already
-   * (a can, a cube, a bevel: outlines with lighter and darker parts). */
+   * (a can, a cube, a bevel: outlines with lighter and darker parts), nor an arc or a table. */
   function canBeSolid(shape) {
-    if (shape.wordart || shape.kind === 'line' || shape.kind === 'table' || shape.kind === 'group' || shape.border_art) return false;
+    if (shape.wordart || shape.kind === 'table' || shape.kind === 'group' || shape.border_art || shape.shape_type === 19) return false;
+    if (shape.kind === 'line') return !!shape.line;
     return !geometryOf(shape).paths.some((p) => p.shade);
   }
   /** A path as loops of points: [{ pts: [[x, y], ...], shut }]. */
@@ -2748,9 +2784,10 @@
     const l = shape.line, lw = l ? l.width || 0 : 0, inset = !!l && l.inset && insetShape(shape);
     const bare = !shape.fill && shape.image == null;
     let loops = [];
-    for (const p of geo.paths) if (p.fill !== false || (bare && p.stroke !== false)) loops.push(...pathLoops(p.d).map((q) => q.pts));
-    loops = loops.map((pts) => {
+    for (const p of geo.paths) if (bare ? p.stroke !== false : p.fill !== false) loops.push(...pathLoops(p.d));
+    loops = loops.map(({ pts, shut }) => {
       const o = pts.map(([x, y]) => [shape.flip_h ? W - x : x, shape.flip_v ? H - y : y]).filter((q, i, a) => !i || Math.hypot(q[0] - a[i - 1][0], q[1] - a[i - 1][1]) > 0.01);
+      if (v.bar && !shut && !meets(o)) return o.length > 1 ? strokeLoop(o, lw) : [];
       while (o.length > 2 && Math.hypot(o[0][0] - o[o.length - 1][0], o[0][1] - o[o.length - 1][1]) < 0.01) o.pop();
       return o;
     }).filter((q) => q.length > 2).slice(0, 60);
@@ -2763,9 +2800,10 @@
     });
     // the outline is part of the solid; a shape that is all outline is a frame
     const out = inset ? 0 : lw / 2;
-    if (bare) loops = loops.flatMap((o) => [{ q: grown(o.q, out), hole: o.hole }, { q: [...grown(o.q, out - lw)].reverse(), hole: !o.hole }]);
+    if (v.bar) { /* (the bar itself) */ } else if (bare) loops = loops.flatMap((o) => [{ q: grown(o.q, out), hole: o.hole }, { q: [...grown(o.q, out - lw)].reverse(), hole: !o.hole }]);
     else if (out) loops = loops.map((o) => ({ q: grown(o.q, o.hole ? -out : out), hole: o.hole }));
-    const svg = svgEl('svg', { class: 'op-svg op-sides', width: pt(W), height: pt(H), viewBox: `0 0 ${W} ${H}` });
+    // (a level line has no height to speak of: too little of one is rounded, and the drawing with it)
+    const svg = svgEl('svg', { class: 'op-svg op-sides', width: pt(Math.max(W, 1)), height: pt(Math.max(H, 1)), viewBox: `0 0 ${Math.max(W, 1)} ${Math.max(H, 1)}` });
     const at = (p, z) => { const q = v.see(p[0], p[1], z); return `${(q[0] / q[2]).toFixed(2)} ${(q[1] / q[2]).toFixed(2)}`; };
     const base = v.side || (bare ? l.color : shape.fill && shape.fill.image == null ? (shape.extrude.alt && shape.fill.color2) || shape.fill.color : '#000000');
     if (v.wire) {
@@ -2783,7 +2821,7 @@
       face.replaceWith(svg);
       return;
     }
-    const seeThrough = bare || (shape.fill && shape.fill.opacity < 1) || shape.transparency > 0 || (shape.image != null && !shape.fill);
+    const seeThrough = (bare && !v.bar) || (shape.fill && shape.fill.opacity < 1) || shape.transparency > 0 || (shape.image != null && !shape.fill);
     const sides = [];
     for (const { q } of loops) {
       q.forEach((p, i) => {
@@ -2805,7 +2843,10 @@
     // (a hair of their own colour round them, or the page shows between them)
     for (const s of sides) svg.appendChild(svgEl('path', { d: s.d, fill: s.c, stroke: s.c, 'stroke-width': 0.15, 'stroke-linejoin': 'round' }));
     face.before(svg);
-    const z = v.back ? v.depth : 0, o = v.see(0, 0, z), a = v.see(1, 0, z), b = v.see(0, 1, z);
+    const z = v.back ? v.depth : 0;
+    // (a bar's front runs into its sides, often in the same colour: no hairline between them)
+    if (v.bar) for (const { q } of loops) svg.appendChild(svgEl('path', { d: 'M' + q.map((p) => at(p, z)).join('L') + 'Z', fill: v.front.line.color, stroke: v.front.line.color, 'stroke-width': 0.15 }));
+    const o = v.see(0, 0, z), a = v.see(1, 0, z), b = v.see(0, 1, z);
     const cu = a.map((x, i) => x - o[i]), cw = b.map((x, i) => x - o[i]);
     face.style.transformOrigin = '0 0';
     face.style.transform = `matrix3d(${cu[0]},${cu[1]},0,${cu[2] / PX},${cw[0]},${cw[1]},0,${cw[2] / PX},0,0,1,0,${o[0] * PX},${o[1] * PX},0,${o[2]})`;
