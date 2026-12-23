@@ -110,7 +110,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     pasting (a screenshot, a picture copied from a web page); replace a picture, crop it with handles or by percentages, brightness, contrast,
     recolour, show it inside a shape.
   * Tables: insert (point at the size on a grid, or type it); add/delete rows and columns, merge/split cells, cell fill, vertical
-    alignment and borders; header-row and banded-row colours.
+    alignment, borders and diagonal lines (0.4.1); header-row and banded-row colours.
   * Pages: add, duplicate, delete, reorder (buttons or drag in the page list); page size (A2, A6, DL, business card, A4,
     A5, A3, Letter, Legal, Tabloid or custom) and orientation; page background colour (a
     publication's own background colour, gradient or picture is shown); page
@@ -233,6 +233,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     are drawn from Publisher's own settings (depth, turn, viewpoint, lights, wireframe), and
     *Word document* exports keep them as Word's own 3-D. Kept in format 15. Lines, straight or
     bent, can be 3-D too (0.4.0): as in Publisher, a plain bar without dashes or arrowheads.
+  * **Nothing left out of files made by a program or a merge** (0.4.1, found with guides that use
+    nearly every feature Publisher has): pages without Publisher's own "laid out" mark are shown (a
+    booklet opened with 5 of its 8 pages); a story of text goes on into linked boxes with columns;
+    pictures keep the shape they are cropped to; table cells keep their diagonal, the words of both
+    its halves, and a picture, texture, pattern or gradient (`tools/makeprobe32.vbs`; format 16);
+    freeform outlines whose list is stored a few bytes short (Publisher's ribbon banner) are read.
+    Suites `celltest` and `losttest`.
   * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
     in black and white, sepia, one of the publication's scheme colours or any other colour, as
     Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes

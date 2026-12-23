@@ -177,6 +177,14 @@ elif what == 'solidline':
     check('a filled open shape is closed, or Word leaves its fill out', '<a:custGeom>' in a and '<a:close/>' in a)
     # (those of the parallel styles are flat: they stay lines)
     check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') >= a.count('<pic:pic') + 14, (a.count('<pic:pic'), b.count('<pic:pic')))
+elif what == 'cells':
+    # (tools/celltest.js) diagonals are Word's own; what fills a cell lies behind the table
+    for f in files:
+        a = body(f)
+        check('the diagonals are in the table', a.count('<w:tl2br ') == 1 and a.count('<w:tr2bl ') == 2, (a.count('<w:tl2br '), a.count('<w:tr2bl ')))
+        check('the cells\' pictures are in the document', a.count('<a:blip ') >= 13, a.count('<a:blip '))
+        check('...the see-through one too', a.count('<a:alphaModFix amt="39999"/>') + a.count('<a:alphaModFix amt="40000"/>') >= 1)
+        check('pictures keep the shape they are cropped to', all(f'prst="{x}"' in a for x in ('ellipse', 'hexagon', 'star5', 'heart', 'rightArrow')))
 elif what == 'sections':
     # (tools/sectiontest.js) i ii | 1 2 3 | carries on | E F: Word's own sections
     xml = body(files[0])

@@ -102,8 +102,22 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 16) a table cell with a diagonal, or with a fill that isn't one colour
+    fn rich_cells(v: &serde_json::Value, cells: bool) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(|x| rich_cells(x, cells)),
+            serde_json::Value::Object(o) => {
+                let set = |f: &serde_json::Value, k: &str| f.get(k).is_some_and(|x| !x.is_null());
+                (cells && (o.get("diagonal").is_some_and(|x| x.is_object()) || o.get("fill").is_some_and(|f| set(f, "image") || set(f, "color2") || set(f, "pattern"))))
+                    || o.iter().any(|(k, x)| rich_cells(x, k == "cells"))
+            }
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if solid(doc, false) {
+    let needed = if rich_cells(doc, false) {
+        16
+    } else if solid(doc, false) {
         15
     } else if soft(doc) {
         14

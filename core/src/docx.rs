@@ -1116,6 +1116,21 @@ impl<'a> Exporter<'a> {
             }
             "table" => {
                 let Some(t) = &s.table else { return };
+                // (Word's cells only take one colour: a picture, blend or pattern goes behind the
+                // table as an object of its own, 0.4.1)
+                if s.rotation == 0.0 {
+                    let rows = t.exact_rows.as_ref().filter(|r| r.len() == t.rows.len()).unwrap_or(&t.rows);
+                    let sum = |v: &[f64], n: u32| v.iter().take(n as usize).sum::<f64>();
+                    for c in &t.cells {
+                        let Some(f) = c.fill.as_ref().filter(|f| rich_fill(f)) else { continue };
+                        let (x, y) = (sum(&t.cols, c.c0), sum(rows, c.r0));
+                        let (w, h) = (sum(&t.cols, c.c1.saturating_add(1)) - x, sum(rows, c.r1.saturating_add(1)) - y);
+                        if w > 0.0 && h > 0.0 {
+                            let back = Shape { seq: s.seq, kind: "shape".into(), shape_type: 1, x: s.x + x, y: s.y + y, w, h, wrap: Some("none".into()), fill: Some(f.clone()), ..Default::default() };
+                            self.autoshape(&back, page, out);
+                        }
+                    }
+                }
                 let mut content = self.table(t, page, "left", 0.0);
                 content.push_str(TINY_PARA);
                 let f = Frame::of(s);
@@ -1220,7 +1235,8 @@ impl<'a> Exporter<'a> {
                 self.used[i] = true;
                 // (a texture is repeated at its own size)
                 let how = if f.tile.is_some() { "<a:tile tx=\"0\" ty=\"0\" sx=\"100000\" sy=\"100000\" flip=\"none\" algn=\"tl\"/>" } else { "<a:stretch><a:fillRect/></a:stretch>" };
-                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\"/>{how}</a:blipFill>");
+                let faint = if f.opacity < 1.0 { format!("<a:alphaModFix amt=\"{}\"/>", (f.opacity.max(0.0) * 100_000.0).round() as i64) } else { String::new() };
+                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\">{faint}</a:blip>{how}</a:blipFill>");
             }
         }
         let col = |c: &str| {
@@ -2291,6 +2307,9 @@ impl<'a> Exporter<'a> {
                     border(&mut b, "bottom", hedge[(r + 1) * nc + c0]);
                 }
                 border(&mut b, "right", vedge[r * (nc + 1) + c1 + 1]);
+                if let Some(c) = owner.map(|i| &t.cells[i]).filter(|_| r1 == r0) {
+                    border(&mut b, if c.diagonal_up { "tr2bl" } else { "tl2br" }, c.diagonal.as_ref());
+                }
                 if !b.is_empty() {
                     let _ = write!(o, "<w:tcBorders>{b}</w:tcBorders>");
                 }
@@ -2301,7 +2320,7 @@ impl<'a> Exporter<'a> {
                 let mut settled: Option<Vec<Para>> = None;
                 if let Some(c) = cell {
                     if let Some(f) = &c.fill {
-                        if f.opacity > 0.0 {
+                        if f.opacity > 0.0 && !rich_fill(f) {
                             // Word's shading can't be see-through: the colour it shows over white
                             let _ = write!(o, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", over_white(&hex(&f.color), f.opacity));
                         }
@@ -2387,6 +2406,11 @@ impl<'a> Exporter<'a> {
 
 /// An empty paragraph that takes (almost) no room: Word wants one after a table.
 const TINY_PARA: &str = "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"20\" w:lineRule=\"exact\"/><w:rPr><w:sz w:val=\"2\"/><w:szCs w:val=\"2\"/></w:rPr></w:pPr></w:p>";
+
+/// A fill that isn't one plain colour.
+fn rich_fill(f: &Fill) -> bool {
+    f.image.is_some() || f.color2.is_some() || f.pattern.is_some()
+}
 
 fn border(o: &mut String, side: &str, l: Option<&Line>) {
     if let Some(l) = l {

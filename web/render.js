@@ -30,6 +30,8 @@
 .op-table { position: absolute; left: 0; top: 0; border-collapse: collapse; table-layout: fixed; border-spacing: 0; }
 .op-table td { padding: 0; overflow: hidden; }
 .op-cell { width: 100%; }
+.op-table td.op-rich { position: relative; isolation: isolate; }
+.op-cellbg { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: -1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 `;
 
   function ensureCss(doc) {
@@ -450,7 +452,8 @@
     if (ctx.editable) d.dataset.p = paraKey(p);
     const s = d.style;
     s.textAlign = p.align;
-    if (p.align === 'justify') s.textAlignLast = 'left';
+    // (the last line of a paragraph isn't stretched - unless it goes on in the next box)
+    if (p.align === 'justify') s.textAlignLast = p[ON] ? 'justify' : 'left';
     // A negative indent doesn't take text outside the frame's margins: Publisher starts such a
     // line where the others start (Year 7 booklet p10: a line indented -18pt, its first
     // underscores were cut off by the frame's edge). The first line likewise starts no further
@@ -2077,6 +2080,25 @@
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / ${pt(8 * PATTERN_DOT)} ${pt(8 * PATTERN_DOT)} repeat`;
   }
 
+  /** A fill that isn't one plain colour as a CSS background (the page's, a table cell's), or null.
+   * `url(i)`: the address of picture i. */
+  function fillCss(f, url) {
+    // (only plain colours: this goes into a style)
+    const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
+    if (!f) return null;
+    if (Number.isInteger(f.image)) {
+      const u = url(f.image), t = Array.isArray(f.tile) && f.tile.length === 2 && f.tile.every((v) => v >= 1 && v < 5000) ? f.tile : null;
+      return !u ? null : t ? `url("${u}") 0 0 / ${pt(t[0])} ${pt(t[1])} repeat` : `url("${u}") center / 100% 100% no-repeat`;
+    }
+    if (!hex(f.color)) return null;
+    if (HEX16.test(f.pattern || '')) return patternCss(f);
+    if (!hex(f.color2)) return null;
+    const stops = (Array.isArray(f.stops) && f.stops.length > 2 ? f.stops : [[f.color, 0], [f.color2, 1]]).filter(([c]) => hex(c));
+    return f.radial
+      ? `radial-gradient(closest-side, ${[...stops].reverse().map(([c, at]) => `${c} ${Math.round((1 - at) * 1000) / 10}%`).join(', ')})`
+      : `linear-gradient(${Number(f.angle) || 0}deg, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`;
+  }
+
   function paint(node, shape, svg) {
     const f = shape.fill;
     if (f && f.image == null && HEX16.test(f.pattern || '') && /^#[0-9a-f]{6}$/i.test(f.color)) {
@@ -3644,7 +3666,15 @@
       if (c.fill) {
         // (a see-through fill: Cymru p78's cells are 50% pink over the white page)
         const o = c.fill.opacity == null ? 1 : c.fill.opacity;
-        td.style.background = o < 1 ? `color-mix(in srgb, ${c.fill.color} ${Math.round(o * 1000) / 10}%, transparent)` : c.fill.color;
+        // a picture, blend or pattern (0.4.1) lies in a layer of its own under the text
+        const rich = fillCss(c.fill, (i) => ctx.images && ctx.images[i] && ctx.imageUrl(i));
+        if (rich) {
+          td.classList.add('op-rich');
+          const bg = el('div', 'op-cellbg');
+          bg.style.background = rich;
+          if (o < 1) bg.style.opacity = o;
+          td.appendChild(bg);
+        } else if (c.fill.image == null) td.style.background = o < 1 ? `color-mix(in srgb, ${c.fill.color} ${Math.round(o * 1000) / 10}%, transparent)` : c.fill.color;
       }
       const inner = el('div', 'op-cell');
       let cellW = -m[0] - m[2];
@@ -3675,7 +3705,7 @@
       }
       td.appendChild(inner);
       rows[c.r0].appendChild(td);
-      if (c.borders.some((b) => b)) drawn.push({ td, borders: c.borders });
+      if (c.borders.some((b) => b) || c.diagonal) drawn.push({ td, borders: c.borders, cell: c });
     }
     // grid positions no cell claimed still need a box so the columns line up
     for (let r = 0; r < rows.length; r++) {
@@ -3703,6 +3733,8 @@
         const r = edges[n];
         const x0 = (r.left - wr.left) / zoom, y0 = (r.top - wr.top) / zoom, x1 = (r.right - wr.left) / zoom, y1 = (r.bottom - wr.top) / zoom;
         const sides = [[x0, y0, x0, y1], [x0, y0, x1, y0], [x1, y0, x1, y1], [x0, y1, x1, y1]];
+        const dg = drawn[n].cell.diagonal, up = drawn[n].cell.diagonal_up;
+        if (dg && dg.width > 0) svg.appendChild(svgEl('line', { x1: x0, y1: up ? y1 : y0, x2: x1, y2: up ? y0 : y1, stroke: dg.color, 'stroke-width': dg.width * px, class: 'op-diagonal' }));
         for (let i = 0; i < 4; i++) {
           const b = borders[i];
           if (!b) continue;
@@ -3913,7 +3945,7 @@
   const runLen = (r) => (r.object ? 1 : r.text.length);
 
   /** Paragraphs from position `from` up to (not including) `to` (null = the end). */
-  const SPLIT = Symbol('split');
+  const SPLIT = Symbol('split'), ON = Symbol('goes on');
   function sliceStory(paras, from, to) {
     const out = [];
     const end = to || { p: paras.length, o: 0 };
@@ -3932,6 +3964,7 @@
       if (a > 0) { para.bullet = null; para.drop = null; para.first = 0; para.before = 0; } // a paragraph carried on from the previous frame
       if (b < Infinity) {
         para.after = 0;
+        para[ON] = true;
         // a word broken where the box is full keeps its hyphen (only drawn: a symbol isn't saved)
         const t = src.runs.map((r) => (r.object ? '\ufffc' : r.text)).join('');
         if (/[A-Za-zÀ-ɏ]/.test(t[b - 1] || '') && /[a-zß-ɏ]/.test(t[b] || '')) para[SPLIT] = true;
@@ -3966,10 +3999,12 @@
     const br = box.getBoundingClientRect();
     const pad = parseFloat(getComputedStyle(box).paddingBottom) || 0;
     const limit = br.bottom - pad + 0.5;
+    // (in columns, what doesn't fit goes on in further columns, off to the right: 0.4.1)
+    const wide = flow.style.columnCount ? flow.getBoundingClientRect().right + 1 : Infinity;
     const paras = [...flow.children].filter((c) => c.classList.contains('op-para'));
     for (let pi = 0; pi < paras.length; pi++) {
-      const para = paras[pi];
-      if (para.getBoundingClientRect().bottom <= limit) continue;
+      const para = paras[pi], all = para.getBoundingClientRect();
+      if (all.bottom <= limit && all.right <= wide) continue;
       // the first piece of this paragraph whose line runs past the bottom
       const items = [];
       for (const span of para.querySelectorAll('*')) {
@@ -3987,13 +4022,15 @@
       // the bottom of the line a piece sits on
       const px = 96 / 72;
       const bottom = (it) => {
-        if (it.el) return it.el.getBoundingClientRect().bottom + (it.el.opBelow || 0) * px;
+        if (it.el) { const q = it.el.getBoundingClientRect(); return q.left >= wide ? Infinity : q.bottom + (it.el.opBelow || 0) * px; }
         const r = document.createRange();
         r.setStart(it.node, it.i);
         r.setEnd(it.node, it.i + 1);
         const rects = r.getClientRects();
         // (the last: a letter after a broken word's hyphen has an empty one at the end of that line too)
-        return rects.length ? rects[rects.length - 1].bottom + (it.node.parentNode.opBelow || 0) * px : -Infinity;
+        if (!rects.length) return -Infinity;
+        const q = rects[rects.length - 1];
+        return q.left >= wide ? Infinity : q.bottom + (it.node.parentNode.opBelow || 0) * px;
       };
       let lo = 0, hi = items.length; // first item that doesn't fit
       while (lo < hi) {
@@ -4218,6 +4255,9 @@
         // letters (Cymru p1: a photo 3.4pt into "Enw: ____", which stays one line in Publisher).
         // Square wrapping only: a text box wrapped through, 3.5pt into the text, does move it (Year 7 p11)
         if (mode === 'square' && r[1] - d[1] <= fr[1] + m[1] && r[3] + d[3] - (fr[1] + m[1]) < 4) continue;
+        // the same at the bottom (0.4.1: the tick-box lists of Publisher's reply forms, where each
+        // box touches the next: their first lines were pushed out of sight)
+        if (mode === 'square' && r[3] + d[3] >= fr[3] - m[3] && fr[3] - m[3] - (r[1] - d[1]) < 4) continue;
         const bands = (mode === 'tight' || mode === 'through') && !o.wordart ? outlineBands(o) : null;
         if (bands) {
           for (const b of bands) rects.push([b[0] - d[0] - f.x, b[1] - f.y, b[2] + d[2] - f.x, b[3] - f.y, o.seq]);
@@ -4317,16 +4357,8 @@
     // (only a plain colour: this goes into a style)
     const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
     const bf = page.background_fill;
-    let back = null;
-    if (bf && Number.isInteger(bf.image) && ctx.images[bf.image]) back = `url("${ctx.imageUrl(bf.image)}") center / 100% 100% no-repeat`;
-    else if (bf && hex(bf.color) && HEX16.test(bf.pattern || '')) back = patternCss(bf);
-    else if (bf && hex(bf.color) && hex(bf.color2)) {
-      const stops = (Array.isArray(bf.stops) && bf.stops.length > 2 ? bf.stops : [[bf.color, 0], [bf.color2, 1]]).filter(([c]) => hex(c));
-      back = bf.radial
-        ? `radial-gradient(closest-side, ${[...stops].reverse().map(([c, at]) => `${c} ${Math.round((1 - at) * 1000) / 10}%`).join(', ')})`
-        : `linear-gradient(${Number(bf.angle) || 0}deg, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`;
-    }
-    else if (hex(page.background)) back = page.background;
+    let back = fillCss(bf && Object.assign({}, bf, { tile: null }), (i) => ctx.images[i] && ctx.imageUrl(i));
+    if (!back && hex(page.background)) back = page.background;
     if (back) {
       const bg = el('div', 'op-pagebg');
       bg.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%;background:${back};-webkit-print-color-adjust:exact;print-color-adjust:exact`;

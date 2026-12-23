@@ -130,6 +130,8 @@ struct PageInfo {
     master: Option<u32>,
     is_master: bool,
     visible: bool,
+    /// One side of a two-page master (0 the left, 1 the right).
+    master_half: bool,
     /// The page-sized shape that carries the page background's fill.
     background: Option<u32>,
     /// The master page's items are left off ("None" in Publisher's list of master pages).
@@ -200,6 +202,8 @@ struct ContentsInfo {
     /// shape seq -> how text flows around it (Publisher's wrap type: 0 none, 1 square,
     /// 2 tight, 3 through, 4 top and bottom); square when not stored
     wrap_types: HashMap<u32, u32>,
+    /// picture seq -> the shape it is cropped to (0.4.1, tools/makeprobe32.vbs)
+    crop_shapes: HashMap<u32, u32>,
     /// text frame seq -> the shapes Publisher found in its way
     wraps: HashMap<u32, Vec<u32>>,
     /// text frame seq -> vertical alignment of its text (0 top, 1 middle, 2 bottom)
@@ -280,7 +284,7 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                     Some(BVal::Str(s)) => s.trim().chars().take(80).collect(),
                     _ => String::new(),
                 };
-                pages.insert(*seq, PageInfo { seq: *seq, shapes, master: int(&bs, 0xd), is_master: kind == 3, visible, background: int(&bs, 0xa), ignore_master: has(&bs, 7), layout: int(&bs, 3), guides: int(&bs, 4), name });
+                pages.insert(*seq, PageInfo { seq: *seq, shapes, master: int(&bs, 0xd), is_master: kind == 3, master_half: kind < 2, visible, background: int(&bs, 0xa), ignore_master: has(&bs, 7), layout: int(&bs, 3), guides: int(&bs, 4), name });
             }
             // how each story is laid out (0.3.89; found by asking Publisher itself about 141 boxes
             // of its designs): 4 there = hyphenation switched off; 5 = Text Fit, 1 best, 3 shrink
@@ -376,6 +380,9 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
             }
             // shapes (0x01), tables (0x10), WordArt (0x20) and groups (0x30): a 16-bit field whose
             // low byte is the wrap type (0x05 holds it for top-and-bottom)
+            if let Some(v) = int(&bs, 0xb7).filter(|v| has(&bs, 0xb6) && (2..=202).contains(v) && *v != 75) {
+                info.crop_shapes.insert(*seq, v);
+            }
             if matches!(t, 0x01 | 0x10 | 0x20 | 0x30) || has(&bs, 0xaa) {
                 for id in [0x04u8, 0x05] {
                     if let Some(b) = bs.iter().find(|b| b.id == id && b.ty == 0x10) {
@@ -412,6 +419,14 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
         if own.contains(&seq) && pages.get(&seq).is_some_and(|p| p.shapes.is_empty()) {
             continue;
         }
+        // (until 0.4.1 a page without the mark in 0x06 was left out. The mark only says Publisher
+        // had laid the page out when it saved: pages full of content are without it in files made
+        // by a program or a merge, and Publisher shows them). Still left out without it: Publisher's
+        // own pages, even with something on them (the school's files have leftovers there), and the
+        // side of a two-page master that no page uses.
+        if pages.get(&seq).is_some_and(|p| !p.is_master && !p.visible && (own.contains(&seq) || p.master_half || own.is_empty() && p.shapes.is_empty())) {
+            continue;
+        }
         if let Some(p) = pages.remove(&seq) {
             info.pages.push(p);
         }
@@ -419,16 +434,54 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
     info
 }
 
+/// A cell with a diagonal is two cells in the file, one for each half, each with its own words.
+/// They are one here: the words of the upper half come first (going down to the right, the first
+/// cell is the lower half).
+fn join_halves(first: &mut Cell, other: Vec<Para>, upward: bool) {
+    let empty = |paras: &[Para]| paras.iter().all(|p| p.runs.iter().all(|r| r.inline.is_none() && r.text.trim().is_empty()));
+    if empty(&other) {
+        return;
+    }
+    if empty(&first.paras) {
+        first.paras = other;
+    } else if upward {
+        first.paras.extend(other);
+    } else {
+        first.paras.splice(0..0, other);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn both_halves_of_a_cell_with_a_diagonal_are_kept() {
+    let paras = |t: &str| vec![Para { runs: vec![Run { text: t.into(), ..Default::default() }], ..Default::default() }];
+    let words = |c: &Cell| c.paras.iter().map(|p| p.runs[0].text.clone()).collect::<Vec<_>>().join("/");
+    let cell = |t: &str| Cell { paras: paras(t), ..Default::default() };
+    let mut c = cell("Day");
+    join_halves(&mut c, paras("Lesson"), false);
+    assert_eq!(words(&c), "Lesson/Day");
+    let mut c = cell("Day");
+    join_halves(&mut c, paras("Lesson"), true);
+    assert_eq!(words(&c), "Day/Lesson");
+    join_halves(&mut c, paras(""), true);
+    assert_eq!(words(&c), "Day/Lesson");
+    let mut c = cell("");
+    join_halves(&mut c, paras("Lesson"), false);
+    assert_eq!(words(&c), "Lesson");
+}
+
 /// The pages of Publisher's own at the end of a file's page list.
 fn built_in_pages(order: &[u32]) -> &[u32] {
-    const OWN: [u32; 4] = [269, 272, 275, 279];
-    if order.ends_with(&OWN) { &order[order.len() - 4..] } else { &[] }
+    // (the second in what a mail merge or catalogue merge makes)
+    const OWN: [[u32; 4]; 2] = [[269, 272, 275, 279], [267, 269, 271, 274]];
+    if OWN.iter().any(|own| order.ends_with(own)) { &order[order.len() - 4..] } else { &[] }
 }
 
 #[cfg(test)]
 #[test]
 fn publishers_own_pages_are_told_from_the_users() {
     assert_eq!(built_in_pages(&[300, 310, 269, 272, 275, 279]), &[269, 272, 275, 279]);
+    assert_eq!(built_in_pages(&[287, 265, 303, 267, 269, 271, 274]), &[267, 269, 271, 274]);
     assert!(built_in_pages(&[300, 269, 272]).is_empty());
     assert!(built_in_pages(&[269, 272, 275, 279, 300]).is_empty());
 }
@@ -1204,6 +1257,7 @@ impl<'a> Conv<'a> {
         };
         let styles = self.cell_shapes.get(&seq).cloned().unwrap_or_default();
         let borders = self.border_shapes.get(&seq).cloned().unwrap_or_default();
+        let mut upward = false;
         for (i, ci) in cells_info.iter().enumerate() {
             let mut paras = Vec::new();
             if let (Some((_, a, b)), Some(cx)) = (story_range, self.text.as_ref()) {
@@ -1222,11 +1276,11 @@ impl<'a> Conv<'a> {
                 2 => "bottom",
                 _ => "top",
             };
-            let mut cell = Cell { r0: ci.r0, r1: ci.r1.max(ci.r0), c0: ci.c0, c1: ci.c1.max(ci.c0), margins: ci.margins, valign: valign.into(), fill: None, borders: [None, None, None, None], paras, exact: None };
+            let mut cell = Cell { r0: ci.r0, r1: ci.r1.max(ci.r0), c0: ci.c0, c1: ci.c1.max(ci.c0), margins: ci.margins, valign: valign.into(), fill: None, borders: [None, None, None, None], paras, diagonal: None, diagonal_up: false, exact: None };
             if let Some(cs) = styles.get(&(i as u32)).copied() {
                 cell.fill = self.cell_fill(cs);
             }
-            // each side takes the last border segment drawn over it
+            // each side takes the last border segment drawn over it; a diagonal is one more
             let (r0, r1, c0, c1) = (cell.r0, cell.r1.saturating_add(1), cell.c0, cell.c1.saturating_add(1));
             for b in &borders {
                 let Some((_, kind, [br0, bc0, br1, bc1])) = b.border_ref else { continue };
@@ -1245,16 +1299,24 @@ impl<'a> Conv<'a> {
                     if bc0 == c1 {
                         cell.borders[2] = line;
                     }
+                } else if kind == 3 && br0 == r0 && bc0 == c0 && br1 == r1 && bc1 == c1 {
+                    // a diagonal (0.4.1): a line, not a bar; mirrored when it goes up
+                    cell.diagonal = self.line(b, 0x1c0, true, 0.75);
+                    upward = b.flags & 0x40 != 0;
+                    cell.diagonal_up = upward && cell.diagonal.is_some();
                 }
             }
-            cells.push(cell);
+            match cells.iter_mut().find(|c: &&mut Cell| (c.r0, c.c0, c.r1, c.c1) == (cell.r0, cell.c0, cell.r1, cell.c1)) {
+                Some(first) => join_halves(first, cell.paras, upward),
+                None => cells.push(cell),
+            }
         }
         Some(Table { cols: t.col_w.clone(), rows: t.row_h.clone(), cells, no_hyphen: story.is_some_and(|id| info.no_hyphen.contains(&id)), exact_rows: None })
     }
 
     fn cell_fill(&mut self, cs: &EShape) -> Option<Fill> {
-        // a cell is only filled when it names a colour
-        if cs.props.contains_key(&0x181) { self.fill(cs, true) } else { None }
+        // a cell is only filled when it names a colour, or a pattern, texture, picture or blend
+        if cs.props.contains_key(&0x181) || cs.props.get(&0x180).is_some_and(|k| *k != 0) { self.fill(cs, true) } else { None }
     }
 
     /// Table borders are stored as thin filled bars: the fill colour is the line colour.
@@ -1365,6 +1427,10 @@ impl<'a> Conv<'a> {
         }
         if let Some(pib) = s.props.get(&0x104).copied() {
             sh.image = self.image(pib);
+            // Crop to Shape: the picture itself stays a rectangle in the drawing
+            if let (true, Some(v)) = (matches!(s.shape_type, 1 | 75), self.info.crop_shapes.get(&seq)) {
+                sh.shape_type = *v as u16;
+            }
             // "Set Transparent Color": that colour of the picture is see-through (Cymru p39: a
             // white grid picture over a pink frame)
             if let (Some(i), Some(key)) = (sh.image, s.props.get(&0x107).copied().filter(|v| *v != 0xffff_ffff).and_then(|v| self.color(v))) {
@@ -1699,9 +1765,6 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         // (a section whose first page isn't shown starts with the next one)
         if let Some(&(_, start, f)) = info.sections.iter().find(|s| s.0 == p.seq) {
             section = Some(Section { format: number_format(f), start: if start < 100_000 { start } else { 0 } });
-        }
-        if !p.visible {
-            continue;
         }
         let number = doc.pages.len() as u32 + 1;
         let mut page = Page { name: format!("Page {number}"), number, id: p.seq, shapes: Vec::new(), ..Default::default() };

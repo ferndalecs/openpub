@@ -81,6 +81,7 @@
     <symbol id="i-ball" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13"/><path d="M8 1.5v13M1.5 8h13"/></symbol>
     <symbol id="i-bout" viewBox="0 0 16 16"><path d="M8 1.5v13M1.5 8h13" stroke-dasharray="1.4 1.4" opacity=".5"/><rect x="1.5" y="1.5" width="13" height="13"/></symbol>
     <symbol id="i-bin" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.4 1.4" opacity=".5"/><path d="M8 1.5v13M1.5 8h13"/></symbol>
+    <symbol id="i-bdiag" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.4 1.4" opacity=".5"/><path d="M1.5 1.5l13 13"/></symbol>
     <symbol id="i-bnone" viewBox="0 0 16 16"><g stroke-dasharray="1.4 1.4" opacity=".5"><rect x="1.5" y="1.5" width="13" height="13"/><path d="M8 1.5v13M1.5 8h13"/></g></symbol>
     <symbol id="i-frame" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1" stroke-dasharray="2.2 1.6"/><path d="M8 5.5v5M5.5 8h5"/></symbol>
     <symbol id="i-caption" viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="8" rx="1"/><path d="M2.5 12h11M4.5 14.5h7"/></symbol>
@@ -928,6 +929,7 @@
             <button id="bout" title="Outside borders" aria-label="Outside borders"><svg class="i"><use href="#i-bout"/></svg></button>
             <button id="bin" title="Inside borders" aria-label="Inside borders"><svg class="i"><use href="#i-bin"/></svg></button>
             <button id="bnone" title="No borders" aria-label="No borders"><svg class="i"><use href="#i-bnone"/></svg></button>
+            <button id="bdiag" title="Diagonal line across the cell. Click again for a line the other way, and once more for none" aria-label="Diagonal line"><svg class="i"><use href="#i-bdiag"/></svg></button>
           </div>
           <div class="r">
             <label class="swatch" title="Border colour">Pen<input id="bcolor" type="color" value="#000000" aria-label="Border colour"></label>
@@ -1271,7 +1273,7 @@
         <div><h3>Make words a link</h3><p>Select the words and press <kbd>Ctrl+K</kbd> (or <b>Insert</b> &gt; <b>Link</b>), then type the web address. <kbd>Ctrl</kbd>+click the words to open it. Links still work in a PDF or Word file.</p></div>
         <div><h3>Make a button that goes to another page</h3><p>Click a shape, a picture or a text box, then <b>Insert</b> &gt; <b>Link</b> (or <kbd>Ctrl+K</kbd>). In <b>Link to</b>, choose the page, or <b>Next page</b>, <b>First page</b> and so on. It works in the PDF and Word file too, which is handy for a quiz or an e-booklet. <kbd>Ctrl</kbd>+click tries it out here.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
-        <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing.</p></div>
+        <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing. For a line across a corner cell, use <b>Table</b> &gt; <b>Diagonal line</b> (in Borders): click it again for a line the other way.</p></div>
         <div><h3>In front and behind</h3><p>Select an object, then <b>Home</b> &gt; <b>Forward</b> or <b>Backward</b> to move it past the next object it overlaps, or <b>Bring to front</b> / <b>Send to back</b> to go all the way.</p></div>
         <div><h3>Space things out evenly</h3><p>Select three or more objects (hold <kbd>Shift</kbd> and click each), then <b>Shape Format</b> &gt; <b>Space evenly</b>. <b>Line up with</b> chooses each other, the page or the margins.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>

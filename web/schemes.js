@@ -105,7 +105,7 @@
         if (s.text) paras(s.text.paras);
         for (const c of (s.table && s.table.cells) || []) {
           fill(c.fill, w / s.table.cells.length);
-          for (const b of c.borders || []) mark(b, ['color'], 0.0002);
+          for (const b of (c.borders || []).concat(c.diagonal || [])) mark(b, ['color'], 0.0002);
           paras(c.paras);
         }
         walk(s.children);

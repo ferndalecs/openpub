@@ -7697,7 +7697,7 @@
       $('calnext').textContent = y ? 'Next year \u203a' : 'Next month \u203a';
     }
     if (hid !== $('calgrp').hidden) fitRibbon();
-    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bin', 'bnone', 'bcolor', 'bwidth'], !!ts && !busy);
+    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bin', 'bnone', 'bdiag', 'bcolor', 'bwidth'], !!ts && !busy);
     en(['delrows', 'delcols'], cs);
     en(['merge'], cs && rangeCells(cellSel).length > 1);
     en(['split'], cs && rangeCells(cellSel).some((c) => c.r1 > c.r0 || c.c1 > c.c0));
@@ -8470,9 +8470,21 @@
           if (mode === 'all' || (mode === 'outside' && outer) || (mode === 'inside' && !outer)) c.borders[s] = line();
           else if (mode === 'none') c.borders[s] = null;
         }
+        if (mode === 'none') { delete c.diagonal; delete c.diagonal_up; }
       }
       // a shared edge is drawn by whichever cell comes first, so the neighbours must agree
       if (mode !== 'inside') for (const [c, s] of facing(t, rg, inside)) c.borders[s] = mode === 'none' ? null : line();
+    });
+  }
+  /** A line across the selected cells (0.4.1): down to the right, then up, then none, as they are now. */
+  function turnDiagonal() {
+    tableEdit((t, rg) => {
+      const inside = rangeCells(rg), a = inside[0], next = !a.diagonal ? 'down' : a.diagonal_up ? 'none' : 'up';
+      for (const c of inside) {
+        if (next === 'none') delete c.diagonal;
+        else c.diagonal = Object.assign({}, c.diagonal, { color: pen.color, width: pen.width });
+        if (next === 'up') c.diagonal_up = true; else delete c.diagonal_up;
+      }
     });
   }
   /** Sets the border pen; the selected cells' existing borders take it too. */
@@ -8481,7 +8493,7 @@
     if (!selTable()) return;
     tableEdit((t, rg) => {
       const inside = rangeCells(rg);
-      for (const c of inside) for (const b of c.borders) if (b) Object.assign(b, change);
+      for (const c of inside) for (const b of c.borders.concat(c.diagonal)) if (b) Object.assign(b, change);
       for (const [c, s] of facing(t, rg, inside)) if (c.borders[s]) Object.assign(c.borders[s], change);
     });
   }
@@ -11753,6 +11765,7 @@
   on('bout', () => setBorders('outside'));
   on('bin', () => setBorders('inside'));
   on('bnone', () => setBorders('none'));
+  on('bdiag', turnDiagonal);
   onChange('bcolor', (v) => setPen({ color: v }));
   onChange('bwidth', (v) => setPen({ width: parseFloat(v) }));
   // Picture

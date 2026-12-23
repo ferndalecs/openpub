@@ -120,7 +120,8 @@ pub struct FontScheme {
 ///  13  (0.3.94) sections with page numbers of their own (`Page::section`)
 ///  14  (0.3.97) soft edges and reflections (`Shape::soft_edge`, `Shape::reflection`)
 ///  15  (0.3.99) 3-D shapes (`Shape::extrude`)
-pub const OPUB_FORMAT: u32 = 15;
+///  16  (0.4.1) table cells with a diagonal, or filled with a picture, blend or pattern
+pub const OPUB_FORMAT: u32 = 16;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -989,6 +990,12 @@ pub struct Cell {
     pub fill: Option<Fill>,
     /// left, top, right, bottom
     pub borders: [Option<Line>; 4],
+    /// A line across the cell from its top left corner to its bottom right one - or, going up,
+    /// from the bottom left to the top right (0.4.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal: Option<Line>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub diagonal_up: bool,
     pub paras: Vec<Para>,
     /// The cell's text as laid out on the page, measured from the cell's top left corner (see
     /// `TextBody::exact`). Never saved.

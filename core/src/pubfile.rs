@@ -443,7 +443,16 @@ fn parse_sp(d: &[u8], start: usize, end: usize) -> EShape {
                     let id = pid & 0x3fff;
                     let complex = pid & 0x8000 != 0;
                     if complex {
-                        let l = val as usize;
+                        let mut l = val as usize;
+                        // a list's size is sometimes given without its own six-byte head (0.4.1: a
+                        // ribbon of Publisher's was drawn as a plain box, and what followed was
+                        // read six bytes out)
+                        if matches!(id, 0x145 | 0x146 | 0x151 | 0x152 | 0x155..=0x157) && l > 0 {
+                            let (n, cb) = (u16_at(d, cpos).unwrap_or(0) as usize, u16_at(d, cpos + 4).unwrap_or(0));
+                            if n * if cb == 0xfff0 { 4 } else { cb as usize } == l {
+                                l += 6;
+                            }
+                        }
                         if cpos + l <= b + len {
                             sh.complex.insert(id, d[cpos..cpos + l].to_vec());
                         }
