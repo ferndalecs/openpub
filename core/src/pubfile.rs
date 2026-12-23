@@ -755,6 +755,8 @@ struct QuillData {
     fonts: Vec<String>,
     /// raw colour references (Office colour refs) indexed by text colour index
     colors: Vec<u32>,
+    /// For a colour that is a lighter or darker scheme colour: that colour, and the change.
+    color_mods: Vec<Option<(u32, u32)>>,
     style_runs: Vec<RunProps>,
     style_paras: Vec<ParaProps>,
     cprops: Vec<Option<usize>>,
@@ -1028,6 +1030,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
     }
     // text colours
     let mut colors: Vec<u32> = Vec::new();
+    let mut color_mods: Vec<Option<(u32, u32)>> = Vec::new();
     if let Some(r) = refs.iter().find(|r| r.name == "PL  ") {
         let n = u32_at(d, r.offset).unwrap_or(0).min(1000) as usize;
         let mut o = r.offset + 12;
@@ -1035,6 +1038,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             let Some(len) = u32_at(d, o) else { break };
             let bs = parse_blocks(d, o + 4, o + len as usize, 0);
             colors.push(int(&bs, 1).unwrap_or(0));
+            color_mods.push(int(&bs, 2).zip(int(&bs, 3)));
             o += (len as usize).max(4);
         }
     }
@@ -1173,7 +1177,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             }
         }
     }
-    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
+    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, color_mods, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
 }
 
 fn esc_text(chars: &[u16]) -> String {

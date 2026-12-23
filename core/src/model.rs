@@ -35,6 +35,12 @@ pub struct Document {
     /// the look. Kept as the page wrote it (web/app.js STYLES).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub styles: std::collections::BTreeMap<String, TextStyle>,
+    /// The colour scheme (0.3.83): Publisher's, or one chosen in OpenPub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<Scheme>,
+    /// The font scheme chosen in OpenPub (0.3.83).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_scheme: Option<FontScheme>,
     /// Distance between default tab stops.
     pub default_tab: f64,
     /// Vertical metrics of the fonts used (Publisher spaces lines with them).
@@ -60,6 +66,31 @@ pub struct Document {
     /// a new name. Never written to a saved publication (only to its recovery copy).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newer: Option<String>,
+}
+
+/// A colour scheme (0.3.83): eight colours, in the order Publisher files keep them - the main
+/// (text) colour, accents 1 to 4, a link, a link that has been followed, accent 5.
+///
+/// Every colour in a publication is written out in full, and what follows the scheme says so
+/// beside it (`sc`): "3" is the scheme's colour 3; "3+153" (or "3-64") that colour mixed 153/255 with
+/// white (64/255 with black); "3y183" that colour made as light as a luminance of 0.183. A shape's
+/// fill lists one for each of its colours: `color`, `color2`, `back`, then the `stops`. It only
+/// counts while the colour written is what it gives (web/schemes.js), so nothing else has to
+/// know about it; an OpenPub that drops it still shows the same page.
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Scheme {
+    pub name: String,
+    pub colors: Vec<String>,
+}
+
+/// A font scheme (0.3.83): the fonts of headings and of the rest of the text.
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct FontScheme {
+    pub name: String,
+    pub heading: String,
+    pub body: String,
 }
 
 /// The newest `.opub` format this OpenPub reads and writes. Raise it when a change means an
@@ -153,6 +184,9 @@ pub struct TextStyle {
     pub italic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,6 +237,9 @@ pub struct Page {
     /// Colour behind everything on the page (set in OpenPub).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_sc: Option<String>,
     /// A gradient or picture behind everything on the page (from a Publisher page background).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_fill: Option<Fill>,
@@ -308,6 +345,9 @@ pub struct Shape {
 #[serde(default)]
 pub struct Shadow {
     pub color: String,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
     pub opacity: f64,
     /// Offset in points (right and down are positive).
     pub dx: f64,
@@ -328,7 +368,7 @@ pub struct Shadow {
 
 impl Default for Shadow {
     fn default() -> Self {
-        Shadow { color: "#808080".into(), opacity: 1.0, dx: 2.0, dy: 2.0, matrix: None, origin: None, blur: 0.0 }
+        Shadow { color: "#808080".into(), sc: None, opacity: 1.0, dx: 2.0, dy: 2.0, matrix: None, origin: None, blur: 0.0 }
     }
 }
 
@@ -364,6 +404,9 @@ pub struct Extrude {
     pub dy: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
     /// Office's own 3-D settings, for drawing the depth in perspective with its lighting
     /// (none in files saved before 0.3.45: then `dx`, `dy` are drawn flat).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -418,6 +461,9 @@ pub struct Path {
 #[serde(default)]
 pub struct Fill {
     pub color: String,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
     pub opacity: f64,
     /// Second colour and angle for gradients.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -448,7 +494,7 @@ pub struct Fill {
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill { color: "#ffffff".into(), opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, pattern: None, back: None, stops: Vec::new(), radial: false }
+        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, pattern: None, back: None, stops: Vec::new(), radial: false }
     }
 }
 
@@ -482,6 +528,9 @@ pub struct BorderArt {
 #[serde(default)]
 pub struct Line {
     pub color: String,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
     pub width: f64,
     /// 0 solid, otherwise an Office dash style number
     #[serde(skip_serializing_if = "is_zero_u32")]
@@ -512,7 +561,7 @@ pub struct Line {
 
 impl Default for Line {
     fn default() -> Self {
-        Line { color: "#000000".into(), width: 0.75, dash: 0, start_arrow: 0, end_arrow: 0, start_arrow_w: 1, start_arrow_l: 1, end_arrow_w: 1, end_arrow_l: 1, inset: false, compound: 0, round: false }
+        Line { color: "#000000".into(), sc: None, width: 0.75, dash: 0, start_arrow: 0, end_arrow: 0, start_arrow_w: 1, start_arrow_l: 1, end_arrow_w: 1, end_arrow_l: 1, inset: false, compound: 0, round: false }
     }
 }
 
@@ -682,6 +731,9 @@ pub struct DropCap {
     pub italic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
@@ -728,6 +780,9 @@ pub struct Run {
     #[serde(skip_serializing_if = "is_false")]
     pub underline: bool,
     pub color: String,
+    /// The scheme colour it follows (0.3.83, see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
     /// 1 superscript, 2 subscript
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub script: u8,

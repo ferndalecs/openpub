@@ -37,6 +37,7 @@ const APP_JS: &str = include_str!("../../web/app.js");
 const PASTE_JS: &str = include_str!("../../web/paste.js");
 const DESIGNS_JS: &str = include_str!("../../web/designs.js");
 const PARTS_JS: &str = include_str!("../../web/parts.js");
+const SCHEMES_JS: &str = include_str!("../../web/schemes.js");
 const MERGE_JS: &str = include_str!("../../web/merge.js");
 const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
 const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
@@ -291,6 +292,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "paste.js" => respond(js, PASTE_JS.as_bytes().into(), false),
         "designs.js" => respond(js, DESIGNS_JS.as_bytes().into(), false),
         "parts.js" => respond(js, PARTS_JS.as_bytes().into(), false),
+        "schemes.js" => respond(js, SCHEMES_JS.as_bytes().into(), false),
         "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
         "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
         "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),

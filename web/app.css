@@ -197,6 +197,25 @@ kbd { font: inherit; color: var(--muted); }
 /* the ready-made parts: colours, a calendar's month, and pictures of the parts */
 #bar .pop.parts { width: 416px; max-width: calc(100vw - 16px); max-height: 74vh; overflow-y: auto; padding: 8px 10px 10px; }
 .pop.parts h3 { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 8px 2px 4px; }
+#bar .pop.schemes { width: 400px; max-width: calc(100vw - 16px); max-height: 74vh; overflow-y: auto; padding: 8px 10px 10px; }
+.pop.schemes h3 { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 8px 2px 4px; }
+.pop.schemes h3:first-child { margin-top: 0; }
+.schlist { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 6px; }
+#bar .pop.schemes .schlist button { height: auto; min-width: 0; min-height: 30px; padding: 4px 6px; justify-content: flex-start; align-items: center; gap: 8px; border: 1px solid transparent; font-size: 12.5px; }
+#bar .pop.schemes .schlist button:hover, #bar .pop.schemes .schlist button:focus-visible { background: var(--accent-soft); border-color: var(--accent); }
+#bar .pop.schemes .schlist button[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.chips { display: inline-flex; flex: none; border: 1px solid rgba(0,0,0,.25); border-radius: 3px; overflow: hidden; }
+.chips i { width: 14px; height: 18px; }
+#fontschpop .schlist button { flex-direction: column; align-items: flex-start; gap: 0; }
+#fontschpop .schlist .fh { font-size: 17px; line-height: 1.25; white-space: nowrap; max-width: 100%; overflow: hidden; }
+#fontschpop .schlist .fb { font-size: 12.5px; line-height: 1.3; font-weight: 400; color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; }
+#bar .pop.schemes .schall { margin-top: 8px; border-top: 1px solid var(--bar-line); padding: 8px 2px 2px; white-space: normal; cursor: pointer; }
+#bar .pop.schemes .schall input { width: auto; height: auto; margin: 0; flex: none; }
+.schown { display: flex; align-items: flex-end; gap: 8px; padding: 0 2px; flex-wrap: wrap; }
+.schown label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); }
+#bar .schown input[type=color] { width: 46px; height: 28px; margin: 0; padding: 2px; }
+#bar .schown select { width: 180px; }
+#bar .pop.schemes .schown button { width: auto; justify-content: center; }
 .partcolors { display: flex; gap: 5px; padding: 2px; }
 #bar .pop.parts .partcolors button { width: 24px; height: 24px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.3); }
 #bar .pop.parts .partcolors button[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 2px; }

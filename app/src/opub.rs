@@ -307,6 +307,25 @@ mod tests {
     }
 
     #[test]
+    fn schemes_are_kept() {
+        use openpub_core::model::{Fill, FontScheme, Scheme};
+        let path = std::env::temp_dir().join(format!("opub-scheme-{}.opub", std::process::id()));
+        let mut doc = doc_with_wordart(136);
+        doc.scheme = Some(Scheme { name: "Forest".into(), colors: vec!["#2d5a27".into(); 8] });
+        doc.font_scheme = Some(FontScheme { name: "Office".into(), heading: "Cambria".into(), body: "Calibri".into() });
+        doc.pages[0].shapes[0].fill = Some(Fill { color: "#2d5a27".into(), sc: Some("1,2+153".into()), ..Default::default() });
+        doc.pages[0].background_sc = Some("1y840".into());
+        write(&doc, &path).unwrap();
+        let back = read(&path).unwrap();
+        // (an older OpenPub that drops them shows the same page: no newer format, no warning)
+        assert_eq!((back.format, back.newer), (1, None));
+        assert_eq!((back.scheme, back.font_scheme), (doc.scheme, doc.font_scheme));
+        assert_eq!(back.pages[0].shapes[0].fill.as_ref().unwrap().sc.as_deref(), Some("1,2+153"));
+        assert_eq!(back.pages[0].background_sc.as_deref(), Some("1y840"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn newer_format_is_noticed() {
         let dir = std::env::temp_dir().join(format!("opub-newer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

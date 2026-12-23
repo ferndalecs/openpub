@@ -171,7 +171,7 @@
   }
   /**
    * A part for a page: { shapes, page: placed where it is }. `pg`: the page's { W, H, left, top,
-   * right, bottom }; `o`: { color: which of COLORS, month, year, sunday, cy }. The parts are drawn for a page of
+   * right, bottom }; `o`: { color: which of COLORS (or `palette`, one like them), month, year, sunday, cy }. The parts are drawn for a page of
    * about A4, and made bigger or smaller for a poster or a card.
    */
   function build(id, pg, o) {
@@ -180,7 +180,7 @@
     let z = Math.max(0.3, Math.min(4, Math.min(pg.W, pg.H) / 595));
     if (z > 0.8 && z < 1.25) z = 1;
     const cw = Math.max(120, (pg.W - pg.left - pg.right) / z), ch = Math.max(120, (pg.H - pg.top - pg.bottom) / z);
-    const shapes = part.make(D.kit(pg.W / z, pg.H / z), COLORS[o.color] || COLORS[0], { ...o, W: pg.W / z, H: pg.H / z, cw, ch });
+    const shapes = part.make(D.kit(pg.W / z, pg.H / z), o.palette || COLORS[o.color] || COLORS[0], { ...o, W: pg.W / z, H: pg.H / z, cw, ch });
     return { part, shapes: scale(shapes, z), page: part.on === 'page', foot: part.on === 'foot', wrap: part.wrap };
   }
   window.OpenPubParts = { MENUS, COLORS, EN, CY, build, find, each, weeks, fixed: new Set(FIXED) };

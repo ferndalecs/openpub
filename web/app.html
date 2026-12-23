@@ -50,6 +50,8 @@
     <symbol id="i-crop" viewBox="0 0 16 16"><path d="M4 1v11h11M1 4h11v11"/></symbol>
     <symbol id="i-nocrop" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="1" stroke-dasharray="2 1.6"/><path d="M5 5l6 6M11 5l-6 6"/></symbol>
     <symbol id="i-pic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><circle cx="5.5" cy="6" r="1.3"/><path d="M2 12l4-4 3 3 2-2 3.5 3.5"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 16 16"><path d="M8 1.8a6.2 6.2 0 1 0 0 12.4c1.5 0 1.6-1.1 1-1.9-.7-1 0-2.1 1.2-2.1h1.6c1.4 0 2.4-1 2.4-2.4C14.2 4.3 11.4 1.8 8 1.800z"/><circle cx="4.7" cy="8" r=".9" fill="currentColor"/><circle cx="6.6" cy="4.9" r=".9" fill="currentColor"/><circle cx="10" cy="4.9" r=".9" fill="currentColor"/></symbol>
+    <symbol id="i-fonts" viewBox="0 0 16 16"><path d="M1.5 13 5.5 3l4 10M3 9.500h5"/><circle cx="12" cy="10.8" r="2.2"/><path d="M14.2 8.400V13"/></symbol>
     <symbol id="i-parts" viewBox="0 0 16 16"><path d="M2 2.5h12v3H2zM2 8h5v5.5H2zM9.5 8.5H14M9.5 11H14M9.5 13.5H14"/></symbol>
     <symbol id="i-burst" viewBox="0 0 16 16"><path d="M8 1.5l1.6 2.6 2.9-1-.4 3 2.7 1.4-2.4 1.9 1 2.9-3-.2L8 14.5l-1.7-2.4-3 .2 1-2.9L1.9 7.5l2.7-1.4-.4-3 2.9 1z"/></symbol>
     <symbol id="i-doc" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M5.5 7.5h5M5.5 9.75h5M5.5 12h3"/></symbol>
@@ -449,6 +451,17 @@
         </div>
         <div class="gl">Background</div>
       </div>
+      <div class="grp" role="group" aria-label="Schemes">
+        <div class="gb col">
+          <div class="menu"><button id="colschbtn" class="ib" title="Colour schemes: change the colours of the whole publication together" aria-haspopup="true" aria-expanded="false" aria-controls="colschpop"><svg class="i"><use href="#i-palette"/></svg>Colours ▾</button>
+            <div class="pop schemes" id="colschpop" hidden role="group" aria-label="Colour schemes"></div>
+          </div>
+          <div class="menu"><button id="fontschbtn" class="ib" title="Font schemes: change the fonts of the whole publication together" aria-haspopup="true" aria-expanded="false" aria-controls="fontschpop"><svg class="i"><use href="#i-fonts"/></svg>Fonts ▾</button>
+            <div class="pop schemes" id="fontschpop" hidden role="group" aria-label="Font schemes"></div>
+          </div>
+        </div>
+        <div class="gl">Schemes</div>
+      </div>
       <div class="grp" role="group" aria-label="Page border">
         <div class="gb"><button id="pgborder" class="big" title="Add a line around this page, inside its edge (an ordinary rectangle you can restyle or delete)"><svg class="i"><use href="#i-border"/></svg>Page border</button></div>
         <div class="gl">Border</div>
@@ -493,13 +506,14 @@
         <div class="gl">Margins and guides</div>
       </div>
       <div class="grp" role="group" aria-label="Master page">
-        <div class="gb"><button id="mastersbtn" class="big" aria-haspopup="true" aria-expanded="false" title="Choose which master page this page uses, or make another"><svg class="i"><use href="#i-pagedup"/></svg>Master pages ▾</button>
+        <div class="gb col"><div class="menu"><button id="mastersbtn" class="ib" aria-haspopup="true" aria-expanded="false" title="Choose which master page this page uses, or make another"><svg class="i"><use href="#i-pagedup"/></svg>Master pages ▾</button>
           <div class="pop right" id="masterpop" hidden>
             <div id="masterlist" role="group" aria-label="Master page for this page"></div>
             <button id="masterall" class="sep" title="Every page uses the master page this one does">Use this one for all pages</button>
             <button id="masterfirst" role="menuitemcheckbox" aria-checked="false" title="Page 1 gets a master page of its own, so that it can have another header and footer, or none">Different first page</button>
             <button id="masternew" title="A blank master page for this page">New master page</button>
-          </div><button id="mastermode" class="big tog" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Edit master page</button></div>
+          </div></div>
+          <button id="mastermode" class="tog ib" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Edit master page</button></div>
         <div class="gl">Master page</div>
       </div>
     </div>
@@ -1152,6 +1166,7 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Change all the colours or fonts together</h3><p><b>Page</b> &gt; <b>Colours</b>: choose a set of colours and the whole publication changes to match. <b>Your own colours</b> takes four, such as your school's. <b>Page</b> &gt; <b>Fonts</b>: one font for headings and one for the rest. Black, white, greys and pictures stay as they are, and Undo puts everything back.</p></div>
         <div><h3>Headings, calendars, borders and coupons, ready made</h3><p><b>Insert</b> &gt; <b>Page parts</b>, <b>Calendar</b>, <b>Borders</b> or <b>Adverts</b>: choose a colour, then click a picture to put that part on the page. Click the words to change them. For a calendar, choose the month, the year, the first day of the week, and English or Welsh first; it comes as a table, so you can type in its days.</p></div>
         <div><h3>Use the text of a Word document</h3><p><b>Insert</b> &gt; <b>Word file</b>, then choose the document. The text goes where the cursor is, into the selected text box, or into a new one, with its fonts, colours, headings and lists. If there is more than fits, OpenPub offers to add pages. Pictures don't come with it: copy them in Word and paste them on the page.</p></div>
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
@@ -1287,6 +1302,7 @@
 <script src="paste.js"></script>
 <script src="designs.js"></script>
 <script src="parts.js"></script>
+<script src="schemes.js"></script>
 <script src="merge.js"></script>
 <script src="wordfile.js"></script>
 <script src="keytips.js"></script>

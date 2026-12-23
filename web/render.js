@@ -376,7 +376,7 @@
   // (a web or e-mail address - or "page:<id>", another page of the publication: 0.3.64)
   const runLink = (run) => (typeof run.link === 'string' && (/^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) || /^page:\d{1,9}$/.test(run.link)) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
-    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
+    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, sc: run.sc || '', highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
   }
   function paraKey(p) {
     const o = Object.assign({}, p);

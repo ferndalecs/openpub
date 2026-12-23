@@ -487,6 +487,28 @@ fn resolve_color(c: u32, palette: &[[u8; 3]]) -> Option<[u8; 3]> {
     Some([(c & 0xff) as u8, ((c >> 8) & 0xff) as u8, ((c >> 16) & 0xff) as u8])
 }
 
+/// The scheme colour an Office colour reference names, if it does (`Run::sc` and the like).
+fn scheme_slot(c: u32) -> Option<String> {
+    (c != 0xffff_ffff && (c >> 24) & 0x08 != 0 && c & 0xff < 8).then(|| (c & 0xff).to_string())
+}
+
+/// The same for a colour that may be a scheme colour made lighter or darker: Publisher writes the
+/// colour it comes to, and beside it the scheme colour and the change (0x10PP02F4: lighter,
+/// 0x10PP01F4: darker; PP 255 for no change - Worksheet_7's half-strength link blue is 0x108001F4).
+fn scheme_shade(c: Option<u32>, base: Option<u32>, change: Option<u32>) -> Option<String> {
+    if let Some(slot) = c.and_then(scheme_slot) {
+        return Some(slot);
+    }
+    c.filter(|c| c >> 24 == 0)?;
+    let (slot, m) = (scheme_slot(base?)?, change?);
+    let by = 255 - ((m >> 16) & 0xff);
+    match (m >> 24, (m >> 8) & 0xff) {
+        (0x10, 1) => Some(format!("{slot}-{by}")),
+        (0x10, 2) => Some(format!("{slot}+{by}")),
+        _ => None,
+    }
+}
+
 struct TextCtx<'a> {
     q: &'a QuillData,
     palette: &'a [[u8; 3]],
@@ -500,6 +522,12 @@ impl TextCtx<'_> {
     fn color(&self, idx: Option<u32>) -> String {
         let c = idx.and_then(|i| self.q.colors.get(i as usize)).and_then(|c| resolve_color(*c, self.palette)).unwrap_or([0, 0, 0]);
         hex_color(c)
+    }
+
+    fn slot(&self, idx: Option<u32>) -> Option<String> {
+        let i = idx? as usize;
+        let m = self.q.color_mods.get(i).copied().flatten();
+        scheme_shade(self.q.colors.get(i).copied(), m.map(|m| m.0), m.map(|m| m.1))
     }
 
     /// The publication's named styles worth listing (0.3.78): those some text is in, and those
@@ -523,6 +551,7 @@ impl TextCtx<'_> {
                     bold: Some(r.bold.unwrap_or(false)),
                     italic: Some(r.italic.unwrap_or(false)),
                     color: Some(self.color(r.color)),
+                    sc: self.slot(r.color),
                     align: Some(para.align),
                     after: Some(para.after.clamp(0.0, 1600.0)),
                 },
@@ -594,6 +623,7 @@ impl TextCtx<'_> {
                     italic: rp.italic.unwrap_or(false),
                     underline: rp.underline.unwrap_or(false),
                     color: self.color(rp.color),
+                    sc: self.slot(rp.color),
                     script: rp.script.unwrap_or(0),
                     strike: rp.strike.unwrap_or(false),
                     effect: rp.effect.unwrap_or(0),
@@ -622,7 +652,11 @@ impl TextCtx<'_> {
                     a.inline.is_none() && b.inline.is_none() && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.scale == b.scale && a.field == b.field && a.link == b.link && a.underline_style == b.underline_style
                 };
                 match para.runs.last_mut() {
-                    Some(last) if !run.text.is_empty() && same_format(last, &run) => last.text.push_str(&run.text),
+                    // (words of one colour, only some of them marked as following the scheme, stay together)
+                    Some(last) if !run.text.is_empty() && same_format(last, &run) => {
+                        last.text.push_str(&run.text);
+                        last.sc = last.sc.take().or(run.sc);
+                    }
                     Some(_) if run.text.is_empty() => {}
                     _ => para.runs.push(run),
                 }
@@ -703,6 +737,7 @@ fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
             bold: (d.bold || d.font.is_some()).then_some(d.bold),
             italic: (d.italic || d.font.is_some()).then_some(d.italic),
             color: d.color.filter(|c| *c != 0).map(|c| cx.color(Some(c))),
+            sc: d.color.filter(|c| *c != 0).and_then(|c| cx.slot(Some(c))),
         }),
         tabs: p.tabs.iter().map(tab).collect(),
         runs: Vec::new(),
@@ -893,7 +928,12 @@ impl<'a> Conv<'a> {
             Some(v) => self.color(*v)?,
             None => "#ffffff".into(),
         };
+        let slot = |v: Option<&u32>| v.and_then(|v| scheme_slot(*v)).unwrap_or_default();
         let mut f = Fill { color, opacity, ..Default::default() };
+        // the scheme's colours in it, in the order of `Fill::sc`
+        let prop = |id: u16| s.props.get(&id).copied();
+        let mut slots = vec![scheme_shade(prop(0x181), prop(0x19e), prop(0x1a0)).unwrap_or_default()];
+        let back_slot = scheme_shade(prop(0x183), prop(0x1a2), prop(0x1a4)).unwrap_or_default();
         if (4..=7).contains(&fill_type) {
             let back = s.props.get(&0x183).and_then(|v| self.color(*v)).unwrap_or_else(|| "#ffffff".into());
             f.angle = s.props.get(&0x18b).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0);
@@ -906,17 +946,30 @@ impl<'a> Conv<'a> {
                 .filter(|(cb, _)| *cb == 8)
                 .map(|(_, raw)| {
                     raw.chunks_exact(8)
-                        .filter_map(|c| Some((self.color(u32::from_le_bytes([c[0], c[1], c[2], c[3]]))?, (i32::from_le_bytes([c[4], c[5], c[6], c[7]]) as f64 / 65536.0).clamp(0.0, 1.0))))
+                        .filter_map(|c| {
+                            let v = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                            let pos = i32::from_le_bytes([c[4], c[5], c[6], c[7]]) as f64 / 65536.0;
+                            Some((format!("{} {}", self.color(v)?, slot(Some(&v))), pos.clamp(0.0, 1.0)))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
             if stops.len() < 2 {
-                stops = vec![(f.color.clone(), 0.0), (back, 1.0)];
+                stops = vec![(format!("{} {}", f.color, slots[0]), 0.0), (format!("{back} {back_slot}"), 1.0)];
             }
             // "focus" (percent) is where the fill colour sits: 0 at the start, 100 at the end
             // (the other way round), 50 in the middle with the second colour at both ends
             let focus = s.props.get(&0x18c).map(|v| ((*v as i32).abs() as f64 / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
             stops = focus_stops(&stops, focus);
+            // (each colour was carried with its scheme colour, if any, after a space)
+            let marks: Vec<String> = stops.iter().map(|(c, _)| c.split_once(' ').map_or("", |x| x.1).to_string()).collect();
+            for (c, _) in &mut stops {
+                c.truncate(c.find(' ').unwrap_or(c.len()));
+            }
+            slots = vec![marks[0].clone(), marks[marks.len() - 1].clone(), String::new()];
+            if stops.len() > 2 {
+                slots.extend(marks);
+            }
             // from the middle out (the "from centre" and "from shape" styles)
             f.radial = fill_type == 5 || fill_type == 6;
             f.color = stops[0].0.clone();
@@ -936,7 +989,11 @@ impl<'a> Conv<'a> {
             if let Some(bits) = s.props.get(&0x186).copied().and_then(|p| self.pattern_bits(p)) {
                 f.pattern = Some(bits);
                 f.back = Some(s.props.get(&0x183).and_then(|v| self.color(*v)).unwrap_or_else(|| "#ffffff".into()));
+                slots.extend([String::new(), back_slot]);
             }
+        }
+        if slots.iter().any(|x| !x.is_empty()) {
+            f.sc = Some(slots.join(","));
         }
         Some(f)
     }
@@ -962,6 +1019,7 @@ impl<'a> Conv<'a> {
         let bools = get(0x3f, 0);
         Some(Line {
             color,
+            sc: scheme_shade(s.props.get(&base).copied(), s.props.get(&(base + 0x19)).copied(), s.props.get(&(base + 0x1b)).copied()),
             width,
             dash: get(0x0e, 0),
             start_arrow: get(0x10, 0),
@@ -996,6 +1054,7 @@ impl<'a> Conv<'a> {
         let origin = matrix.map(|_| [(fixed(0x210, 0.0) + 0.5).clamp(0.0, 1.0), (fixed(0x211, 0.0) + 0.5).clamp(0.0, 1.0)]);
         Some(Shadow {
             color,
+            sc: s.props.get(&0x201).and_then(|v| scheme_slot(*v)),
             opacity: s.props.get(&0x204).map(|v| (*v as f64 / 65536.0).clamp(0.0, 1.0)).unwrap_or(1.0),
             dx: s.props.get(&0x205).map(|v| emu(*v)).unwrap_or(2.0),
             dy: s.props.get(&0x206).map(|v| emu(*v)).unwrap_or(2.0),
@@ -1086,7 +1145,7 @@ impl<'a> Conv<'a> {
             light_face: b & 0x1_0000 == 0 || b & 0x1 != 0,
             metallic: b & 0x4_0000 != 0 && b & 0x4 != 0,
         };
-        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), view: Some(view) })
+        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), sc: s.props.get(&0x287).and_then(|v| scheme_slot(*v)), view: Some(view) })
     }
 
     fn rect_pt(&self, r: [f64; 4]) -> [f64; 4] {
@@ -1231,7 +1290,7 @@ impl<'a> Conv<'a> {
         if !filled || width <= 0.0 {
             return None;
         }
-        Some(Line { color, width, ..Default::default() })
+        Some(Line { color, sc: scheme_shade(Some(b.props.get(&0x181).copied().unwrap_or(0)), b.props.get(&0x19e).copied(), b.props.get(&0x1a0).copied()), width, ..Default::default() })
     }
 
     fn convert(&mut self, s: &EShape, group: Option<GroupMap>, from_master: bool, out: &mut Vec<Shape>) {
@@ -1560,6 +1619,9 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
             }
         }
     }
+    if info.palette.len() >= 8 {
+        doc.scheme = Some(Scheme { name: String::new(), colors: info.palette.iter().take(8).map(|c| hex_color(*c)).collect() });
+    }
     let mut stories = HashMap::new();
     if let Some(q) = &quill {
         for (k, (id, a, b)) in q.stories.iter().enumerate() {
@@ -1584,6 +1646,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
                 page.background_fill = Some(f);
             } else if !f.color.eq_ignore_ascii_case("#ffffff") {
                 page.background = Some(f.color);
+                page.background_sc = f.sc;
             }
         }
         let in_stack_order = |list: &[u32]| {

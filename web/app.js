@@ -721,7 +721,7 @@
 
   function snapshot(page) {
     // (with every page go the publication's text styles: changing a style changes pages and style)
-    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), masters: JSON.stringify(doc.masters || []), layout: JSON.stringify(doc.layout || null), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0 } : { page, json: JSON.stringify(doc.pages[page]) };
+    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), masters: JSON.stringify(doc.masters || []), layout: JSON.stringify(doc.layout || null), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0, schemes: JSON.stringify([doc.scheme || null, doc.font_scheme || null]) } : { page, json: JSON.stringify(doc.pages[page]) };
   }
   /** Call before changing a page (or, with no argument, the list of pages). */
   function pushUndo(page) {
@@ -759,6 +759,11 @@
       if (e.noFirst) doc.hide_first_number = true; else delete doc.hide_first_number;
       if (e.masters) { const ms = JSON.parse(e.masters); if (ms.length) doc.masters = ms; else delete doc.masters; }
       if (e.layout) { const ly = JSON.parse(e.layout); if (ly) doc.layout = ly; else delete doc.layout; }
+      if (e.schemes) {
+        const [c, f] = JSON.parse(e.schemes);
+        if (c) doc.scheme = c; else delete doc.scheme;
+        if (f) doc.font_scheme = f; else delete doc.font_scheme;
+      }
       if (e.styles) { const st = JSON.parse(e.styles); if (Object.keys(st).length) doc.styles = st; else delete doc.styles; }
       renumberLabels();
       buildThumbs();
@@ -1908,11 +1913,13 @@
 
   const SYMBOL = /^(symbol|wingdings|wingdings 2|wingdings 3|webdings)$/i;
   const DEFAULT_RUN = { font: 'Calibri', size: 11, bold: false, italic: false, underline: false, color: '#000000', script: 0 };
+  /** The look of new text: in the publication's font scheme, if it has one. */
+  const newRun = (more) => Object.assign({}, DEFAULT_RUN, doc && doc.font_scheme && doc.font_scheme.body ? { font: doc.font_scheme.body } : {}, more);
   const DEFAULT_PARA = { align: 'left', left: 0, right: 0, first: 0, before: 0, after: 0, spacing: 1 };
 
   function newTextBody(text) {
     const lines = text == null ? [''] : text.split('\n');
-    return { margins: [2.88, 2.88, 2.88, 2.88], valign: 'top', columns: 1, column_gap: 0, story: 0, paras: lines.map((l) => Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: l }, DEFAULT_RUN, { size: 12 })] })) };
+    return { margins: [2.88, 2.88, 2.88, 2.88], valign: 'top', columns: 1, column_gap: 0, story: 0, paras: lines.map((l) => Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: l }, newRun({ size: 12 }))] })) };
   }
 
   function cleanRun(r) {
@@ -1929,6 +1936,7 @@
     if (r.kerning) o.kerning = r.kerning;
     if (r.field) o.field = r.field;
     if (r.lang) o.lang = r.lang;
+    if (r.sc) o.sc = r.sc;
     if (r.highlight) o.highlight = r.highlight;
     if (r.link) o.link = r.link;
     if (r.underline && r.underline_style) o.underline_style = r.underline_style;
@@ -3377,7 +3385,7 @@
   function newHeaderFooter(role) {
     const L = layoutOf(current);
     const body = newTextBody('');
-    body.paras = [Object.assign({}, DEFAULT_PARA, { tabs: hfTabs(), runs: [Object.assign({}, DEFAULT_RUN, { size: 10, text: '' })] })];
+    body.paras = [Object.assign({}, DEFAULT_PARA, { tabs: hfTabs(), runs: [newRun({ size: 10, text: '' })] })];
     return { kind: 'text', shape_type: 202, from_master: true, role, wrap: 'through', x: L.left, y: role === 'header' ? Math.max(0, L.top - HF_H) : Math.min(doc.height - L.bottom, doc.height - HF_H), w: doc.width - L.left - L.right, h: HF_H, text: body };
   }
   /** The header or footer on a page, if it has one. */
@@ -5094,6 +5102,15 @@
     if (doc) for (const p of doc.pages) { count(p.background); for (const s of p.shapes) walk(s); }
     return [...n.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]).slice(0, 10);
   }
+  /** The scheme's colours, each with its lighter and darker ones: colour -> what it is called.
+   * What is given one of these changes with the scheme. */
+  function schemeColours() {
+    const S = OpenPubSchemes, out = new Map(), colors = doc && doc.scheme && doc.scheme.colors;
+    if (!colors || colors.length < 8 || !colors.every(isHex)) return out;
+    const names = { '-64': ', darker', '': '', '+102': ', lighter', '+153': ', much lighter', '+204': ', very light' };
+    for (const i of S.ACCENTS) for (const shade of S.SHADES) { const c = S.compute(i + shade, colors); if (!out.has(c)) out.set(c, 'Scheme colour ' + i + names[shade]); }
+    return out;
+  }
   function addRecentColour(c) {
     if (!isHex(c)) return;
     c = c.toLowerCase();
@@ -5112,21 +5129,23 @@
     const p = $('swatchpop');
     p.textContent = '';
     swatchFor = input;
-    const group = (title, list) => {
+    const group = (title, list, names) => {
       if (!list.length) return;
       p.appendChild(mk('h4', '', title));
       const g = mk('div', 'sw');
       for (const c of list) {
         const b = document.createElement('button');
         b.style.background = c;
-        b.title = c;
-        b.setAttribute('aria-label', 'Colour ' + c);
+        b.title = names ? names.get(c) + ' (' + c + ')' : c;
+        b.setAttribute('aria-label', names ? names.get(c) : 'Colour ' + c);
         b.addEventListener('mousedown', (e) => e.preventDefault());
         b.addEventListener('click', () => chooseColour(input, c));
         g.appendChild(b);
       }
       p.appendChild(g);
     };
+    const own = schemeColours();
+    group('Colour scheme', [...own.keys()], own);
     group('Colours', SWATCHES);
     group('In this publication', docColours());
     group('Recently used', recentColours);
@@ -5864,6 +5883,7 @@
     const own = STYLES.find(([n]) => n === name);
     if (!own && !isOwnStyle(name)) return null;
     const o = own ? Object.assign({}, own[1]) : {};
+    if (own && doc && doc.font_scheme && doc.font_scheme.heading && doc.font_scheme.body) o.font = ['Title', 'Heading', 'Subheading'].includes(name) ? doc.font_scheme.heading : doc.font_scheme.body;
     const d = doc && doc.styles && typeof doc.styles === 'object' ? doc.styles[name] : null;
     if (d && typeof d === 'object') {
       if (typeof d.font === 'string' && d.font.trim() && d.font.length <= 64) o.font = d.font;
@@ -5969,6 +5989,144 @@
     syncToolbar();
     showNotes([`${name} updated: ${n} paragraph${n === 1 ? '' : 's'} in this publication now look${n === 1 ? 's' : ''} like this.`], 5000);
     return n;
+  }
+  // ---- colour and font schemes (0.3.83: web/schemes.js) -------------------------------------
+  /** Changes the publication's colours to a scheme's; with `all`, those that don't follow the
+   * scheme too. Returns how many changed. */
+  function setColours(scheme, all) {
+    if (!doc) return 0;
+    commitEdit();
+    pushUndo();
+    const n = OpenPubSchemes.recolour(doc, scheme, all);
+    for (let i = 0; i < doc.pages.length; i++) redraw(i);
+    drawObjects();
+    updateButtons();
+    syncToolbar();
+    showNotes([n ? `The colours are now ${scheme.name}. Undo puts the old ones back.`
+      : `The colour scheme is now ${scheme.name}, but nothing on the pages follows it yet.` + (all ? '' : ' To change the other colours too, tick "Change every colour" in the menu.')], 7000);
+    return n;
+  }
+  /** Changes the publication's fonts to a pair: one for headings, one for the rest. */
+  async function setFontScheme(pair) {
+    const d = doc;
+    if (!d) return 0;
+    commitEdit();
+    await meetFonts([pair.heading, pair.body]);
+    if (d !== doc) return 0;
+    commitEdit();
+    // (which boxes were too full already)
+    const full = () => {
+      const out = new Set();
+      doc.pages.forEach((pg, i) => { if (sheets[i] && !sheets[i].rendered) renderSheet(sheets[i], true); for (const s of leaves(pg.shapes)) if (s.text && overflowing(i, s)) out.add(s); });
+      return out;
+    };
+    const before = full();
+    pushUndo();
+    const n = OpenPubSchemes.setFonts(doc, pair);
+    for (let i = 0; i < doc.pages.length; i++) rerender(i);
+    if (sel) showSel();
+    syncToolbar();
+    const over = [...full()].filter((s) => !before.has(s)).length;
+    showNotes([`The fonts are now ${pair.heading}${pair.heading === pair.body ? '' : ' and ' + pair.body}. Undo puts the old ones back.`,
+      ...(over ? [`${over === 1 ? 'One text box is' : over + ' text boxes are'} now too full. File > Info > Check the publication finds and fixes ${over === 1 ? 'it' : 'them'}.`] : [])], over ? 12000 : 7000);
+    return n;
+  }
+  const chips = (colors) => { const c = mk('span', 'chips'); for (const i of OpenPubSchemes.ACCENTS) { const b = mk('i', ''); b.style.background = colors[i]; c.appendChild(b); } c.setAttribute('aria-hidden', 'true'); return c; };
+  /** The Colours menu: the schemes, whether to change every colour, and four colours of one's own. */
+  function fillColours() {
+    const S = OpenPubSchemes, pop = $('colschpop'), now = doc && doc.scheme && doc.scheme.colors && doc.scheme.colors.length >= 8 && doc.scheme.colors.every(isHex) ? doc.scheme : null;
+    pop.textContent = '';
+    if (!doc) return;
+    const same = (a) => !!now && S.ACCENTS.every((i) => a.colors[i] === now.colors[i].toLowerCase());
+    if (now && !S.LIST.some(same)) { const r = mk('h3', '', 'Now: '); r.append(chips(now.colors), ' ' + (now.name || "this publication's own colours")); r.classList.add('schnow'); pop.appendChild(r); }
+    pop.appendChild(mk('h3', '', 'Colour schemes'));
+    const list = mk('div', 'schlist');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', 'Colour schemes');
+    const all = mk('input', '');
+    all.type = 'checkbox';
+    all.id = 'schall';
+    // (a Publisher file whose colours follow its scheme changes as in Publisher; a design or a
+    // page made without one would hardly change at all)
+    all.checked = !S.following(doc);
+    for (const s of S.LIST) {
+      const b = mk('button', '');
+      b.dataset.scheme = s.name;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(same(s)));
+      b.append(chips(s.colors), s.name);
+      b.addEventListener('click', () => { closeMenus(); setColours(s, all.checked); });
+      list.appendChild(b);
+    }
+    pop.appendChild(list);
+    const l = mk('label', 'popfield schall');
+    l.title = 'Ticked: every colour changes, each staying as light or dark as it was. Not ticked: only what follows the colour scheme changes, as in Publisher. Black, white, greys and pictures stay as they are.';
+    l.append(all, 'Change every colour, not just those that follow the scheme');
+    pop.appendChild(l);
+    pop.appendChild(mk('h3', '', 'Your own colours'));
+    const row = mk('div', 'schown'), start = now || S.LIST[0];
+    ['Main', 'Second', 'Third', 'Fourth'].forEach((t, i) => {
+      const f = mk('label', '', t), c = mk('input', '');
+      c.type = 'color';
+      c.id = 'schown' + (i + 1);
+      c.value = start.colors[i + 1];
+      c.setAttribute('aria-label', t + ' colour');
+      f.appendChild(c);
+      row.appendChild(f);
+    });
+    const go = mk('button', 'primary', 'Use these');
+    go.id = 'schownuse';
+    go.title = "For example your school's colours";
+    go.addEventListener('click', () => {
+      const own = { name: 'your own', colors: S.LIST[0].colors.slice() };
+      S.ACCENTS.forEach((i) => { own.colors[i] = $('schown' + i).value.toLowerCase(); });
+      closeMenus();
+      setColours(own, all.checked);
+    });
+    row.appendChild(go);
+    pop.appendChild(row);
+  }
+  /** The Fonts menu: pairs this computer has, and a pair of one's own. */
+  function fillFontSchemes() {
+    const pop = $('fontschpop'), now = doc && doc.font_scheme;
+    pop.textContent = '';
+    if (!doc) return;
+    pop.appendChild(mk('h3', '', 'Font schemes: headings, then the rest'));
+    const list = mk('div', 'schlist');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', 'Font schemes');
+    for (const f of OpenPubSchemes.FONTS.filter((x) => fontInstalled(x.heading) && fontInstalled(x.body))) {
+      const b = mk('button', ''), h = mk('span', 'fh', f.heading), t = mk('span', 'fb', f.body);
+      h.style.fontFamily = fontCss(f.heading);
+      t.style.fontFamily = fontCss(f.body);
+      b.dataset.fonts = f.name;
+      b.title = `${f.heading} for headings, ${f.body} for the rest`;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-label', `${f.name}: ${f.heading} for headings, ${f.body} for the rest`);
+      b.setAttribute('aria-checked', String(!!now && now.heading === f.heading && now.body === f.body));
+      b.append(h, t);
+      b.addEventListener('click', () => { closeMenus(); setFontScheme(f); });
+      list.appendChild(b);
+    }
+    pop.appendChild(list);
+    pop.appendChild(mk('h3', '', 'Your own pair'));
+    const row = mk('div', 'schown'), start = now || { heading: 'Cambria', body: 'Calibri' };
+    for (const [id, t, v] of [['schfonth', 'Headings', start.heading], ['schfontb', 'The rest', start.body]]) {
+      const l = mk('label', '', t), s = mk('select', '');
+      s.id = id;
+      const fill = (names) => { s.textContent = ''; for (const n of [...new Set([v, ...names])].sort((a, b) => a.localeCompare(b))) { const o = mk('option', '', n); o.value = n; s.appendChild(o); } s.value = v; };
+      fill([]);
+      loadSystemFonts().then((names) => { if (s.isConnected && s.value === v) fill(names); });
+      l.appendChild(s);
+      row.appendChild(l);
+    }
+    const go = mk('button', 'primary', 'Use these');
+    go.id = 'schfontuse';
+    go.addEventListener('click', () => { const own = { name: 'your own', heading: $('schfonth').value, body: $('schfontb').value }; closeMenus(); setFontScheme(own); });
+    row.appendChild(go);
+    pop.appendChild(row);
+    const p = mk('p', 'note', 'Headings are text in a Title or Heading style, and text a good deal bigger than the rest. Symbols and WordArt keep their fonts.');
+    pop.appendChild(p);
   }
   /** The Styles menu: each style's name in its look, the current paragraph's style marked. */
   function fillStyles() {
@@ -6207,7 +6365,7 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
@@ -7009,7 +7167,7 @@
     const cells = [];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        cells.push({ r0: r, r1: r, c0: c, c1: c, margins: [5.4, 2.88, 5.4, 2.88], valign: 'top', borders: [line(), line(), line(), line()], paras: [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: '' }, DEFAULT_RUN, { size: 12 })] })] });
+        cells.push({ r0: r, r1: r, c0: c, c1: c, margins: [5.4, 2.88, 5.4, 2.88], valign: 'top', borders: [line(), line(), line(), line()], paras: [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: '' }, newRun({ size: 12 }))] })] });
       }
     }
     const p = visibleSpot(w, rows * rh);
@@ -7122,15 +7280,41 @@
   // ---- ready-made parts (parts.js) ----------------------------------------------------------------
 
   /** The choices in the menus, kept until OpenPub is closed. */
-  const partOpts = { color: 0, month: null, year: null, sunday: false, cy: false };
+  // (color: which of the parts' own colours; 'scheme': the publication's; null: the publication's if it has any)
+  const partOpts = { color: null, month: null, year: null, sunday: false, cy: false };
   const partDate = () => { const t = new Date(); return { month: partOpts.month == null ? t.getMonth() : partOpts.month, year: partOpts.year == null ? t.getFullYear() : partOpts.year }; };
   /** Puts a ready-made part on the page: one group (or one shape), where the user is looking. */
+  /** The publication's scheme as a set of colours for the parts: { d: dark enough for white words,
+   * m, p: pale, refs: colour -> its mark }; null without one. */
+  function schemePart() {
+    const S = OpenPubSchemes, colors = doc && doc.scheme && doc.scheme.colors;
+    if (!colors || colors.length < 8 || !colors.every(isHex)) return null;
+    const use = S.ACCENTS.filter((i) => S.lum(colors[i]) < 0.8);
+    if (!use.length) return null;
+    const cap = (i, most) => (S.lum(colors[i]) > most ? i + 'y' + Math.round(most * 1000) : String(i));
+    const d = cap(use[0], 0.17), m = cap(use[1] || use[0], 0.3), p = use[0] + 'y840', at = (r) => S.compute(r, colors);
+    return { name: 'The colours of this publication', d: at(d), m: at(m), p: at(p), refs: new Map([[at(p), p], [at(m), m], [at(d), d]]) };
+  }
+  /** What the parts are made with now: partOpts, the date, and the scheme if that is the choice. */
+  function partLook() {
+    const o = Object.assign({}, partOpts, partDate()), mine = partOpts.color == null || partOpts.color === 'scheme' ? schemePart() : null;
+    if (mine) o.palette = mine;
+    o.color = mine ? 'scheme' : +partOpts.color || 0;
+    return o;
+  }
+  /** Marks what follows the scheme in a part just made, and gives it the scheme's fonts. */
+  function dressPart(shapes, look) {
+    if (look.palette) OpenPubSchemes.eachIn(shapes, 1, (c, ref) => (!ref && look.palette.refs.has(c) ? { color: c, ref: look.palette.refs.get(c) } : null));
+    const f = doc && doc.font_scheme;
+    if (f && f.heading && f.body) for (const s of leaves(shapes)) for (const o of owners(s)) for (const p of o.paras) for (const r of p.runs) r.font = r.font === 'Georgia' ? f.heading : r.font === 'Calibri' ? f.body : r.font;
+  }
   function insertPart(id) {
     if (!doc) return null;
     commitEdit();
     const L = layoutOf(current);
-    const made = OpenPubParts.build(id, { W: doc.width, H: doc.height, left: L.left, top: L.top, right: L.right, bottom: L.bottom }, Object.assign({}, partOpts, partDate()));
+    const look = partLook(), made = OpenPubParts.build(id, { W: doc.width, H: doc.height, left: L.left, top: L.top, right: L.right, bottom: L.bottom }, look);
     if (!made) return null;
+    dressPart(made.shapes, look);
     for (const s of made.shapes) s.seq = nextSeq++;
     const u = union(made.shapes.map(aabb));
     const part = made.shapes.length === 1 ? made.shapes[0] : { kind: 'group', shape_type: 0, x: u.x, y: u.y, w: u.w, h: u.h, children: made.shapes };
@@ -7160,13 +7344,14 @@
     const colors = mk('div', 'partcolors');
     colors.setAttribute('role', 'radiogroup');
     colors.setAttribute('aria-label', 'Colour');
-    P.COLORS.forEach((c, i) => {
+    const look = partLook(), mine = schemePart();
+    [...(mine ? [['scheme', mine]] : []), ...P.COLORS.entries()].forEach(([i, c]) => {
       const b = mk('button', '');
       b.title = c.name;
       b.dataset.color = i;
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-label', c.name);
-      b.setAttribute('aria-checked', String(i === partOpts.color));
+      b.setAttribute('aria-checked', String(i === look.color));
       b.style.background = `linear-gradient(135deg, ${c.d} 50%, ${c.m} 50%)`;
       b.addEventListener('click', (e) => { e.stopPropagation(); partOpts.color = i; again(`[data-color="${i}"]`); });
       colors.appendChild(b);
@@ -7204,7 +7389,7 @@
         b.append(pic, mk('span', '', part.name));
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); insertPart(part.id); });
         cells.appendChild(b);
-        try { partPicture(pic, part, kind, Object.assign({}, partOpts, when)); } catch (e) { /* (its name alone) */ }
+        try { partPicture(pic, part, kind, look); } catch (e) { /* (its name alone) */ }
       }
       pop.appendChild(cells);
     }
@@ -7214,6 +7399,7 @@
     // (bars and headings as on a narrow page, or they would be too thin to make out)
     const side = kind === 'page' || (kind === 'border' && part.on !== 'page') ? 150 : 36, W = 595, H = 842;
     const { shapes, page } = OpenPubParts.build(part.id, { W, H, left: side, right: side, top: 36, bottom: 36 }, opts);
+    dressPart(shapes, opts);
     shapes.forEach((s, i) => { s.seq = 1000000 + i; });
     const u = page ? { x: 0, y: 0, w: W, h: H } : union(shapes.map(aabb)), pad = page ? 0 : 3;
     for (const s of shapes) shift(s, pad - u.x, pad - u.y);
@@ -9459,6 +9645,8 @@
   for (const b of document.querySelectorAll('#pnpop [data-pf]')) b.addEventListener('click', (e) => { e.stopPropagation(); setNumberStyle({ format: b.dataset.pf }); fillPageNumbers(); });
   onChange('pnstart', (v) => { if (!setNumberStyle({ start: parseFloat(v) })) fillPageNumbers(); });
   $('dtbtn').addEventListener('click', fillDates, true);
+  $('colschbtn').addEventListener('click', () => { if ($('colschpop').hidden) fillColours(); }, true);
+  $('fontschbtn').addEventListener('click', () => { if ($('fontschpop').hidden) fillFontSchemes(); }, true);
   for (const [id, kind] of [['partsbtn', 'page'], ['calbtn', 'calendar'], ['borderbtn', 'border'], ['advbtn', 'advert']]) {
     // (the one menu opens under whichever button was clicked)
     $(id).addEventListener('click', () => { if ($('partpop').hidden || $('partpop').dataset.kind !== kind) fillParts(kind); }, true);
@@ -9733,7 +9921,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -10012,7 +10200,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

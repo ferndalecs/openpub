@@ -61,6 +61,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'keytest', 120),
   @('samples\Worksheet_8.pub', 'designtest', 150),
   @('samples\Worksheet_8.pub', 'partstest', 120),
+  @('samples\Worksheet_8.pub', 'schemetest', 150),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)

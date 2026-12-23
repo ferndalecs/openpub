@@ -211,6 +211,11 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Colour and font schemes** (0.3.83), as in Publisher: Page > *Colours* gives the whole publication
+    one of 16 sets of colours, or four of your own (a school's colours), and Page > *Fonts* a pair of fonts,
+    one for headings and one for the rest. What follows a Publisher file's own scheme is read from
+    the file and changes as it does in Publisher; other colours can change too, each staying as light
+    or dark as it was. The colour boxes, page parts and new text use the publication's scheme.
   * **Ready-made parts** (0.3.82), like Publisher's Building Blocks: Insert > *Page parts* (headings,
     quotations, sidebars, lists), *Calendar*, *Borders* (round the page, bars, accents) and *Adverts*
     (starbursts, coupons, tear-off strips, reply slips), each shown as a picture, in eight colours.
