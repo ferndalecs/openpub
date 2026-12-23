@@ -748,6 +748,8 @@
     const now = snapshot(e.all ? null : e.page);
     if (here && !e.all && here.page === e.page) now.edit = here;
     to.push(now);
+    // (what was selected stays selected, if it is still there: its tab doesn't go from the ribbon)
+    const kept = sel ? { page: sel.page, seqs: sel.shapes.map((s) => s.seq) } : null;
     sel = null;
     textSel = null;
     cellSel = null;
@@ -776,9 +778,15 @@
       goToIfHidden(e.page);
     }
     hideSel();
+    const again = kept && kept.seqs[0] != null && doc.pages[kept.page] ? doc.pages[kept.page].shapes.filter((s) => kept.seqs.includes(s.seq) && inMode(s)) : [];
+    if (again.length && again.length === kept.seqs.length) {
+      sel = { page: kept.page, shape: again[again.length - 1], shapes: again };
+      showSel();
+    }
     setDirty(true);
     updateButtons();
     syncToolbar();
+    updateSelInfo();
     // a step of typing, undone or redone while typing: the cursor goes back to where it was
     if (here && e.edit && !e.all && !masterMode) resumeEdit(e.edit);
   }
@@ -1565,9 +1573,13 @@
       capture(e);
       return;
     }
-    let collapse = false, typeAt = null;
+    let collapse = false, typeAt = null, off = null;
     if (add) {
-      if (sel && sel.page === page) select(page, shape, 'toggle'); else select(page, shape);
+      // (Ctrl on something selected: a click takes it out of the selection, a drag makes a copy)
+      if (ctrl && !e.shiftKey && sel && sel.page === page && sel.shapes.includes(shape)) {
+        off = shape;
+        if (editing) commitEdit();
+      } else if (sel && sel.page === page) select(page, shape, 'toggle'); else select(page, shape);
       if (!sel || !sel.shapes.includes(shape)) return;
     } else if (sel && sel.page === page && sel.shapes.includes(shape)) {
       // a click (not a drag) on a text box that is already selected types in it, where clicked
@@ -1584,7 +1596,7 @@
       const f = td && td.querySelector('.op-flow');
       if (f) typeAt = { at: flowsOf(page, shape).indexOf(f) };
     }
-    drag = { kind: 'move', page, shape, collapse, typeAt, ask, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
+    drag = { kind: 'move', page, shape, collapse, typeAt, ask, off, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
     capture(e);
   });
 
@@ -1651,6 +1663,7 @@
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
       if (lockedSel(d.told)) { d.told = true; return; }
       d.moved = true;
+      document.body.classList.toggle('copying', e.ctrlKey || e.metaKey);
       let mx = dx, my = dy, gx = null, gy = null;
       if (!e.altKey && sel) {
         if (!d.u0) { d.u0 = union(sel.shapes.map(aabb)); d.targets = snapTargets(d.page, sel.shapes); }
@@ -1682,8 +1695,9 @@
       } else {
         const min = sh.kind === 'line' ? 0 : 6;
         let w = o.w - dd[0] + dd[2], ht = o.h - dd[1] + dd[3];
-        // Shift on a corner keeps the proportions
-        if (e.shiftKey && h.length === 2 && o.w > 0 && o.h > 0) {
+        // Shift on a corner keeps the proportions; a picture's corner always does, as in Publisher
+        d.keep = h.length === 2 && o.w > 0 && o.h > 0 && (e.shiftKey || (sh.kind === 'picture' && sh.image != null));
+        if (d.keep) {
           const f = Math.max(w / o.w, ht / o.h);
           w = o.w * f;
           ht = o.h * f;
@@ -1702,6 +1716,11 @@
         else if (h.includes('e')) { const s = snap1([n.x + n.w], t.xs, tol); if (s && n.w + s.d >= 6) { n.w += s.d; gx = s.at; } }
         if (h.includes('n')) { const s = snap1([n.y], t.ys, tol); if (s && n.h - s.d >= 6) { n.y += s.d; n.h -= s.d; gy = s.at; } }
         else if (h.includes('s')) { const s = snap1([n.y + n.h], t.ys, tol); if (s && n.h + s.d >= 6) { n.h += s.d; gy = s.at; } }
+        if (d.keep && (gx != null || gy != null)) {
+          // (one side at a guide: the other follows it)
+          if (gx != null) { const b = n.y + n.h; n.h = n.w * o.h / o.w; if (h.includes('n')) n.y = b - n.h; gy = null; }
+          else { const r = n.x + n.w; n.w = n.h * o.w / o.h; if (h.includes('w')) n.x = r - n.w; }
+        }
         if (sheets[sel.page]) showGuides(sheets[sel.page].el, gx, gy);
       }
       const box = selBoxes[0];
@@ -1786,11 +1805,24 @@
     }
   });
 
-  function endDrag() {
+  /** Esc in the middle of a drag: everything stays as it was. */
+  function cancelDrag() {
+    const d = drag;
+    drag = null;
+    clearGuides();
+    document.body.classList.remove('copying');
+    for (const x of [d.box, d.guide]) if (x && x.remove) x.remove();
+    if (d.kind === 'draw') cancelTool();
+    else if (d.kind !== 'band') { rerender(d.page != null ? d.page : sel ? sel.page : current); showSel(); }
+    updateSelInfo();
+    syncToolbar();
+  }
+  function endDrag(e) {
     const d = drag;
     drag = null;
     if (!d) return;
     clearGuides();
+    document.body.classList.remove('copying');
     if (d.kind === 'draw') {
       if (d.box) d.box.remove();
       if (!tool) return;
@@ -1828,7 +1860,11 @@
       if (editCell(page, d.shape, d.click, { clientX: d.x0, clientY: d.y0 })) return;
     }
     if (d.kind === 'move') {
-      if (d.moved) {
+      if (d.moved && e && e.type === 'pointerup' && (e.ctrlKey || e.metaKey) && !d.nocopy) {
+        // Ctrl held when the button comes up: a copy goes there, as in Publisher
+        rerender(page);
+        duplicate([d.dx, d.dy]);
+      } else if (d.moved) {
         pushUndo(page);
         for (const sh of sel.shapes) {
           shift(sh, d.dx, d.dy);
@@ -1836,6 +1872,7 @@
         }
         rerender(page);
       } else if (d.ask) { if (sel.shapes.length > 1) select(page, d.shape); pickPicture(page, d.ask); }
+      else if (d.off) select(page, d.off, 'toggle');
       else if (d.collapse) select(page, d.shape);
       else if (d.typeAt && sel && sel.page === page && single() === d.shape) {
         editAt(page, d.shape, d.typeAt.at, { clientX: d.x0, clientY: d.y0 });
@@ -2351,7 +2388,10 @@
     captureSelection();
     // toolbar fields take the focus; the selection is remembered so formatting can apply to it
     setTimeout(() => {
-      if (editing && document.activeElement !== editing.flow) commitEdit();
+      if (!editing || document.activeElement === editing.flow) return;
+      const a = document.activeElement, there = a && a.closest && a.closest('#bar, #status');
+      commitEdit();
+      typingAway = there ? textSel : null;
     }, 0);
   }
   const ALIGN_KEYS = { l: 'left', e: 'center', r: 'right', j: 'justify' };
@@ -3179,13 +3219,35 @@
    */
   function format(change) {
     if (!doc) return;
-    let resume = null;
+    let resume = null, word = null;
+    const looks = !change.para && !('align' in change) && !change.wholeParas && !('lang' in change);
+    if (looks && textSel && !editing && typingAway === textSel && noRange(textSel)) {
+      if (pickLeft) { syncToolbar(); return; } // (the box was left by clicking somewhere else)
+      resumeTyping();
+    }
+    if (looks && editing) {
+      captureSelection();
+      if (textSel && noRange(textSel)) {
+        // only a cursor, nothing selected: as in Publisher, the word it is in takes the look, or
+        // else what is typed next does (0.3.87; before, the whole box did)
+        const para = readFlow(editing.flow, editing.owner.paras)[textSel.a.p], t = para ? paraText(para) : '', o = textSel.a.o;
+        const L = /[\p{L}\p{N}'\u2019]/u;
+        if (o > 0 && o < t.length && L.test(t[o - 1]) && L.test(t[o])) {
+          let a = o, b = o;
+          while (a > 0 && L.test(t[a - 1])) a--;
+          while (b < t.length && L.test(t[b])) b++;
+          word = [a, b];
+        } else if (!t) word = [0, 0]; // (an empty paragraph keeps the look)
+        else { nextLook(change); return; }
+      }
+    }
     if (editing) {
       captureSelection();
       resume = { page: editing.page, shape: editing.shape, owner: editing.owner, sel: textSel && { a: textSel.a, b: textSel.b } };
       commitEdit();
     }
     if (textSel) textSel.owner = liveOwner(textSel.page, textSel.shape, textSel.owner);
+    if (word && textSel) textSel = Object.assign({}, textSel, { a: { p: textSel.a.p, o: word[0] }, b: { p: textSel.a.p, o: word[1] } });
     const target = textSel || (sel && { page: sel.page });
     if (!target) return;
     const paraFn = change.para || ('align' in change ? (p) => { p.align = change.align; } : null);
@@ -3199,7 +3261,7 @@
     const apply = (r) => {
       for (const key of runKeys) r[key] = change[key] === 'toggle' ? !toggleState[key] : typeof change[key] === 'function' ? change[key](r[key], r) : change[key];
     };
-    if (textSel && (ranged || paraFn)) {
+    if (textSel && (ranged || paraFn || word)) {
       const ps = textSel.owner.paras;
       touched.push(textSel.owner);
       const last = Math.min(textSel.b.p, ps.length - 1);
@@ -3222,6 +3284,67 @@
       if (flow) startEdit(resume.page, resume.shape, flow, null, resume.sel);
     }
     syncToolbar();
+  }
+
+  const noRange = (t) => t.a.p === t.b.p && t.a.o === t.b.o;
+  /** The piece of text (with its look) that typing at the cursor goes on with. */
+  function lookAtCaret() {
+    const s = window.getSelection();
+    if (!editing || !s.rangeCount || !s.isCollapsed || !editing.flow.contains(s.anchorNode)) return null;
+    let n = s.anchorNode;
+    if (n.nodeType === 1) n = n.childNodes[s.anchorOffset - 1] || n.childNodes[s.anchorOffset] || n;
+    const e = (n.nodeType === 1 ? (n.matches('[data-r]') ? n : n.querySelector('[data-r]') || n) : n.parentElement).closest('[data-r]');
+    return e && editing.flow.contains(e) ? e : null;
+  }
+  /** Gives what is typed next at the cursor a look of its own: an empty piece of text there. */
+  function nextLook(change) {
+    const flow = editing.flow, s = window.getSelection(), at = lookAtCaret();
+    const div = at && at.closest('.op-para');
+    const base = at ? JSON.parse(at.dataset.r) : Object.assign({}, DEFAULT_RUN), run = Object.assign({}, base);
+    for (const key of Object.keys(change)) run[key] = change[key] === 'toggle' ? !base[key] : typeof change[key] === 'function' ? change[key](base[key], base) : change[key];
+    delete run.link; // (a link ends where its words end)
+    const span = OpenPub.runSpan(run, div && div.dataset.p ? JSON.parse(div.dataset.p) : DEFAULT_PARA);
+    const plain = at && !at.classList.contains('op-tab') && !at.dataset.field && at.childNodes.length === 1 && at.firstChild.nodeType === 3 && at.contains(s.anchorNode);
+    if (plain && !plainOf(at.textContent)) at.replaceWith(span);
+    else if (plain) {
+      const cut = s.anchorNode === at ? (s.anchorOffset ? at.textContent.length : 0) : s.anchorOffset, rest = at.textContent.slice(cut);
+      if (rest) {
+        const tail = at.cloneNode(false);
+        tail.textContent = rest;
+        at.after(tail);
+        at.firstChild.nodeValue = at.textContent.slice(0, cut);
+      }
+      at.after(span);
+      if (!at.textContent) at.remove();
+    } else {
+      const r = s.getRangeAt(0);
+      r.insertNode(span);
+    }
+    flow.focus({ preventScroll: true });
+    s.collapse(span.firstChild, 1);
+    editing.next = span;
+    editing.moved = true; // (typing in it is a step of its own for Undo)
+    captureSelection();
+    syncToolbar();
+  }
+  /** A look chosen and not typed in goes when the cursor is moved away. */
+  function dropNext() {
+    const n = editing && editing.next;
+    if (!n || (n.isConnected && n.contains(window.getSelection().anchorNode))) return;
+    editing.next = null;
+    if (n.isConnected && !plainOf(n.textContent)) n.remove();
+  }
+  // A list or a box on the ribbon takes the keyboard, and that ends the typing. `typingAway` is the
+  // selection it had then; once the choice is made the typing goes on there, as in Publisher.
+  let typingAway = null, pickLeft = false;
+  function resumeTyping() {
+    const t = typingAway;
+    typingAway = null;
+    if (!t || t !== textSel || editing || !doc || busy || !sel || sel.shape !== t.shape || sel.page !== t.page) return false;
+    const flow = findFlow(t.page, t.shape, liveOwner(t.page, t.shape, t.owner));
+    if (!flow) return false;
+    startEdit(t.page, t.shape, flow, null, { a: t.a, b: t.b });
+    return !!editing;
   }
 
   function toggleScript(v) {
@@ -4286,6 +4409,9 @@
     sel.setAttribute('aria-expanded', 'false');
     if (!keep) sel.selectedIndex = dropList.start;
     else if (sel.selectedIndex !== dropList.start) sel.dispatchEvent(new Event('change', { bubbles: true }));
+    // the choice made, the keyboard goes back to the page (or the text), as in Publisher: else Esc,
+    // Delete and the arrow keys would go on working in the list's box
+    if (keep && sel.closest('#bar, #status') && !resumeTyping() && document.activeElement === sel) view.focus({ preventScroll: true });
   }
   document.addEventListener('mousedown', (e) => {
     const sel = e.target.closest && e.target.closest('select');
@@ -4468,6 +4594,8 @@
     if (!input) return;
     input.value = value;
     closePick();
+    pick.applied = String(value).trim();
+    resumeTyping();
     applyPick(input, value);
     input.blur();
     if (!editing) view.focus({ preventScroll: true });
@@ -4497,13 +4625,15 @@
         e.preventDefault();
         const d = !pickEl.hidden && pick.input === input && pick.rows[pick.at];
         if (d && (pickKind(input) === 'font' || d.dataset.v === String(input.value).trim())) choosePick(d.dataset.v);
-        else { const v = input.value; closePick(); applyPick(input, v); input.blur(); if (!editing) view.focus({ preventScroll: true }); }
+        else { const v = input.value; closePick(); pick.applied = String(v).trim(); resumeTyping(); applyPick(input, v); input.blur(); if (!editing) view.focus({ preventScroll: true }); }
       } else if (e.key === 'Escape') {
         e.preventDefault();
         input.value = pick.start;
         closePick();
-        input.blur();
-        view.focus({ preventScroll: true });
+        if (!resumeTyping()) {
+          input.blur();
+          view.focus({ preventScroll: true });
+        }
       } else if (e.key === 'Tab') closePick();
     });
     input.addEventListener('blur', () => {
@@ -4515,7 +4645,8 @@
       const st = currentStyle();
       const now = input.id === 'size' ? st && String(st.size) : input.id === 'wafont' ? sel && sel.shape && sel.shape.wordart && sel.shape.wordart.font : st && st.font;
       if (now != null && String(now).toLowerCase() === v.toLowerCase()) return;
-      applyPick(input, v);
+      pickLeft = true;
+      try { applyPick(input, v); } finally { pickLeft = false; }
     });
   }
   window.addEventListener('resize', closePick);
@@ -6497,7 +6628,13 @@
   /** Formatting at the start of the selection (for showing in the toolbar). */
   function currentStyle() {
     let para = null, run = null;
-    if (textSel) {
+    const typing = editing && textSel && textSel.a.p === textSel.b.p && textSel.a.o === textSel.b.o ? lookAtCaret() : null;
+    if (typing) {
+      // (only a cursor in the text: the look typing has there, which the page knows best)
+      const div = typing.closest('.op-para');
+      run = JSON.parse(typing.dataset.r);
+      para = div && div.dataset.p ? JSON.parse(div.dataset.p) : textSel.owner.paras[0];
+    } else if (textSel) {
       para = textSel.owner.paras[Math.min(textSel.a.p, textSel.owner.paras.length - 1)];
       if (para) {
         let pos = 0;
@@ -6851,6 +6988,7 @@
 
   document.addEventListener('selectionchange', () => {
     if (!editing) return;
+    dropNext();
     captureSelection();
     syncToolbar();
   });
@@ -6908,8 +7046,10 @@
     for (const c of shape.children || []) reseq(c);
   }
 
-  function duplicate() {
+  /** Copies of the selected objects, a little down and to the right (or `by` points away). */
+  function duplicate(by) {
     if (!sel) return;
+    const [ox, oy] = Array.isArray(by) ? by : [12, 12];
     commitEdit();
     const page = sel.page;
     pushUndo(page);
@@ -6917,7 +7057,7 @@
     const copies = origs.map((s) => {
       const c = clone(s);
       reseq(c);
-      shift(c, 12, 12);
+      shift(c, ox, oy);
       return c;
     });
     unlinkCopies(origs, copies, page);
@@ -10602,7 +10742,7 @@
     relayout(true);
   });
 
-  $('color').addEventListener('change', (e) => format({ color: e.target.value }));
+  $('color').addEventListener('change', (e) => { resumeTyping(); format({ color: e.target.value }); });
   for (const b of document.querySelectorAll('#hilitepop [data-hl]')) b.addEventListener('click', () => { closeMenus(); setHighlight(b.dataset.hl || null); });
   on('addlink', linkCommand);
   on('linkaskok', () => answerLink('set'));
@@ -10626,14 +10766,22 @@
     if (t.id === 'tblrows' || t.id === 'tblcols') { e.preventDefault(); $('tblinsert').click(); return; }
     if (t.closest('.pop')) t.blur();
     else view.focus({ preventScroll: true });
+    if (!t.classList.contains('picker')) resumeTyping();
   });
 
   // toolbar buttons must not take the focus away from text being edited
   for (const id of ['bar', 'status']) {
     $(id).addEventListener('mousedown', (e) => {
-      if (e.target.closest('button')) e.preventDefault();
+      // (a colour opens OpenPub's own palette: its box doesn't need the keyboard either)
+      const lab = e.target.closest('label');
+      if (e.target.closest('button, input[type=color], input[type=checkbox]') || (lab && lab.querySelector('input[type=color], input[type=checkbox]'))) e.preventDefault();
     });
   }
+  // a value typed in a ribbon box belongs to what is selected now, not to what is clicked next
+  document.addEventListener('pointerdown', (e) => {
+    const a = document.activeElement;
+    if (a && a.tagName === 'INPUT' && a.closest('#bar') && view.contains(e.target)) a.blur();
+  }, true);
   // Enter in the page number box goes to the page and back to the publication
   $('pageno').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); view.focus({ preventScroll: true }); } });
 
@@ -10699,6 +10847,9 @@
   });
 
   for (const [id, answer] of [['asksave', 'save'], ['askdont', 'dont'], ['askcancel', 'cancel']]) on(id, () => answerUnsaved(answer));
+  window.addEventListener('keydown', (e) => {
+    if (drag && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelDrag(); }
+  }, true);
   window.addEventListener('keydown', (e) => {
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }

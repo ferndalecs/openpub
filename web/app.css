@@ -239,6 +239,7 @@ kbd { font: inherit; color: var(--muted); }
 #pgsize { min-width: 86px; }
 
 /* ---- find and replace ------------------------------------------------------------------------ */
+body.copying .sheet, body.copying .sheet * { cursor: copy !important; }
 #findbar { position: fixed; right: 26px; top: 136px; z-index: 30; width: 400px; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.28); padding: 10px 10px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 #findbar[hidden] { display: none; }
 #findbar .fr { display: flex; align-items: center; gap: 6px; }
@@ -654,8 +655,8 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 .recent .openit b, .recent .openit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent .openit span { color: var(--muted); font-size: 12px; }
 .recent.gone .openit b { color: var(--muted); text-decoration: line-through; }
-.recent .forget { flex: none; visibility: hidden; background: none; border: 0; width: 32px; height: 32px; border-radius: 5px; color: var(--muted); font-size: 16px; margin-right: 4px; }
-.recent:hover .forget, .recent .forget:focus-visible { visibility: visible; }
+.recent .forget { flex: none; opacity: 0; background: none; border: 0; width: 32px; height: 32px; border-radius: 5px; color: var(--muted); font-size: 16px; margin-right: 4px; }
+.recent:hover .forget, .recent .forget:focus-visible { opacity: 1; }
 .recent .forget:hover { background: #ddd8cf; color: var(--ink); }
 #infogrid { display: grid; grid-template-columns: max-content 1fr; gap: 7px 22px; margin: 14px 0 0; }
 #infogrid dt { color: var(--muted); }

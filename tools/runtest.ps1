@@ -8,6 +8,14 @@ if (-not $env:OPENPUB_TEST_POS) {
     $other = [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
     $env:OPENPUB_TEST_POS = if ($other) { "{0},{1}" -f ($other.Bounds.X + 20), ($other.Bounds.Y + 20) } else { "20,20" }
 }
+# (a script that starts with "// with: x.js" has tools\x.js put in front of it)
+$first = Get-Content -LiteralPath $Script -TotalCount 1
+if ($first -match '^// with: ([\w-]+\.js)') {
+    $full = (Resolve-Path -LiteralPath $Script).ProviderPath
+    $both = [IO.File]::ReadAllText((Resolve-Path -LiteralPath ('tools\' + $Matches[1])).ProviderPath) + "`n" + [IO.File]::ReadAllText($full)
+    $Script = 'out\with-' + [IO.Path]::GetFileName($full)
+    [IO.File]::WriteAllText((Join-Path (Get-Location).ProviderPath $Script), $both)
+}
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = (Resolve-Path -LiteralPath 'target\debug\openpub.exe').Path
 # (.ProviderPath: a network path stays \\server\share, not "Microsoft.PowerShell.Core\FileSystem::...")

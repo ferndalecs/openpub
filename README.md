@@ -211,6 +211,11 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Working by hand as in Publisher** (0.3.87): Ctrl and drag copies an object; a photo's corner
+    keeps its shape without Shift; Esc stops a drag halfway; with only a cursor in the text, bold, a
+    colour or a size goes on the word it is in, or on what is typed next; and after choosing a font,
+    size or zoom the keyboard is back in the text or on the page. Three suites (`tools/realtext.js`,
+    `realobj.js`, `realui.js`) work the program with a real mouse and keys, not simulated events.
   * **Spelling** (0.3.86): Home > *Spelling* or F7 goes through the whole publication as Publisher
     does (text boxes, tables, groups, WordArt), with suggestions, *Change all*, *Ignore all* and *Add
     to dictionary*. Windows' own spelling service does it (`app/src/spell.rs`), without the internet,
@@ -650,9 +655,9 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   window; it can be pasted while nothing else has been copied since.
 * Pasting: in linked text boxes and on the master page pasted text comes as plain text.
   Pictures in what is pasted are left out, and a table becomes lines with tabs between the
-  cells. With only a cursor in the text (nothing selected), bold, highlighting and the other
-  looks apply to the whole box, as before; a link needs words selected. Links that Publisher
-  stored in a `.pub` are still not read.
+  cells. With only a cursor in the text (nothing selected), bold, a colour or another look goes on the
+  word the cursor is in, or else on what is typed next, as in Publisher (0.3.87; the whole box
+  before that); a link needs words selected.
 * Editing: text in linked text boxes and on the master page is still undone a whole visit at
   a time (it shows on several pages, which change together). The margins that Align and Space
   evenly use are the 1.27 cm ones objects snap to; a publication has no margins of its own
