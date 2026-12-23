@@ -361,6 +361,8 @@ await section('tables', async () => {
   click(tdOf(P, TB, cellAt(TB.table, 1, 1)));
   let cs = S().cellSel;
   check('click selects a cell', cs && cs.r0 === 1 && cs.c0 === 1 && cs.r1 === 1 && cs.c1 === 1, cs && [cs.r0, cs.c0, cs.r1, cs.c1]);
+  check('one click in a cell starts typing in it', S().editing);
+  T.commitEdit();
   check('selected cells are highlighted', document.querySelectorAll('.selbox .cell').length === 1);
   // drag across cells
   const a = centre(tdOf(P, TB, cellAt(TB.table, 0, 0))), b = centre(tdOf(P, TB, cellAt(TB.table, 1, 2)));

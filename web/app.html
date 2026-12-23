@@ -100,6 +100,7 @@
     <symbol id="i-alnb" viewBox="0 0 16 16"><path d="M1.5 14h13"/><rect x="3.5" y="3" width="3.5" height="9"/><rect x="9" y="6.5" width="3.5" height="5.5"/></symbol>
     <symbol id="i-fliph" viewBox="0 0 16 16"><path d="M8 1.5v13" stroke-dasharray="1.6 1.2"/><path d="M6 4v8L1.5 12z"/><path d="M10 4v8l4.5 0z" opacity=".55"/></symbol>
     <symbol id="i-flipv" viewBox="0 0 16 16"><path d="M1.5 8h13" stroke-dasharray="1.6 1.2"/><path d="M4 6h8L12 1.5z"/><path d="M4 10h8l0 4.5z" opacity=".55"/></symbol>
+    <symbol id="i-spell" viewBox="0 0 16 16"><path d="M1.2 8.6L3.6 2h.8l2.4 6.6M2 6.4h4M9 2v6.4M9 5.8c.3-1 1-1.5 1.9-1.5 1.2 0 2 .9 2 2.1s-.8 2.1-2 2.1c-.9 0-1.6-.5-1.9-1.5"/><path d="M5.5 12l2.2 2.3 5-4.3"/></symbol>
     <symbol id="i-find" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l4 4"/></symbol>
     <symbol id="i-save" viewBox="0 0 16 16"><path d="M2.5 2.5h8.6l2.4 2.4v8.6h-11z"/><path d="M5 2.5v3.6h5.2V2.5M4.6 13.5V9.2h6.8v4.3"/></symbol>
   </defs>
@@ -283,6 +284,7 @@
           <div class="r">
             <button id="dup" class="ib" title="Duplicate (Ctrl+D)"><svg class="i"><use href="#i-dup"/></svg>Duplicate</button>
             <button id="selall" class="ib" title="Select everything on this page (Ctrl+A)"><svg class="i"><use href="#i-selall"/></svg>Select all</button>
+            <button id="spellbtn" class="ib" title="Check the spelling of the whole publication (F7)"><svg class="i"><use href="#i-spell"/></svg>Spelling</button>
           </div>
           <div class="r">
             <button id="del" class="ib" title="Delete (Del)"><svg class="i"><use href="#i-del"/></svg>Delete</button>
@@ -990,6 +992,21 @@
     </div>
   </aside>
 </main>
+<div id="spellpane" role="dialog" aria-label="Spelling" hidden>
+  <div class="sh"><b>Spelling</b><button id="spclose" title="Close the spelling check (Esc)" aria-label="Close">&times;</button></div>
+  <div id="spword">
+    <div id="spkind">Not in the dictionary:</div>
+    <div id="spctx"></div>
+    <label for="spto" id="sptolab">Change to</label>
+    <input id="spto" type="text" spellcheck="false" autocomplete="off">
+    <label for="splist" id="splistlab">Suggestions</label>
+    <select id="splist" size="5"></select>
+    <div class="sb"><button id="spchange" class="primary" title="Change this word (Enter)">Change</button><button id="spall" title="Change this word everywhere in the publication">Change all</button><button id="spskip" title="Leave this word as it is">Ignore</button><button id="spskipall" title="Leave this word as it is everywhere in the publication">Ignore all</button></div>
+    <button id="spadd" title="Keep this word in your own Windows dictionary, so that it isn't asked about again in any publication">Add to dictionary</button>
+  </div>
+  <div id="spmsg" role="status"></div>
+  <button id="spdone" class="primary" hidden title="Close the spelling check">Close</button>
+</div>
 <div id="findbar" role="dialog" aria-label="Find and replace" hidden>
   <div class="fr"><label for="findq">Find</label><input id="findq" type="text" spellcheck="false" autocomplete="off"><button id="findnext" class="primary" title="Find the next match (Enter)">Find Next</button><button id="findclose" title="Close (Esc)" aria-label="Close">×</button></div>
   <div class="fr"><label for="findr">Replace</label><input id="findr" type="text" spellcheck="false" autocomplete="off"><button id="replone" title="Replace this match and find the next">Replace</button><button id="replall" title="Replace every match in the publication">All</button></div>
@@ -1175,6 +1192,7 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Check the spelling</h3><p><b>Home</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language in the bar at the bottom.</p></div>
         <div><h3>Fill the picture frames of a design, or add your own</h3><p>Click <b>Click to add a picture</b> in a frame and choose one, or drop a picture on it. The picture fills the frame and its edges are cut off to fit. Drop several pictures on a frame and they fill the empty frames on that page. <b>Insert</b> &gt; <b>Placeholder</b> adds a frame of your own. An empty frame's words are never printed. <b>Picture</b> &gt; <b>Take out</b> empties a frame again.</p></div>
         <div><h3>Put a caption with a picture</h3><p>Select the picture, then <b>Picture</b> &gt; <b>Caption</b>: choose where the words go and type them. The picture and its caption move together. To crop the picture afterwards, right-click it and choose <b>Ungroup</b> first.</p></div>
         <div><h3>Keep a logo or an address to use again</h3><p>Select it, right-click and choose <b>Save as a page part</b>. It is then at the top of <b>Insert</b> &gt; <b>Page parts</b> in every publication. The <b>×</b> beside its name deletes it from the list.</p></div>
@@ -1216,6 +1234,7 @@
         <tr><th>New</th><td><kbd>Ctrl+N</kbd></td><th>Select everything on the page</th><td><kbd>Ctrl+A</kbd></td></tr>
         <tr><th>Print</th><td><kbd>Ctrl+P</kbd></td><th>Group / Ungroup</th><td><kbd>Ctrl+G</kbd> / <kbd>Ctrl+Shift+G</kbd></td></tr>
         <tr><th>Find / Replace</th><td><kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd></td><th>Delete what's selected</th><td><kbd>Delete</kbd></td></tr>
+        <tr><th>Check spelling</th><td><kbd>F7</kbd></td><th></th><td></td></tr>
         <tr><th>Bold / Italic / Underline</th><td><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd> / <kbd>Ctrl+U</kbd></td><th>Move a little / more / very little</th><td>arrow keys / with <kbd>Shift</kbd> / with <kbd>Alt</kbd></td></tr>
         <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box</th><td><kbd>F2</kbd> or <kbd>Enter</kbd> (or just type)</td></tr>
         <tr><th>Bigger / smaller text</th><td><kbd>Ctrl+Shift+&gt;</kbd> / <kbd>Ctrl+Shift+&lt;</kbd></td><th>Stop typing, or put a tool down</th><td><kbd>Esc</kbd></td></tr>
@@ -1332,6 +1351,7 @@
 <script src="merge.js"></script>
 <script src="wordfile.js"></script>
 <script src="keytips.js"></script>
+<script src="spelling.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

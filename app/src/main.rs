@@ -14,6 +14,7 @@ mod opub;
 mod pdf;
 mod recent;
 mod recovery;
+mod spell;
 mod survey;
 mod templates;
 mod testaid;
@@ -43,6 +44,7 @@ const SCHEMES_JS: &str = include_str!("../../web/schemes.js");
 const MERGE_JS: &str = include_str!("../../web/merge.js");
 const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
 const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
+const SPELLING_JS: &str = include_str!("../../web/spelling.js");
 /// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
 /// under File > Options: they ask to be passed on with the program.
 const LICENCES: &str = include_str!("../../THIRD-PARTY-LICENSES.txt");
@@ -247,6 +249,10 @@ enum UserEvent {
     PartTake { token: u64, id: String },
     /// The parts, for the page, after one of those: { parts, school, done, error }.
     Parts(serde_json::Value),
+    /// (0.3.86) The spelling check: what to check, suggestions for a word, a word for the
+    /// person's dictionary; and the answer for the page.
+    Spell(serde_json::Value),
+    Spelled(serde_json::Value),
 }
 
 /// Picture files OpenPub can add.
@@ -307,6 +313,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
         "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
         "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),
+        "spelling.js" => respond(js, SPELLING_JS.as_bytes().into(), false),
         "render.js" => respond(js, openpub_core::export::RENDER_JS.as_bytes().into(), false),
         "hyphen.js" => respond(js, openpub_core::export::HYPHEN_JS.as_bytes().into(), false),
         // what the start screen should offer
@@ -1526,6 +1533,25 @@ fn main() -> wry::Result<()> {
                     let _ = proxy.send_event(UserEvent::ClipRead { token, id, result });
                 });
             }
+            Event::UserEvent(UserEvent::Spell(msg)) => {
+                let (testing, proxy) = (state.lock().unwrap().testing, proxy.clone());
+                std::thread::spawn(move || {
+                    let (lang, word) = (msg["lang"].as_str().unwrap_or(""), msg["word"].as_str().unwrap_or(""));
+                    let mut answer = match msg["cmd"].as_str() {
+                        Some("spell") => spell::check(&spell::items(&msg)),
+                        Some("spellSuggest") => serde_json::json!({ "suggest": spell::suggest(lang, word) }),
+                        _ => match spell::add(testing, lang, word) {
+                            Ok(()) => serde_json::json!({ "added": word }),
+                            Err(e) => serde_json::json!({ "added": word, "error": e }),
+                        },
+                    };
+                    answer["token"] = msg["token"].clone();
+                    let _ = proxy.send_event(UserEvent::Spelled(answer));
+                });
+            }
+            Event::UserEvent(UserEvent::Spelled(answer)) => {
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.spellAnswer({answer})"));
+            }
             Event::UserEvent(UserEvent::Parts(answer)) => {
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.ownParts({answer})"));
             }
@@ -1790,6 +1816,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         },
         // (0.3.84) page parts of one's own (blocks.rs)
         Some("parts") => UserEvent::PartsList,
+        Some("spell" | "spellSuggest" | "spellAdd") => UserEvent::Spell(msg.clone()),
         Some("partSave") => match (msg["name"].as_str(), msg["doc"].as_str()) {
             (Some(name), Some(doc)) => UserEvent::PartSave { name: name.to_string(), school: msg["school"].as_bool().unwrap_or(false), doc: doc.to_string() },
             _ => return,

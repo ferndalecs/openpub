@@ -250,6 +250,29 @@ kbd { font: inherit; color: var(--muted); }
 #findbar #findclose { border-color: transparent; padding: 0 8px; font-size: 16px; color: var(--muted); }
 #findbar #replone { width: 82px; }
 #findbar #replall { width: 30px; padding: 0; margin-right: 34px; }
+#spellpane { position: fixed; right: 26px; top: 136px; z-index: 30; width: 330px; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.28); padding: 8px 12px 12px; }
+#spellpane.left { right: auto; left: 26px; }
+#spellpane[hidden], #spellpane [hidden] { display: none; }
+#spellpane .sh { display: flex; align-items: center; justify-content: space-between; }
+#spellpane #spword { display: flex; flex-direction: column; gap: 4px; }
+#spellpane label, #spellpane #spkind { color: var(--muted); }
+#spellpane label { margin-top: 4px; }
+#spellpane #spctx { padding: 6px 8px; background: var(--hover); border-radius: 5px; line-height: 1.4; overflow-wrap: anywhere; }
+#spellpane #spctx b { color: #b3261e; }
+#spellpane input, #spellpane select { font: inherit; border: 1px solid var(--bar-line); border-radius: 5px; padding: 0 8px; user-select: text; box-sizing: border-box; width: 100%; background: #fff; color: inherit; }
+#spellpane input { height: 28px; }
+#spellpane select { padding: 2px 0; height: 104px; }
+#spellpane option { padding: 1px 8px; }
+#spellpane .sb { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+#spellpane button { font: inherit; color: inherit; min-height: 28px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; padding: 0 10px; cursor: pointer; }
+#spellpane button:hover:not(:disabled) { background: var(--hover); }
+#spellpane button:disabled { opacity: .5; cursor: default; }
+#spellpane button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+#spellpane #spclose { border-color: transparent; padding: 0 8px; font-size: 16px; color: var(--muted); }
+#spellpane #spmsg { margin-top: 8px; line-height: 1.4; white-space: pre-line; }
+#spellpane #spmsg:empty { display: none; }
+#spellpane #spdone { margin-top: 10px; }
+#spellpane input:focus-visible, #spellpane select:focus-visible, #spellpane button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #findbar .chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 #findbar input:focus-visible, #findbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #findmsg { margin-left: auto; color: var(--muted); font-size: 12px; }
@@ -660,7 +683,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #partask, #listask, #flowask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #partask, #listask, #flowask, #findbar, #spellpane, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after, .op-frame { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }

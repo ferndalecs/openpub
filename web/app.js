@@ -1283,7 +1283,7 @@
     b.appendChild(stem);
     b.appendChild(handle('rot', 'Drag to rotate (hold Shift for 15° steps)'));
     if (sh.kind === 'table') {
-      const g = handle('grip', 'Drag to move the table');
+      const g = handle('grip', 'Drag to move the table; click to select all of it (Delete then takes it off the page)');
       g.textContent = '✥';
       b.appendChild(g);
     }
@@ -1577,7 +1577,13 @@
       }
       if (editing) commitEdit();
       collapse = sel.shapes.length > 1;
-    } else select(page, shape);
+    } else {
+      select(page, shape);
+      // (a table: the first click already puts the cursor in the cell; a drag moves the table)
+      const td = shape.kind === 'table' && e.button === 0 && target.closest('td');
+      const f = td && td.querySelector('.op-flow');
+      if (f) typeAt = { at: flowsOf(page, shape).indexOf(f) };
+    }
     drag = { kind: 'move', page, shape, collapse, typeAt, ask, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
     capture(e);
   });
@@ -1587,6 +1593,7 @@
     const sh = sel.shape;
     if (hd === 'grip') {
       commitEdit();
+      if (cellSel) { cellSel = null; showSel(); updateButtons(); syncToolbar(); }
       drag = { kind: 'move', page: sel.page, shape: sh, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: [shapeEl(sel.page, sh)] };
       capture(e);
       return;
@@ -1616,7 +1623,7 @@
     const cell = td && td.opCell;
     if (line) {
       commitEdit();
-      drag = Object.assign({ kind: 'grid', page, shape: tsh, x0: e.clientX, y0: e.clientY, d: 0 }, line);
+      drag = Object.assign({ kind: 'grid', page, shape: tsh, x0: e.clientX, y0: e.clientY, d: 0, click: e.button === 0 && !e.shiftKey && cell }, line);
       capture(e);
       return;
     }
@@ -1629,7 +1636,8 @@
     }
     if (e.shiftKey && cellSel && cellSel.shape === tsh) extendCells(cell);
     else setCells(page, tsh, cell);
-    drag = { kind: 'cells', page, shape: tsh, last: cell };
+    // (a click, not a drag over several cells, puts the cursor in the cell, as in Publisher)
+    drag = { kind: 'cells', page, shape: tsh, last: cell, x0: e.clientX, y0: e.clientY, click: e.button === 0 && !e.shiftKey && cell };
     capture(e);
   }
 
@@ -1758,6 +1766,7 @@
       const c = td && td.opCell;
       if (c && c !== d.last && d.shape.table.cells.includes(c)) {
         d.last = c;
+        d.click = null;
         extendCells(c);
       }
     } else if (d.kind === 'grid') {
@@ -1814,6 +1823,10 @@
     }
     if (!sel) return;
     const page = sel.page;
+    if (d.click && (d.kind === 'cells' || (d.kind === 'grid' && !d.d)) && single() === d.shape) {
+      if (d.guide) d.guide.remove();
+      if (editCell(page, d.shape, d.click, { clientX: d.x0, clientY: d.y0 })) return;
+    }
     if (d.kind === 'move') {
       if (d.moved) {
         pushUndo(page);
@@ -1891,6 +1904,7 @@
       if (shape && shape === tsh && sel.page === page) {
         const g = !editing && gridHit(page, tsh, toLocal(tsh, sheetPoint(live, e.clientX, e.clientY)));
         if (g) cur = g.axis === 'col' ? 'col-resize' : 'row-resize';
+        else if (e.target.closest('td')) cur = 'text';
       } else if (shape && (typesOnClick(page, shape) || (editing && editing.shape === shape))) cur = 'text';
       else if (shape) cur = e.target.closest('.op-ask') ? 'pointer' : 'move';
     }
@@ -1907,9 +1921,12 @@
 
   pagesEl.addEventListener('dblclick', (e) => {
     if (!doc || busy) return;
-    const sheetEl = e.target.closest('.sheet');
+    // (0.3.86) the mouse is held by the pages area while its button is down, and the browser then
+    // gives the double-click to that and not to what is under the pointer: look for it there
+    const hit = e.target.closest('.sheet') ? e.target : document.elementFromPoint(e.clientX, e.clientY);
+    const sheetEl = hit && hit.closest && hit.closest('.sheet');
     if (!sheetEl || !sheetEl.opSheet) return;
-    const target = clicked(e, sheetEl), shape = topShape(target, sheetEl);
+    const target = clicked({ target: hit, clientX: e.clientX, clientY: e.clientY }, sheetEl), shape = topShape(target, sheetEl);
     if (!shape) return;
     const page = sheetEl.opSheet.index;
     if (cropMode) { setCropMode(false); return; }
@@ -2166,6 +2183,12 @@
 
   /** A click on this shape starts typing in it: a text box, or a shape with words, that is
    * already selected on its own (a first click selects it; dragging still moves it). */
+  /** Puts the cursor in a cell of a table on the page: where it was clicked, or (no `ev`) at the end of its words. */
+  function editCell(page, shape, cell, ev) {
+    const flow = findFlow(page, shape, cell);
+    if (flow) startEdit(page, shape, flow, ev, ev ? null : { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
+    return !!flow;
+  }
   const typesOnClick = (page, shape) => !!sel && sel.page === page && single() === shape && !cropMode && !shape.wordart
     && (shape.kind === 'text' || (shape.kind === 'shape' && !!shape.text));
 
@@ -2224,6 +2247,11 @@
     flow.addEventListener('input', onEditInput);
     flow.addEventListener('copy', onEditCopy);
     flow.addEventListener('cut', onEditCopy);
+    // (the Table tab works on the cell the cursor is in)
+    if (shape.kind === 'table' && shape.table && shape.table.cells.includes(flow.opOwner)) {
+      const c = flow.opOwner, a = { r0: c.r0, r1: c.r1, c0: c.c0, c1: c.c1 };
+      cellSel = Object.assign({ page, shape, anchor: a }, normRange(shape.table, a));
+    }
     showSel();
     updateButtons();
     syncToolbar();
@@ -2562,6 +2590,9 @@
     } else if (ctrl && 'biu'.includes(key) && key.length === 1) {
       e.preventDefault();
       format({ [{ b: 'bold', i: 'italic', u: 'underline' }[key]]: 'toggle' });
+    } else if (e.key === 'F7') {
+      e.preventDefault();
+      showSpelling();
     } else if (ctrl && (key === 'f' || key === 'h')) {
       e.preventDefault();
       showFind(key === 'h');
@@ -5560,6 +5591,7 @@
     const picked = editing && s.rangeCount && editing.flow.contains(s.anchorNode) ? plainOf(String(s)).trim() : '';
     commitEdit();
     closeMenus();
+    hideSpelling();
     $('findbar').hidden = false;
     if (picked && picked.length < 80 && !picked.includes('\n')) { $('findq').value = picked; findLast = null; }
     const f = replace && $('findq').value ? $('findr') : $('findq');
@@ -5697,6 +5729,237 @@
     updateButtons();
     syncToolbar();
     $('findmsg').textContent = `Replaced ${all.length} ${all.length === 1 ? 'match' : 'matches'}`;
+  }
+
+  // ---- spelling (0.3.86) --------------------------------------------------------------------------
+  // F7 goes through the whole publication, as in Publisher: from the box selected (or the page in
+  // view) to the end and round to where it began. Windows finds the words (app/src/spell.rs);
+  // web/spelling.js says which text goes to it. A word found is { page, shape, owner, wa, n, p, o,
+  // len, word, lang, text, twice, put }: `owner` holds the paragraphs, or is the WordArt itself.
+  const spell = { token: 0, items: [], list: [], now: null, all: new Set(), once: new Set(), from: null, changed: 0, asked: null, missing: new Map() };
+  const spellOpen = () => !$('spellpane').hidden;
+  const spellText = (m) => (m.wa ? String(m.owner.wordart.text || '') : m.owner.paras[m.p] ? paraText(m.owner.paras[m.p]) : '');
+  const spellKey = (m) => [m.page, m.n, m.p, m.o];
+  const spellSame = (m) => m.lang + '|' + m.word;
+  const spellOnce = (m) => [m.page, m.n, m.p, m.word, m.text.slice(Math.max(0, m.o - 20), m.o)].join('|');
+  /** Everything to check: the text of every box, table and group, and the words of WordArt. (On the
+   * master page, only what is on that one.) */
+  function spellItems() {
+    const out = [], letters = new Map();
+    doc.pages.forEach((pg, page) => {
+      if (masterMode && page !== current) return;
+      let n = 0;
+      for (const shape of pg.shapes) {
+        const skip = !!shape.from_master !== !!masterMode || shape.hidden;
+        const walk = (s) => {
+          n++;
+          if (skip) return;
+          if (s.wordart) out.push({ page, shape, owner: s, wa: true, n, p: 0, at: 0, text: String(s.wordart.text || '') });
+        };
+        const all = (s) => { walk(s); (s.children || []).forEach(all); };
+        all(shape);
+        for (const owner of owners(shape)) {
+          n++;
+          if (skip) continue;
+          owner.paras.forEach((para, p) => {
+            for (const it of OpenPubSpelling.pieces(para, (l) => (l ? OpenPub.langTag(l) || 'x-none' : ''))) {
+              if (!/\S/.test(it.text)) continue;
+              out.push({ page, shape, owner, n, p, at: it.o, text: it.text, lang: it.lang });
+              letters.set(it.lang, (letters.get(it.lang) || 0) + it.text.length);
+            }
+          });
+        }
+      }
+    });
+    // (WordArt has no language of its own: the one most of the text is in)
+    const main = [...letters].filter(([l]) => l !== 'x-none').sort((a, b) => b[1] - a[1])[0];
+    for (const it of out) if (it.wa) it.lang = main ? main[0] : 'en-GB';
+    return out;
+  }
+  function showSpelling() {
+    if (!doc || busy) return;
+    const s = sel && sel.shape;
+    commitEdit();
+    endWordArt();
+    closeMenus();
+    hideFind();
+    spell.changed = 0;
+    spell.once.clear();
+    $('spellpane').hidden = false;
+    $('spellpane').classList.remove('left');
+    spellAsk(s ? { page: sel ? sel.page : current, shape: s } : { page: current });
+  }
+  /** Has everything checked (again), to go on from a place: a box, a page or a word. */
+  function spellAsk(from) {
+    spell.from = from;
+    spell.items = spellItems();
+    spell.list = [];
+    spell.now = null;
+    spell.token++;
+    spellMessage('Checking\u2026');
+    send({ cmd: 'spell', token: spell.token, items: spell.items.map((it) => ({ lang: it.lang, text: it.text })) });
+  }
+  function spellMessage(text, done) {
+    $('spword').hidden = true;
+    $('spmsg').textContent = text;
+    $('spdone').hidden = !done;
+    (done ? $('spdone') : $('spclose')).focus({ preventScroll: true });
+  }
+  /** What the program says: words found, suggestions for one, or that one is in the dictionary. */
+  function spellAnswer(r) {
+    if (!r) return;
+    if (r.added !== undefined) { if (r.error) showNotes([`"${r.added}" couldn't be added to the dictionary. ${r.error}`]); return; }
+    if (!spellOpen() || !doc || r.token !== spell.token) return;
+    if (Array.isArray(r.suggest)) { spellSuggested(r.suggest); return; }
+    if (r.error) { spellMessage(r.error, true); return; }
+    spell.missing = new Map();
+    for (const it of spell.items) if (it.lang !== 'x-none' && r.used && r.used[it.lang] === null) spell.missing.set(it.lang, (spell.missing.get(it.lang) || 0) + 1);
+    const found = [];
+    for (const e of r.errors || []) {
+      const it = spell.items[e.i];
+      if (!it) continue;
+      const word = it.text.substr(e.at, e.len);
+      if (!e.twice && !OpenPubSpelling.worth(it.text, e.at, e.len)) continue;
+      if (e.twice && !/\p{L}/u.test(word)) continue;
+      found.push({ page: it.page, shape: it.shape, owner: it.owner, wa: it.wa, n: it.n, p: it.p, o: it.at + e.at, len: e.len, word, lang: it.lang, text: it.text, at: e.at, twice: !!e.twice, put: e.put || null });
+    }
+    found.sort((a, b) => (keyLess(spellKey(a), spellKey(b)) ? -1 : 1));
+    // from where the person is, round to it again
+    const f = spell.from || { page: 0 };
+    let k = found.findIndex((m) => (f.shape ? m.page === f.page && m.shape === f.shape : f.key ? !keyLess(spellKey(m), f.key) : m.page >= f.page));
+    if (k < 0 && f.shape) k = found.findIndex((m) => m.page > f.page || (m.page === f.page && doc.pages[m.page].shapes.indexOf(m.shape) > doc.pages[m.page].shapes.indexOf(f.shape)));
+    spell.list = k > 0 ? found.slice(k).concat(found.slice(0, k)) : found;
+    spellNext();
+  }
+  /** Whether a word is still where it was found (the page may have been changed since). */
+  function spellThere(m) {
+    const pg = doc.pages[m.page];
+    if (!pg || !pg.shapes.includes(m.shape)) return false;
+    if (m.wa ? !leaves([m.shape]).includes(m.owner) : !owners(m.shape).includes(m.owner)) return false;
+    return spellText(m).substr(m.o, m.len) === m.word;
+  }
+  function spellNext() {
+    while (spell.list.length) {
+      const m = spell.list[0];
+      if (spell.all.has(spellSame(m)) || spell.once.has(spellOnce(m))) { spell.list.shift(); continue; }
+      if (!spellThere(m)) { spellAsk({ page: m.page, key: spellKey(m) }); return; }
+      spellShow(m);
+      return;
+    }
+    spell.now = null;
+    clearFindMark();
+    const said = [spell.changed ? `The spelling check is finished. ${spell.changed === 1 ? '1 word was' : spell.changed + ' words were'} changed.` : 'The spelling check is finished.'];
+    if (masterMode) said.push('This was the master page only. Close it and press F7 to check the pages.');
+    const names = [...spell.missing.keys()].map(spellLang);
+    if (names.length) said.push(`Text in ${names.join(' and ')} was not checked, because ${names.length > 1 ? 'those languages are' : 'that language is'} not set up for spelling on this computer.`);
+    spellMessage(said.join('\n\n'), true);
+  }
+  const spellLang = (tag) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag.split('-')[0]) || tag; } catch (e) { return tag; } };
+  function spellShow(m) {
+    spell.now = m;
+    if (m.wa) {
+      if (current !== m.page) goTo(m.page);
+      clearFindMark();
+      select(m.page, m.shape);
+      const el = shapeEl(m.page, m.shape);
+      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else showMatch(m);
+    const text = spellText(m), [a, b] = OpenPubSpelling.around(text, m.o, m.len);
+    $('spctx').textContent = '';
+    $('spctx').append(a.replace(/\uFFFC/g, ' '), mk('b', '', m.word), b.replace(/\uFFFC/g, ' '));
+    $('spkind').textContent = m.twice ? 'The same word twice:' : 'Not in the dictionary:';
+    $('spword').hidden = false;
+    $('spmsg').textContent = '';
+    $('spdone').hidden = true;
+    for (const id of ['spto', 'sptolab', 'splist', 'splistlab', 'spall', 'spskipall', 'spadd']) $(id).hidden = m.twice;
+    $('spchange').textContent = m.twice ? 'Delete one' : 'Change';
+    $('spto').value = m.word;
+    $('splist').textContent = '';
+    // (pressing Enter before the suggestions are there would leave the word as it is)
+    $('spchange').disabled = $('spall').disabled = !m.twice;
+    if (!m.twice) {
+      spell.asked = m;
+      send({ cmd: 'spellSuggest', token: spell.token, lang: m.lang, word: m.word });
+    }
+    // not on top of the word
+    const mark = window.CSS && CSS.highlights && CSS.highlights.get('op-find');
+    const what = !m.wa && mark ? [...mark][0] : shapeEl(m.page, m.shape), pane = $('spellpane');
+    pane.classList.remove('left');
+    if (what) {
+      const x = what.getBoundingClientRect(), y = pane.getBoundingClientRect();
+      if (x.right > y.left - 8 && x.left < y.right && x.bottom > y.top && x.top < y.bottom && x.left > y.width + 60) pane.classList.add('left');
+    }
+    const f = m.twice ? $('spchange') : $('spto');
+    f.focus({ preventScroll: true });
+    if (!m.twice) f.select();
+    announce(`${$('spkind').textContent} ${m.word}. ${$('spctx').textContent}`);
+  }
+  function spellSuggested(list) {
+    const m = spell.now;
+    if (!m || m !== spell.asked || m.twice) return;
+    spell.asked = null;
+    const all = [...new Set([...(m.put ? [m.put] : []), ...list.map(String)])];
+    const box = $('splist');
+    box.textContent = '';
+    for (const w of all) { const o = mk('option', '', w); o.value = w; box.append(o); }
+    box.disabled = !all.length;
+    if (!all.length) box.append(mk('option', '', 'No suggestions: type the word above'));
+    $('spchange').disabled = $('spall').disabled = false;
+    if (all.length && $('spto').value === m.word) {
+      box.selectedIndex = 0;
+      $('spto').value = all[0];
+      if (document.activeElement === $('spto')) $('spto').select();
+    }
+  }
+  /** Puts `text` in place of a word, and moves the words found after it along. */
+  function spellPut(m, text) {
+    let { o, len } = m;
+    if (m.twice) { const t = spellText(m); text = ''; while (o > 0 && /\s/.test(t[o - 1])) { o--; len++; } }
+    if (m.wa) {
+      const t = m.owner.wordart.text;
+      m.owner.wordart.text = t.slice(0, o) + text + t.slice(o + len) || ' ';
+    } else replaceRange(m.owner.paras[m.p], o, len, text);
+    for (const x of spell.list) if (x !== m && x.owner === m.owner && x.p === m.p && x.o > o) x.o += text.length - len;
+  }
+  function spellChange(everywhere) {
+    const m = spell.now, text = $('spto').value.trim();
+    if (!m || $('spchange').disabled) return;
+    commitEdit();
+    if (!spellThere(m)) { spellAsk({ page: m.page, key: spellKey(m) }); return; }
+    if (!m.twice && text === m.word) { spellSkip(everywhere); return; }
+    if (!m.twice && !text) { $('spto').focus(); return; }
+    const which = everywhere ? spell.list.filter((x) => !x.twice && spellSame(x) === spellSame(m) && spellThere(x)) : [m];
+    const pages = new Set(which.map((x) => x.page));
+    for (const pg of storyPagesOf(which.map((x) => x.shape)) || []) pages.add(pg);
+    if (pages.size > 1) pushUndo(); else pushUndo(m.page);
+    for (const x of which) spellPut(x, text);
+    spell.list = spell.list.filter((x) => !which.includes(x));
+    spell.changed += which.length;
+    for (const pg of pages) rerender(pg);
+    spellNext();
+  }
+  function spellSkip(everywhere) {
+    const m = spell.now;
+    if (!m) return;
+    if (everywhere) spell.all.add(spellSame(m));
+    else { spell.once.add(spellOnce(m)); if (spell.list[0] === m) spell.list.shift(); }
+    commitEdit();
+    spellNext();
+  }
+  function spellAdd() {
+    const m = spell.now;
+    if (!m || m.twice) return;
+    send({ cmd: 'spellAdd', lang: m.lang, word: m.word });
+    spellSkip(true);
+  }
+  function hideSpelling() {
+    if (!spellOpen()) return;
+    $('spellpane').hidden = true;
+    spell.token++;
+    spell.now = null;
+    spell.items = spell.list = [];
+    clearFindMark();
+    view.focus({ preventScroll: true });
   }
 
   // paragraph commands
@@ -6431,7 +6694,7 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'spellbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
@@ -7239,6 +7502,8 @@
     const p = visibleSpot(w, rows * rh);
     addShape({ kind: 'table', shape_type: 201, x: p.x, y: p.y, w, h: rows * rh, table: { cols: new Array(cols).fill(cw), rows: new Array(rows).fill(rh), cells } }, false);
     showTab('table');
+    // ready to type in, the cursor in the first cell, as in Publisher
+    if (sel) editCell(sel.page, sel.shape, cells[0], null);
   }
 
   // ---- pictures ----------------------------------------------------------------------------
@@ -9012,6 +9277,8 @@
   }
 
   async function load() {
+    hideSpelling();
+    spell.all.clear();
     let data;
     try {
       const r = await fetch('doc.json?v=' + Date.now());
@@ -9981,6 +10248,7 @@
   on('grow', () => stepSize(1));
   on('shrink', () => stepSize(-1));
   on('findbtn', () => showFind());
+  on('spellbtn', showSpelling);
   // stage 5: WordArt, gradient, shadow, link, table style, picture adjustments
   on('addwa', addWordArt);
   on('waedit', () => sel && sel.shape && sel.shape.wordart && editWordArt(sel.page, sel.shape));
@@ -10127,6 +10395,21 @@
   on('findclose', hideFind);
   on('replone', replaceOne);
   on('replall', replaceAll);
+  for (const id of ['spclose', 'spdone']) on(id, hideSpelling);
+  on('spchange', () => spellChange(false));
+  on('spall', () => spellChange(true));
+  on('spskip', () => spellSkip(false));
+  on('spskipall', () => spellSkip(true));
+  on('spadd', spellAdd);
+  $('splist').addEventListener('change', () => { if ($('splist').value) $('spto').value = $('splist').value; });
+  $('splist').addEventListener('dblclick', () => { if ($('splist').value) spellChange(false); });
+  $('spellpane').addEventListener('keydown', (e) => {
+    if (e.key === 'F6') return;
+    e.stopPropagation(); // typing here is not a command for the page
+    if (e.key === 'Escape') { e.preventDefault(); hideSpelling(); }
+    else if (e.key === 'F7') e.preventDefault();
+    else if (e.key === 'Enter' && (e.target.id === 'spto' || e.target.id === 'splist')) { e.preventDefault(); spellChange(false); }
+  });
   $('findq').addEventListener('input', () => { findLast = null; clearFindMark(); $('findmsg').textContent = ''; });
   $('findbar').addEventListener('keydown', (e) => {
     e.stopPropagation(); // typing here is not a command for the page
@@ -10426,6 +10709,7 @@
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
+    if (e.key === 'F7') { e.preventDefault(); if (doc && !fileOpen() && !busy) showSpelling(); return; }
     if (e.key === 'Escape' && document.querySelector('.pop:not([hidden])')) { closeMenus(); return; }
     if (ctrl && key === 'o') { e.preventDefault(); send({ cmd: 'open' }); return; }
     if (ctrl && key === 'n') { e.preventDefault(); showFile('new'); return; }
@@ -10516,6 +10800,11 @@
         if (end) window.getSelection().setBaseAndExtent(end.node, end.offset, end.node, end.offset);
       }
     }
+    else if (cellSel && sel && single() === cellSel.shape && !ctrl && !e.altKey && e.key.length === 1 && e.key !== ' ') {
+      // a letter typed with a cell selected goes at the end of its words
+      e.preventDefault();
+      if (editCell(cellSel.page, cellSel.shape, rangeCells(cellSel)[0], null)) document.execCommand('insertText', false, e.key);
+    }
     else if (sel && single() && !cellSel && !ctrl && !e.altKey && e.key.length === 1 && e.key !== ' ' && (sel.shape.wordart || sel.shape.kind === 'text' || sel.shape.kind === 'shape')) {
       // a letter typed with a box selected goes into it (WordArt: its words are replaced)
       e.preventDefault();
@@ -10568,6 +10857,7 @@
     error: (msg) => showNotes([msg], 0, true),
     clipAnswer,
     ownParts,
+    spellAnswer,
     pagesGo,
     askUnsaved,
     note: (msg, ms) => showNotes([msg], ms || 6000),
@@ -10616,7 +10906,7 @@
     /** Internals for automated checks (see tools/apptest.js and tools/edittest.js). */
     test: {
       doc: () => doc, sheets: () => sheets, select, selectMany, selectAll, startEdit, commitEdit, format, addText, addBasic, addTable, addPage, deletePage, duplicatePage, movePage, duplicate, removeSelected,
-      turnText, setDrop, dropNow, toggleContinued,
+      showSpelling, hideSpelling, spell: () => spell, turnText, setDrop, dropNow, toggleContinued,
       shapeEl, goTo, undo: () => restore(undoStack, redoStack), redo: () => restore(redoStack, undoStack), send, exportPdf,
       state: () => ({ sel, editing: !!editing, textSel, cellSel, dirty, undo: undoStack.length, masterMode, cropMode, tab: activeTab, current, busy }),
       reorder, groupSel, ungroupSel, nudge, setGeom, setRotation, rotateBy, setFill, setTransparency, setLine,

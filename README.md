@@ -211,6 +211,11 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Spelling** (0.3.86): Home > *Spelling* or F7 goes through the whole publication as Publisher
+    does (text boxes, tables, groups, WordArt), with suggestions, *Change all*, *Ignore all* and *Add
+    to dictionary*. Windows' own spelling service does it (`app/src/spell.rs`), without the internet,
+    each piece of text in its own language; a language this computer has no spelling for is named at
+    the end instead of being marked wrong.
   * **Picture placeholders and captions** (0.3.85), as in Publisher: Insert > *Placeholder* puts an
     empty picture frame on the page, and the designs have them where a picture goes. A click on one
     chooses a picture (or drop or paste one), which fills the frame, cut to its shape; several dropped

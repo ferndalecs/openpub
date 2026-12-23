@@ -64,6 +64,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'schemetest', 150),
   @('samples\Worksheet_8.pub', 'ownparttest', 120),
   @('samples\Worksheet_8.pub', 'framestest', 120),
+  @('samples\Worksheet_8.pub', 'tabletest', 120),
+  @('samples\Worksheet_8.pub', 'spelltest', 120),
   @('samples\probe\probe-frames.pub', 'framestest2', 60),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
