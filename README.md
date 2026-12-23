@@ -580,8 +580,9 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     deflate-inflate pair follow Publisher's own outlines since 0.3.97 (`tools/makeprobe28.vbs`),
     several lines too, as do the outline and spacing of straight WordArt.
   * Shapes filled with a picture or a texture, double lines and soft shadows are drawn since
-    0.3.79, soft edges and reflections since 0.3.97 (not on tables; the words in a text box
-    stay sharp and aren't mirrored, as in Publisher).
+    0.3.79, soft edges and reflections since 0.3.97 (the words in a text box
+    stay sharp and aren't mirrored, as in Publisher). A table has none of these, nor a shadow:
+    Publisher keeps them in the file but doesn't draw them (`tools/makeprobe29.vbs`).
   * BorderArt (picture borders) is drawn from the tiles stored in the file, on Windows. In the
     editor a picture border can be added (eight built-in designs, or one already in the
     publication), resized or taken off. In the Word export it becomes a picture of the border
@@ -652,7 +653,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     offset shadow (the stretched and slanted shadows of Publisher's WordArt gallery are drawn
     since 0.3.63: the copy of the letters is put through the four numbers Publisher stores,
     about its fixed point; format 6); 3-D effects on shapes
-    other than WordArt aren't drawn; soft edges and reflections on tables aren't drawn; objects from other
+    other than WordArt aren't drawn; objects from other
     programs (an Excel chart) are shown as their picture; links to a file aren't kept (links
     to web and e-mail addresses are, and links to pages of the publication).
     System colours (Windows' own "window text" and the like) come out black.

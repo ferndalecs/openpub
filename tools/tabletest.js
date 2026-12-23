@@ -37,6 +37,8 @@ const words = (o) => o.paras.map((p) => p.runs.map((r) => r.text).join('')).join
       await type('abc');
       await press('Tab', 'Tab', 9); await type('def');
       T.commitEdit(); await wait(80);
+      T.select(p, null); T.select(p, t); await wait(80);
+      check('a table is offered no shadow or effects (Publisher draws none on one), but can be wrapped and linked', $('shadowbtn').disabled && $('fxbtn').disabled && !$('wrapbtn').disabled && !$('linkbtn').disabled);
       check('what is typed goes in the first cell, and after Tab in the next', cells()[0] === 'abc' && cells()[1] === 'def', cells());
       await click(mid(td(4))); check('one click in another cell puts the cursor there', T.state().editing && T.state().cellSel && T.state().cellSel.r0 === 1 && T.state().cellSel.c0 === 1);
       await type('ghi'); T.commitEdit(); await wait(80);

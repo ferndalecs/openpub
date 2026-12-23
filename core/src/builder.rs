@@ -1331,8 +1331,10 @@ impl<'a> Conv<'a> {
         let default_on = !s.props.contains_key(&0x104);
         sh.fill = if is_line || is_table { None } else { self.fill(s, default_on) };
         sh.line = if is_table { None } else { self.line(s, 0x1c0, default_on, 0.75) };
-        sh.shadow = self.shadow(s);
+        // (Publisher keeps a shadow, soft edges or a reflection given to a table, but draws none of
+        // them, on the screen or on paper: tools/makeprobe29.vbs)
         if !is_table {
+            sh.shadow = self.shadow(s);
             (sh.soft_edge, sh.reflection) = (soft_edge(s), reflection(s));
         }
         if let Some(&n) = self.info.border_art_of.get(&seq) {
@@ -1486,10 +1488,6 @@ impl<'a> Conv<'a> {
         // one it draws for WordArt since 0.3.63)
         if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0 && !(*v == 2 && sh.wordart.is_some())) {
             lost.push("shadow_kind");
-        }
-        // (soft edges and a reflection: drawn since 0.3.97, but not on a table)
-        if (soft_edge(s).is_some() && sh.soft_edge.is_none()) || (reflection(s).is_some() && sh.reflection.is_none()) {
-            lost.push("effect");
         }
         if s.flags & 0x10 != 0 {
             lost.push("object");

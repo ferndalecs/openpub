@@ -55,8 +55,7 @@ pub struct Document {
     pub images: Vec<Image>,
     pub notes: Vec<String>,
     /// What the Publisher file holds that OpenPub doesn't draw as Publisher does, and on how
-    /// many objects: "picture" (a kind of picture it can't draw), "wordart_plain" and
-    /// "wordart_near" (WordArt shapes drawn straight, or as a similar shape), "shape_3d",
+    /// many objects: "picture" (a kind of picture it can't draw), "shape_3d",
     /// "shadow_kind" (drawn as a plain offset shadow), "object" (an embedded chart, sheet...: shown as its picture),
     /// "link" (a link to another page or to a file: web and e-mail addresses are kept). Listed
     /// under File > Info, and counted by `--survey`.

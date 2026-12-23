@@ -7625,8 +7625,9 @@
     en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
-    en(['shadowbtn', 'shadowcolor', 'linkbtn', 'wrapbtn'], s);
-    en(['fxbtn', 'p-fxbtn'], s && lv.length > 0);
+    en(['linkbtn', 'wrapbtn'], s);
+    // (not for a table: Publisher draws no shadow, soft edges or reflection on one)
+    en(['shadowbtn', 'shadowcolor', 'fxbtn', 'p-fxbtn'], s && lv.length > 0);
     en(['addwa'], has);
     en(['linecolor', 'linewidth', 'dash'], s && lv.length > 0);
     en(['arrows'], s && lv.some((x) => x.kind === 'line'));
@@ -9496,11 +9497,13 @@
     picture: (n) => `${n} picture${n > 1 ? 's are' : ' is'} of a kind OpenPub can't draw, and ${n > 1 ? 'are' : 'is'} missing.`,
     picture_look: (n) => `${n} picture${n > 1 ? 's were' : ' was'} made lighter, darker or stronger in Publisher: ${n > 1 ? 'they are' : 'it is'} shown as the original picture.`,
     text_turned: (n) => `Text turned on its side in ${n} box${n > 1 ? 'es' : ''} is shown the right way up.`,
-    wordart_plain: (n) => `${n} WordArt heading${n > 1 ? 's have' : ' has'} a shape OpenPub doesn't draw yet, and ${n > 1 ? 'are' : 'is'} drawn straight.`,
-    wordart_near: (n) => `${n} WordArt heading${n > 1 ? 's are' : ' is'} drawn in a similar shape, not Publisher's exact one (circle, button and pour styles).`,
+    // (told of in files saved before 0.3.97, which draws every WordArt shape)
+    wordart_plain: () => null,
+    wordart_near: () => null,
     shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
-    effect: (n) => `Soft edges or a reflection on ${n} table${n > 1 ? "s aren't" : " isn't"} drawn.`,
+    // (files opened from Publisher and saved before 0.3.97, which reads them)
+    effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? 's were' : ' was'} left out when this was made from the Publisher file. Open the Publisher file again to have ${n > 1 ? 'them' : 'it'}.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
     link: (n) => `${n} link${n > 1 ? 's' : ''} to a file or to a missing page ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses and to pages are).`,
   };
@@ -9508,7 +9511,8 @@
     const out = [];
     for (const [what, n] of Object.entries((doc && doc.losses) || {})) {
       if (!(n > 0)) continue;
-      out.push(LOSSES[what] ? LOSSES[what](n) : `${n} thing${n > 1 ? 's' : ''} OpenPub doesn't draw as Publisher does (${String(what).replace(/[^a-z_]/gi, '')}).`);
+      const said = LOSSES[what] ? LOSSES[what](n) : `${n} thing${n > 1 ? 's' : ''} OpenPub doesn't draw as Publisher does (${String(what).replace(/[^a-z_]/gi, '')}).`;
+      if (said) out.push(said);
     }
     return out;
   }

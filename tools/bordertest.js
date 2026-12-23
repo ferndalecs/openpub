@@ -42,14 +42,16 @@ const check = (name, cond, detail) => {
     // ---- what isn't drawn as in Publisher is counted and said (0.3.47): this file's WordArt
     // has three shadows of Publisher's slanted kind
     // (since 0.3.63 those three are drawn, and nothing in this file is counted: the list under
-    // File > Info is shown what two ring-shaped WordArt headings would give it)
+    // File > Info is shown what two 3-D shapes would give it, and what a file saved before
+    // 0.3.97 may say: of WordArt shapes, all drawn now, and of soft edges, read now)
     check('nothing in this file is counted as different from Publisher any more', !T.doc().losses || Object.keys(T.doc().losses).length === 0, T.doc().losses);
-    T.doc().losses = { wordart_plain: 2 };
+    T.doc().losses = { shape_3d: 2, wordart_plain: 2, effect: 1 };
     $('filebtn').click();
     await wait(300);
     [...document.querySelectorAll('#filenav button')].find((b) => /Info/.test(b.textContent)).click();
     await wait(300);
-    check('...and listed in words under File > Info', !$('infonotes').hidden && /2 WordArt headings have a shape OpenPub doesn't draw yet/.test($('infonotelist').textContent), $('infonotelist').textContent);
+    check('...and listed in words under File > Info', !$('infonotes').hidden && /3-D effect on 2 shapes/.test($('infonotelist').textContent), $('infonotelist').textContent);
+    check('...an older file is not said to draw WordArt wrongly, and says how to get its soft edges back', !/WordArt/.test($('infonotelist').textContent) && /Open the Publisher file again/.test($('infonotelist').textContent), $('infonotelist').textContent);
     $('fileback').click();
     await wait(200);
 
