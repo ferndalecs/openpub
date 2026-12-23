@@ -1166,6 +1166,7 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Keep a logo or an address to use again</h3><p>Select it, right-click and choose <b>Save as a page part</b>. It is then at the top of <b>Insert</b> &gt; <b>Page parts</b> in every publication. The <b>×</b> beside its name deletes it from the list.</p></div>
         <div><h3>Change all the colours or fonts together</h3><p><b>Page</b> &gt; <b>Colours</b>: choose a set of colours and the whole publication changes to match. <b>Your own colours</b> takes four, such as your school's. <b>Page</b> &gt; <b>Fonts</b>: one font for headings and one for the rest. Black, white, greys and pictures stay as they are, and Undo puts everything back.</p></div>
         <div><h3>Headings, calendars, borders and coupons, ready made</h3><p><b>Insert</b> &gt; <b>Page parts</b>, <b>Calendar</b>, <b>Borders</b> or <b>Adverts</b>: choose a colour, then click a picture to put that part on the page. Click the words to change them. For a calendar, choose the month, the year, the first day of the week, and English or Welsh first; it comes as a table, so you can type in its days.</p></div>
         <div><h3>Use the text of a Word document</h3><p><b>Insert</b> &gt; <b>Word file</b>, then choose the document. The text goes where the cursor is, into the selected text box, or into a new one, with its fonts, colours, headings and lists. If there is more than fits, OpenPub offers to add pages. Pictures don't come with it: copy them in Word and paste them on the page.</p></div>
@@ -1235,6 +1236,19 @@
 </div>
 <div id="notes" hidden role="status"></div>
 <div id="pastechip" hidden role="group" aria-label="Paste options"><span>Pasted with its look.</span><button id="pastechipplain" title="Take the pasted words' look away: they become like the text around them (Ctrl+Alt+V)">Keep text only</button><button id="pastechipx" title="Keep it as it is" aria-label="Keep it as it is">×</button></div>
+<div id="partask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="partq" aria-describedby="partd">
+    <h2 id="partq">Save as a page part</h2>
+    <p id="partd">What is selected is kept under a name, and can be put on any page of any publication: <b>Insert</b> &gt; <b>Page parts</b>.</p>
+    <label class="askfield">Name <input id="partname" type="text" maxlength="60" placeholder="For example: School address" autocomplete="off" aria-label="Name of the page part"></label>
+    <label class="askcheck" id="partschoolrow" title="It is saved in the school's template folder"><input id="partschool" type="checkbox"> For everybody at the school</label>
+    <p id="partsay" role="status"></p>
+    <div class="askbtns">
+      <button id="partok" class="primary" title="Save it (Enter)">Save</button>
+      <button id="partcancel" title="Save nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="qrask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="qrq" aria-describedby="qrd">
     <h2 id="qrq">QR code</h2>

@@ -5026,6 +5026,7 @@
       if (one) add(ctxItem('Format painter', '', armPainter));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
+      add(ctxItem('Save as a page part…', '', partAsk));
       sep();
       if (one) add(ctxItem(shape.locked ? 'Unlock' : 'Lock in place', '', () => lockObject(shape, !shape.locked)));
       if (one) add(ctxItem('Hide', '', () => { hideObject(shape, true); if (!objOpen()) showObjects(true); }));
@@ -7333,6 +7334,163 @@
     meetFonts([...fonts]).then((met) => { if (met && doc.pages[page] && !editing) rerender(page); });
     return part;
   }
+  // ---- page parts of one's own (0.3.84) ------------------------------------------------------
+  // The program keeps them (app/src/blocks.rs), one file each, and sends the list; one put on a
+  // page comes back as objects pasted from another window do (clipAnswer).
+  const own = { parts: [], school: false, deleting: null };
+  const ownAsk = () => { if (doc) send({ cmd: 'parts' }); };
+  /** The list from the program, after it was asked for or after one was saved or deleted. */
+  function ownParts(r) {
+    if (!r || !Array.isArray(r.parts)) return;
+    const was = JSON.stringify([own.parts.map((p) => [p.id, p.stamp]), own.school]);
+    own.parts = r.parts.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.shapes) && p.shapes.length);
+    own.school = !!r.school;
+    if (r.saved) showNotes([`"${r.saved}" is saved. It is at the top of Insert > Page parts, in every publication.`], 6000);
+    if (r.deleted) showNotes([`"${r.deleted}" is deleted from the page parts. Pages it is on keep it.`], 5000);
+    if (r.error) showNotes([r.error]);
+    if (partAskOpen()) partCheck();
+    if (!$('partpop').hidden && $('partpop').dataset.kind === 'page' && (r.deleted || JSON.stringify([own.parts.map((p) => [p.id, p.stamp]), own.school]) !== was)) refillParts('page');
+  }
+  /** Puts one of them on the page: in view, all of it selected. */
+  function insertOwn(id) {
+    if (!doc || busy) return;
+    commitEdit();
+    if (clipAsk.pending) clearTimeout(clipAsk.pending.timer);
+    const token = ++clipAsk.n, otherwise = () => { showNotes(["This page part can't be read. It may have been deleted."]); ownAsk(); };
+    clipAsk.pending = { token, otherwise, place: true, timer: setTimeout(() => clipAnswer(token, null), 20000) };
+    send({ cmd: 'partTake', token, id });
+  }
+  function placeOwn(res) {
+    const page = current;
+    if (res.fonts && typeof res.fonts === 'object' && doc.fonts) for (const f in res.fonts) if (!(f in doc.fonts)) doc.fonts[f] = res.fonts[f];
+    const list = res.shapes.map(clone);
+    for (const s of list) reseq(s);
+    const u = union(list.map(aabb)), p = visibleSpot(u.w, u.h);
+    // (one that is nearly as wide as the page keeps its place across it)
+    if (u.w > doc.width * 0.7 && Math.abs(res.width - doc.width) < 1) p.x = u.x;
+    for (const s of list) shift(s, p.x - u.x, p.y - u.y);
+    restory(list);
+    pushUndo(page);
+    // (several objects are one part: they move together, and can be ungrouped)
+    const one = list.length === 1 ? list[0] : { seq: nextSeq++, kind: 'group', shape_type: 0, x: p.x, y: p.y, w: u.w, h: u.h, children: list };
+    for (const s of list) { delete s.from_master; delete s.locked; }
+    insertShapes(page, [one]);
+    sel = { page, shape: one, shapes: [one] };
+    textSel = null;
+    cellSel = null;
+    cropMode = false;
+    rerender(page);
+    showSel();
+    updateButtons();
+    syncToolbar();
+    if (u.w > doc.width + 1 || u.h > doc.height + 1) showNotes(['This part is bigger than the page. Drag a corner to make it smaller.'], 7000);
+  }
+  const partAskOpen = () => !$('partask').hidden;
+  /** "Save as a page part": asks for a name for what is selected. */
+  function partAsk() {
+    if (!doc || busy || !sel) return;
+    commitEdit();
+    if (!sel) return;
+    const words = sel.shapes.map((s) => s.wordart ? s.wordart.text : leaves([s]).map(textOfShape).find((t) => String(t || '').trim()) || '').find((t) => String(t || '').trim());
+    $('partname').value = String(words || '').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
+    $('partschool').checked = false;
+    $('partask').hidden = false;
+    partCheck();
+    ownAsk();
+    $('partname').focus();
+    $('partname').select();
+  }
+  const partFileName = (t) => t.replace(/[\\/:*?"<>|]/g, '').trim().replace(/^\.+|\.+$/g, '').trim();
+  function partCheck() {
+    $('partschoolrow').hidden = !own.school;
+    if (!own.school) $('partschool').checked = false;
+    const name = partFileName($('partname').value).toLowerCase(), school = $('partschool').checked;
+    const taken = !!name && own.parts.some((p) => p.school === school && p.name.toLowerCase() === name);
+    $('partsay').textContent = taken ? 'There is already a page part with this name. Saving replaces it.' : '';
+    $('partok').textContent = taken ? 'Replace' : 'Save';
+    $('partok').disabled = !name;
+  }
+  function answerPart(what) {
+    const name = partFileName($('partname').value);
+    if (what === 'save' && !name) { $('partname').focus(); return; }
+    $('partask').hidden = true;
+    if (what === 'save') savePart(name, $('partschool').checked);
+    view.focus();
+  }
+  function savePart(name, school) {
+    if (!doc || !sel) return false;
+    const list = selOrdered(), shapes = clone(list);
+    unlinkCopies(list, shapes, sel.page);
+    for (const s of shapes) { delete s.from_master; delete s.locked; delete s.hidden; }
+    send({ cmd: 'partSave', name, school: !!school, doc: JSON.stringify({ width: doc.width, height: doc.height, pages: [{ shapes }] }) });
+    return true;
+  }
+  function partKey(e) {
+    const stops = ['partname', 'partschool', 'partok', 'partcancel'].map($).filter((b) => !b.disabled && b.offsetParent);
+    if (e.key === 'Escape') { e.preventDefault(); answerPart('cancel'); }
+    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerPart('save'); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+  /** The person's own parts and the school's, at the top of the Page parts menu. */
+  function fillOwn(pop) {
+    for (const [title, list] of [['Your own', own.parts.filter((p) => !p.school)], ['From your school', own.parts.filter((p) => p.school)]]) {
+      const mine = title === 'Your own';
+      if (!list.length && !mine) continue;
+      pop.appendChild(mk('h3', '', title));
+      const cells = mk('div', 'partcells');
+      for (const part of list) {
+        if (own.deleting === part.id) {
+          const row = mk('div', 'partsure'), yes = mk('button', '', 'Delete'), no = mk('button', '', 'Keep it');
+          row.setAttribute('role', 'group');
+          row.append(mk('span', '', `Delete "${part.name}"${part.school ? ' for the whole school' : ''}?`), yes, no);
+          yes.dataset.sure = 'yes';
+          no.dataset.sure = 'no';
+          yes.addEventListener('click', (e) => { e.stopPropagation(); own.deleting = null; send({ cmd: 'partDelete', id: part.id }); });
+          no.addEventListener('click', (e) => { e.stopPropagation(); own.deleting = null; refillParts('page', `[data-own="${part.id}"]`); });
+          cells.appendChild(row);
+          continue;
+        }
+        const cell = mk('div', 'partown'), b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.own = part.id;
+        b.title = 'Put this on the page: ' + part.name;
+        b.append(pic, mk('span', '', part.name));
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); insertOwn(part.id); });
+        cell.appendChild(b);
+        if (mine || own.school) {
+          const x = mk('button', 'partdel', '×');
+          x.title = `Delete "${part.name}"…`;
+          x.setAttribute('aria-label', 'Delete ' + part.name);
+          x.addEventListener('click', (e) => { e.stopPropagation(); own.deleting = part.id; refillParts('page', '[data-sure="no"]'); });
+          cell.appendChild(x);
+        }
+        cells.appendChild(cell);
+        try {
+          const shapes = clone(part.shapes);
+          drawPart(pic, shapes, false, { fonts: part.fonts, imageUrl: (i) => `partimg/${part.id}/${i}?v=${part.stamp}` });
+        } catch (e) { /* (its name alone) */ }
+      }
+      if (list.length) pop.appendChild(cells);
+      if (mine) {
+        const save = mk('button', '', sel ? "Save what's selected as a page part…" : 'To add one, select something on the page first');
+        save.id = 'partsave';
+        save.disabled = !sel;
+        save.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); partAsk(); });
+        pop.appendChild(save);
+      }
+    }
+  }
+  /** Fills the menu again, where it was scrolled to. */
+  function refillParts(kind, focus) {
+    const pop = $('partpop'), y = pop.scrollTop;
+    fillParts(kind);
+    pop.scrollTop = y;
+    const f = focus && pop.querySelector(focus);
+    if (f) f.focus({ preventScroll: true });
+  }
   /** Fills the menu under one of the four buttons: the colours, a calendar's month, and a
    * picture of each part in those colours. */
   function fillParts(kind) {
@@ -7340,7 +7498,11 @@
     pop.textContent = '';
     pop.dataset.kind = kind;
     pop.setAttribute('aria-label', M.title);
-    const again = (focus) => { const y = pop.scrollTop; fillParts(kind); pop.scrollTop = y; const f = focus && pop.querySelector(focus); if (f) f.focus({ preventScroll: true }); };
+    const again = (focus) => refillParts(kind, focus);
+    if (kind === 'page') {
+      fillOwn(pop);
+      pop.appendChild(mk('h3', '', 'Ready made, in these colours'));
+    }
     const colors = mk('div', 'partcolors');
     colors.setAttribute('role', 'radiogroup');
     colors.setAttribute('aria-label', 'Colour');
@@ -7400,13 +7562,20 @@
     const side = kind === 'page' || (kind === 'border' && part.on !== 'page') ? 150 : 36, W = 595, H = 842;
     const { shapes, page } = OpenPubParts.build(part.id, { W, H, left: side, right: side, top: 36, bottom: 36 }, opts);
     dressPart(shapes, opts);
-    shapes.forEach((s, i) => { s.seq = 1000000 + i; });
+    drawPart(pic, shapes, page);
+  }
+  /** Draws objects small, in a menu (`from`: their fonts and pictures, when not this publication's). */
+  function drawPart(pic, shapes, page, from) {
+    const W = 595, H = 842;
+    let seq = 1000000;
+    const number = (s) => { s.seq = seq++; (s.children || []).forEach(number); };
+    shapes.forEach(number);
     const u = page ? { x: 0, y: 0, w: W, h: H } : union(shapes.map(aabb)), pad = page ? 0 : 3;
     for (const s of shapes) shift(s, pad - u.x, pad - u.y);
     const w = u.w + 2 * pad, h = u.h + 2 * pad, z = Math.min(112 / w, 78 / h);
     // (hairlines would vanish at this size)
     for (const s of shapes) if (s.table) for (const c of s.table.cells) for (const b of c.borders) if (b) b.width = Math.max(b.width, 0.6 / z);
-    const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes }], images: [], fonts: (doc && doc.fonts) || {}, default_tab: 36 }, 0, { scale: z / PX, imageUrl });
+    const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes }], images: [], fonts: Object.assign({}, from && from.fonts, doc && doc.fonts), default_tab: 36 }, 0, { scale: z / PX, imageUrl: (from && from.imageUrl) || imageUrl });
     wrap.setAttribute('aria-hidden', 'true');
     if (!page) for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
     pic.classList.toggle('sheet1', page);
@@ -7477,7 +7646,8 @@
     clearTimeout(p.timer);
     clipAsk.pending = null;
     if (editing || !doc) return;
-    if (res && res.local && clip) pasteClip();
+    if (p.place && res && Array.isArray(res.shapes) && res.shapes.length) placeOwn(res);
+    else if (res && res.local && clip) pasteClip();
     else if (res && Array.isArray(res.shapes) && res.shapes.length) pasteShapes(res);
     else p.otherwise();
   }
@@ -9602,6 +9772,10 @@
     }
   });
   on('qrok', () => answerQr('add'));
+  on('partok', () => answerPart('save'));
+  on('partcancel', () => answerPart('cancel'));
+  $('partname').addEventListener('input', partCheck);
+  $('partschool').addEventListener('change', partCheck);
   on('maillist', listCommand);
   on('listok', () => answerList(true));
   on('listcancel', () => answerList(false));
@@ -9649,7 +9823,7 @@
   $('fontschbtn').addEventListener('click', () => { if ($('fontschpop').hidden) fillFontSchemes(); }, true);
   for (const [id, kind] of [['partsbtn', 'page'], ['calbtn', 'calendar'], ['borderbtn', 'border'], ['advbtn', 'advert']]) {
     // (the one menu opens under whichever button was clicked)
-    $(id).addEventListener('click', () => { if ($('partpop').hidden || $('partpop').dataset.kind !== kind) fillParts(kind); }, true);
+    $(id).addEventListener('click', () => { if ($('partpop').hidden || $('partpop').dataset.kind !== kind) { own.deleting = null; fillParts(kind); if (kind === 'page') ownAsk(); } }, true);
   }
   onChange('dtauto', () => { dateUpdates = $('dtauto').checked; });
   on('mdate', () => insertDate(DATE_FORMATS[0], true));
@@ -9978,6 +10152,7 @@
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
+    if (partAskOpen()) { partKey(e); return; }
     if (listAskOpen()) { listKey(e); return; }
     if (fileAskOpen()) { flowKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
@@ -10112,7 +10287,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     drag: (v) => {
@@ -10123,6 +10298,7 @@
     imagesAdded,
     error: (msg) => showNotes([msg], 0, true),
     clipAnswer,
+    ownParts,
     pagesGo,
     askUnsaved,
     note: (msg, ms) => showNotes([msg], ms || 6000),
@@ -10200,7 +10376,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

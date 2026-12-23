@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assoc;
+mod blocks;
 mod clip;
 mod convert;
 mod merge;
@@ -237,6 +238,14 @@ enum UserEvent {
     ClipPaste { token: u64, have: String, mark: String },
     /// A copy from another window has been read (or couldn't be).
     ClipRead { token: u64, id: String, result: Result<Box<Document>, String> },
+    /// (0.3.84) Page parts of one's own (blocks.rs): list them; save the objects in `doc` as one;
+    /// delete one; put one on the page (answered as a paste from another window is).
+    PartsList,
+    PartSave { name: String, school: bool, doc: String },
+    PartDelete(String),
+    PartTake { token: u64, id: String },
+    /// The parts, for the page, after one of those: { parts, school, done, error }.
+    Parts(serde_json::Value),
 }
 
 /// Picture files OpenPub can add.
@@ -328,6 +337,11 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
             let body = st.json.clone().unwrap_or_else(|| "{}".into());
             respond("application/json; charset=utf-8", body.into_bytes().into(), false)
         }
+        // a picture in one of the person's own page parts (blocks.rs): "partimg/<id>/<number>"
+        p if p.starts_with("partimg/") => match blocks::image(&p[8..]) {
+            Some(img) => respond(&img.mime, img.bytes.into(), true),
+            None => Response::builder().status(404).body(Cow::Borrowed(&b""[..])).unwrap(),
+        },
         // which pictures go to a PDF as a JPEG and a mask: "?q=picture:size,..." -> [picture, ...]
         "split.json" => {
             let mut st = state.lock().unwrap();
@@ -1465,17 +1479,51 @@ fn main() -> wry::Result<()> {
                             let offset = st.images.len();
                             let shapes = clip::shapes_json(&d, offset);
                             st.images.append(&mut d.images);
-                            // (how tall the lines of its fonts are, for fonts this publication hasn't met)
-                            let fonts: serde_json::Map<String, serde_json::Value> = openpub_core::fonts::used(&d)
-                                .into_iter()
-                                .filter_map(|f| openpub_core::fonts::metrics(&f).and_then(|m| serde_json::to_value(m).ok()).map(|m| (f, m)))
-                                .collect();
-                            serde_json::json!({ "id": id, "shapes": shapes, "fonts": fonts, "width": d.width, "height": d.height })
+                            serde_json::json!({ "id": id, "shapes": shapes, "fonts": clip::fonts_json(&d), "width": d.width, "height": d.height })
                         }
                     }
                     Err(_) => serde_json::Value::Null,
                 };
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.clipAnswer({token}, {answer})"));
+            }
+            Event::UserEvent(UserEvent::PartsList) => {
+                let (testing, proxy) = (state.lock().unwrap().testing, proxy.clone());
+                std::thread::spawn(move || proxy.send_event(UserEvent::Parts(blocks::json(testing))).ok());
+            }
+            Event::UserEvent(UserEvent::PartSave { name, school, doc }) => {
+                let (state, proxy) = (state.clone(), proxy.clone());
+                std::thread::spawn(move || {
+                    let testing = state.lock().unwrap().testing;
+                    let saved = clip::pack(&doc, &|i| state.lock().unwrap().images.get(i).cloned()).and_then(|d| blocks::save(testing, &name, school, &d));
+                    let mut answer = blocks::json(testing);
+                    match saved {
+                        Ok(name) => answer["saved"] = name.into(),
+                        Err(e) => answer["error"] = e.into(),
+                    }
+                    let _ = proxy.send_event(UserEvent::Parts(answer));
+                });
+            }
+            Event::UserEvent(UserEvent::PartDelete(id)) => {
+                let (testing, proxy) = (state.lock().unwrap().testing, proxy.clone());
+                std::thread::spawn(move || {
+                    let gone = blocks::delete(testing, &id);
+                    let mut answer = blocks::json(testing);
+                    match gone {
+                        Ok(name) => answer["deleted"] = name.into(),
+                        Err(e) => answer["error"] = e.into(),
+                    }
+                    let _ = proxy.send_event(UserEvent::Parts(answer));
+                });
+            }
+            Event::UserEvent(UserEvent::PartTake { token, id }) => {
+                let (testing, proxy) = (state.lock().unwrap().testing, proxy.clone());
+                std::thread::spawn(move || {
+                    let result = blocks::take(testing, &id).map(Box::new);
+                    let _ = proxy.send_event(UserEvent::ClipRead { token, id, result });
+                });
+            }
+            Event::UserEvent(UserEvent::Parts(answer)) => {
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.ownParts({answer})"));
             }
             Event::UserEvent(UserEvent::PastePicture(bytes)) => {
                 if state.lock().unwrap().json.is_none() {
@@ -1736,6 +1784,14 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             Some(id) => UserEvent::ClipMark { id: id.to_string(), seq: if cfg!(debug_assertions) { msg["seq"].as_u64().map(|s| s as u32) } else { None } },
             None => return,
         },
+        // (0.3.84) page parts of one's own (blocks.rs)
+        Some("parts") => UserEvent::PartsList,
+        Some("partSave") => match (msg["name"].as_str(), msg["doc"].as_str()) {
+            (Some(name), Some(doc)) => UserEvent::PartSave { name: name.to_string(), school: msg["school"].as_bool().unwrap_or(false), doc: doc.to_string() },
+            _ => return,
+        },
+        Some("partDelete") => UserEvent::PartDelete(msg["id"].as_str().unwrap_or("").to_string()),
+        Some("partTake") => UserEvent::PartTake { token: msg["token"].as_u64().unwrap_or(0), id: msg["id"].as_str().unwrap_or("").to_string() },
         Some("clipPaste") => UserEvent::ClipPaste {
             token: msg["token"].as_u64().unwrap_or(0),
             have: msg["have"].as_str().filter(|i| clip::good_id(i)).unwrap_or("").to_string(),

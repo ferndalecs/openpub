@@ -211,6 +211,10 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Page parts of your own** (0.3.84), like Publisher's *Save as Building Block*: right-click what is
+    selected (a logo, an address block) > *Save as a page part*, and it is at the top of Insert >
+    *Page parts* in every publication. They are kept in `%APPDATA%\OpenPub\Page parts`. Staff who may write to the
+    school's template folder can share one with everybody: it goes in `Page parts` in that folder.
   * **Colour and font schemes** (0.3.83), as in Publisher: Page > *Colours* gives the whole publication
     one of 16 sets of colours, or four of your own (a school's colours), and Page > *Fonts* a pair of fonts,
     one for headings and one for the rest. What follows a Publisher file's own scheme is read from

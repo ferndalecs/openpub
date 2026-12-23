@@ -66,7 +66,7 @@ Usable on the `msiexec` command line and, with the same names, on the `OpenPubSe
 | `ASSOCIATEPUB` | `1` | `1`: also set the machine default for `.pub` to OpenPub. `0`: only register OpenPub as an available "Open with" handler for `.pub`. Use `0` on PCs that keep Microsoft Publisher. |
 | `DESKTOPSHORTCUT` | `0` | `1`: create an all-users desktop shortcut. |
 | `INSTALLFOLDER` | `%ProgramFiles%\OpenPub` | Install directory. |
-| `TEMPLATEFOLDER` | none | The school's template folder (0.3.67), for example `\\server\share\OpenPub templates`. The publications in it (`.opub` and `.pub`, not those in folders inside it) are listed on File > New under "From your school"; one opens as an untitled copy, so pupils can't save over it. Written to `HKLM\Software\OpenPub`, value `TemplateFolder`. Environment variables such as `%USERPROFILE%` may be used in it (write `%%` for `%` in a batch file). |
+| `TEMPLATEFOLDER` | none | The school's template folder (0.3.67), for example `\\server\share\OpenPub templates`. The publications in it (`.opub` and `.pub`, not those in folders inside it) are listed on File > New under "From your school"; one opens as an untitled copy, so pupils can't save over it. A folder in it called `Page parts` (0.3.84) holds page parts for everybody, which staff who may write there add from OpenPub. Written to `HKLM\Software\OpenPub`, value `TemplateFolder`. Environment variables such as `%USERPROFILE%` may be used in it (write `%%` for `%` in a batch file). |
 
 **The template folder by policy.** Instead of (or as well as) the property, set the string value
 `TemplateFolder` under `HKLM\Software\Policies\OpenPub` with Group Policy Preferences or Intune.

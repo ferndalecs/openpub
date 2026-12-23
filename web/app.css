@@ -531,8 +531,20 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 .askcheck { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
 #tplsave .askfield { display: inline-flex; margin-right: 10px; }
 #tplsave input { width: 260px; }
-#ask, #linkask, #qrask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
-#ask[hidden], #linkask[hidden], #qrask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
+#ask, #linkask, #qrask, #partask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+#ask[hidden], #linkask[hidden], #qrask[hidden], #partask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
+.askcheck { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
+.askcheck[hidden] { display: none; }
+#partsay:empty { display: none; }
+.partown { position: relative; min-width: 0; display: flex; }
+.partown .part { flex: 1; min-width: 0; }
+.partown .part > span:last-child { max-width: calc(100% - 24px); margin-right: 18px; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+#bar .pop.parts button.partdel { position: absolute; bottom: 2px; right: 2px; width: 22px; min-width: 0; height: 22px; padding: 0; justify-content: center; border: 1px solid transparent; border-radius: 4px; background: #fff; color: var(--muted); font-size: 15px; line-height: 1; opacity: .75; }
+#bar .pop.parts button.partdel:hover, #bar .pop.parts button.partdel:focus-visible { opacity: 1; color: #a4262c; border-color: #a4262c; }
+.partsure { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid #a4262c; border-radius: 6px; font-size: 12.5px; }
+.partsure span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#bar .pop.parts .partsure button, #bar .pop.parts button#partsave { width: auto; justify-content: center; border: 1px solid var(--bar-line); }
+#bar .pop.parts button#partsave { width: 100%; height: 30px; flex: none; margin: 4px 0 8px; }
 #listask .askbox { max-width: 640px; width: calc(100vw - 80px); }
 #listtext { display: block; width: 100%; height: 170px; box-sizing: border-box; margin: 0 0 8px; padding: 8px; font: 13px/1.45 Consolas, monospace; white-space: pre; border: 1px solid #8a8578; border-radius: 5px; color: var(--ink); background: #fff; resize: vertical; tab-size: 16; }
 #listsay { min-height: 20px; }
@@ -641,7 +653,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #listask, #flowask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #partask, #listask, #flowask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }

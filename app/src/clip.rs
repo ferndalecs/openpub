@@ -183,6 +183,13 @@ pub fn shapes_json(doc: &Document, offset: usize) -> Value {
     shapes
 }
 
+/// How tall the lines of the copy's fonts are, for a publication that hasn't met them.
+pub fn fonts_json(doc: &Document) -> Value {
+    let fonts: serde_json::Map<String, Value> =
+        openpub_core::fonts::used(doc).into_iter().filter_map(|f| openpub_core::fonts::metrics(&f).and_then(|m| serde_json::to_value(m).ok()).map(|m| (f, m))).collect();
+    Value::Object(fonts)
+}
+
 /// Copies left in the folder for more than a day are thrown away (at start-up).
 pub fn tidy(dir: &Path) {
     let old = |p: &Path| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 24 * 3600);

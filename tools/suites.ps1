@@ -62,6 +62,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'designtest', 150),
   @('samples\Worksheet_8.pub', 'partstest', 120),
   @('samples\Worksheet_8.pub', 'schemetest', 150),
+  @('samples\Worksheet_8.pub', 'ownparttest', 120),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
@@ -99,6 +100,12 @@ foreach ($t in $tests) {
   # (smalltest: a window the size of the school test PC's 1024x768 screen)
   $size = $env:OPENPUB_TEST_SIZE
   if ($t[1] -eq 'smalltest') { $env:OPENPUB_TEST_SIZE = '1024,700' }
+  # (ownparttest: no parts yet, and a school template folder to share them in)
+  if ($t[1] -eq 'ownparttest') {
+    Remove-Item -Recurse -Force out\parts-test, out\school-parts -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force out\school-parts | Out-Null
+    $env:OPENPUB_TEMPLATES = "$PWD\out\school-parts"
+  }
   # (templatetest: a school template folder with two publications, one in a folder inside it)
   if ($t[1] -eq 'templatetest') {
     Remove-Item -Recurse -Force out\school-templates -ErrorAction SilentlyContinue
