@@ -52,6 +52,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'mastertest', 150),
   @('samples\probe\probe-more.pub', 'droptest', 120),
   @('samples\Worksheet_8.pub', 'fittest', 90),
+  @('samples\probe\probe-compat.pub', 'likepubtest', 60),
   @('samples\Worksheet_8.pub', 'mailtest', 90),
   @('samples\Worksheet_8.pub', 'wordfiletest', 90),
   @('samples\Worksheet_8.pub', 'fixtest', 150),

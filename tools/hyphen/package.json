@@ -4,6 +4,7 @@
   "description": "Build-time only: sources for web/hyphen.js",
   "dependencies": {
     "hypher": "0.2.5",
-    "hyphenation.en-gb": "0.2.1"
+    "hyphenation.en-gb": "0.2.1",
+    "hyphenation.en-us": "0.2.1"
   }
 }

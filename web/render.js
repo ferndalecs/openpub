@@ -18,7 +18,7 @@
 .op-turn { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .op-flow.op-cut { height: var(--op-cut); overflow: visible; overflow-y: clip; }
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
-.op-para span { font-kerning: normal; }
+.op-split::after { content: '-'; }
 .op-tab { display: inline-block; text-indent: 0; white-space: pre; }
 .op-tab[data-lead]::before { content: attr(data-lead); display: block; text-align: right; padding-right: var(--op-lead-pad, 0); letter-spacing: 0; overflow-x: clip; overflow-y: visible; text-decoration: none; }
 .op-obj { display: inline-block; position: relative; text-indent: 0; vertical-align: baseline; }
@@ -289,6 +289,7 @@
     // character spacing: tracking scales every character's width (CSS adds a fixed amount per
     // character, so use the average width of this run's characters); kerning adds points
     let ls = run.kerning || 0;
+    if (!kerned(run)) s.fontKerning = 'none';
     if (run.tracking && run.tracking !== 1 && run.text) {
       const chars = [...run.text].length;
       // (a hair tighter: Publisher's own character widths are rounded, and lines it just fits
@@ -318,11 +319,16 @@
     }
   }
 
+  /** Whether a run's pairs of letters are kerned: from 14 pt up in Publisher, unless the text says
+   * otherwise (0.3.89: measured in the PDF it made of a test page, and in its newsletters'). */
+  const kerned = (run) => !(run.size < (run.kern_from || 14));
+
   /** Width of text in a run's font, in points. */
   let widthCanvas = null;
   function textWidth(run, text) {
     if (!widthCanvas) widthCanvas = document.createElement('canvas').getContext('2d');
     widthCanvas.font = `${run.italic ? 'italic ' : ''}${run.bold ? 'bold ' : ''}100px ${fontFamily(run.font)}`;
+    widthCanvas.fontKerning = kerned(run) ? 'normal' : 'none';
     return widthCanvas.measureText(symbolText(text, run.font)).width * run.size / 100;
   }
 
@@ -376,7 +382,7 @@
   // (a web or e-mail address - or "page:<id>", another page of the publication: 0.3.64)
   const runLink = (run) => (typeof run.link === 'string' && (/^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) || /^page:\d{1,9}$/.test(run.link)) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
-    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, scale: run.scale || 0, lang: run.lang || 0, sc: run.sc || '', highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
+    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, kern_from: run.kern_from || 0, scale: run.scale || 0, lang: run.lang || 0, sc: run.sc || '', highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
   }
   function paraKey(p) {
     const o = Object.assign({}, p);
@@ -601,6 +607,7 @@
       d.appendChild(span);
     }
     trailingSpaces(d);
+    if (p[SPLIT] && d.lastElementChild) d.lastElementChild.classList.add('op-split');
     return d;
   }
 
@@ -1721,7 +1728,8 @@
       // the pieces a line can't end inside: no spaces, hyphens or hyphenation points
       const re = /[^\s­​-]{2,}/g;
       for (let m = re.exec(tn.data); m; m = re.exec(tn.data)) {
-        const at = (i) => { rg.setStart(tn, i); rg.setEnd(tn, i + 1); return rg.getClientRects()[0]; };
+        // (the last box: a letter that starts a line can have an empty one at the end of the line before)
+        const at = (i) => { rg.setStart(tn, i); rg.setEnd(tn, i + 1); const l = rg.getClientRects(); return l[l.length - 1]; };
         const first = at(m.index), last = at(m.index + m[0].length - 1);
         if (!first || !last || Math.abs(first.top - last.top) < 1) continue; // not broken
         // its first line, in the flow (below any shift for centred text)
@@ -1733,7 +1741,8 @@
         let width = 0;
         for (const r of rg.getClientRects()) width += r.width / k;
         const para = span.closest('.op-para');
-        const need = Math.min(width, para ? para.getBoundingClientRect().width / k : W.cw) - 0.5;
+        // (at least as wide as where it was broken: it didn't fit there, however little it lacked)
+        const need = Math.max(Math.min(width, para ? para.getBoundingClientRect().width / k : W.cw) - 0.5, Math.min(...beside.map((s) => s.R - s.L)) + 0.01);
         // down through the stretches too narrow for it
         let to = top;
         for (const s of slabs) {
@@ -1750,6 +1759,71 @@
       }
     }
     return null;
+  }
+
+  // Publisher only breaks a word when there is a good deal of room left on the line: its
+  // "hyphenation zone", a quarter of an inch (0.3.89; none of the 175 broken words in the PDFs it
+  // made of its own newsletters and leaflets had less). The browser breaks a word wherever a part
+  // of it fits. Going down each paragraph, a word broken with less room than that is given back
+  // whole to the next line, by taking out its hyphenation points.
+  const ZONE = 18.25; // (points, from the end of the space; a little over for the measuring)
+  function keepZone(root, k) {
+    const rg = document.createRange();
+    const rectAt = (tn, i) => { rg.setStart(tn, i); rg.setEnd(tn, i + 1); const l = rg.getClientRects(); return l[l.length - 1]; };
+    for (const para of root.querySelectorAll('.op-para')) {
+      if (para.textContent.indexOf('\u00ad') < 0) continue;
+      // (measured as if to the left: justified and centred lines have their room elsewhere)
+      const align = para.style.textAlign;
+      if (align && align !== 'left') para.style.textAlign = 'left';
+      for (const span of para.querySelectorAll('span')) {
+        const tn = span.firstChild;
+        if (!tn || tn.nodeType !== 3 || tn !== span.lastChild || tn.data.indexOf('\u00ad') < 0) continue;
+        if (span.getClientRects().length < 2) continue; // (all on one line)
+        const re = /[^\s]*\u00ad[^\s]*/g;
+        for (let m = re.exec(tn.data); m; m = re.exec(tn.data)) {
+          const at = m.index, word = m[0];
+          const first = rectAt(tn, at), last = rectAt(tn, at + word.length - 1);
+          if (!first || !last || last.top - first.top < first.height * 0.5) continue; // (not broken)
+          // (a word alone on a line narrower than the zone too: beside a shape it then goes below,
+          // wholeWords)
+          if (!((lineEnd(para, first, k) - first.left) / k < ZONE)) continue;
+          const whole = word.replace(/\u00ad/g, '');
+          tn.replaceData(at, word.length, whole);
+          re.lastIndex = at + whole.length;
+        }
+      }
+      para.style.textAlign = align;
+    }
+  }
+  // A single word that Publisher fitted to its box ("Best fit") may be a hair too wide here: its
+  // last letter would go to a line of its own, out of sight. Its letters are moved together
+  // instead, by up to a twenty-fifth of the line in all.
+  function keepFitted(root, k) {
+    for (const flow of root.querySelectorAll('.op-flow')) {
+      if (!flow.opFitted) continue;
+      for (const span of flow.querySelectorAll('.op-para > span:only-child')) {
+        const tn = span.firstChild;
+        if (!tn || tn !== span.lastChild || tn.nodeType !== 3 || !/^\S{2,60}$/.test(tn.data) || span.getClientRects().length < 2) continue;
+        const line = span.parentNode.getBoundingClientRect().width / k, was = span.style.letterSpacing;
+        span.style.whiteSpace = 'nowrap';
+        const over = span.getBoundingClientRect().width / k - line;
+        if (over > 0 && over < line / 25) span.style.letterSpacing = `${((parseFloat(was) || 0) - (over + 0.2) / tn.data.length).toFixed(3)}pt`;
+        else if (over >= line / 25) span.style.whiteSpace = '';
+      }
+    }
+  }
+  /** Where the line a piece of text (its rectangle) is on ends: the paragraph's edge, or the shape
+   * the text makes way for. */
+  function lineEnd(para, r, k) {
+    // (in columns, the paragraph's part in this one)
+    const part = [...para.getClientRects()].find((q) => q.left <= r.left + 1 && q.right >= r.left && q.top <= r.top + 1 && q.bottom >= r.bottom - 1);
+    let end = (part || para.getBoundingClientRect()).right;
+    const flow = para.closest('.op-flow'), W = flow && flow.opWrap;
+    if (W && !W.cols && W.slabs) {
+      const f = flow.getBoundingClientRect(), top = (r.top - f.top) / k - (W.shift || 0), bottom = (r.bottom - f.top) / k - (W.shift || 0);
+      for (const s of W.slabs) if (s.a < bottom - 1 && s.b > top + 1) end = Math.min(end, f.left + s.R * k);
+    }
+    return end;
   }
 
   function snapWraps(flows, k) {
@@ -1901,10 +1975,11 @@
     box.style.justifyContent = body.valign === 'middle' ? 'center' : body.valign === 'bottom' ? 'flex-end' : 'flex-start';
     // (kept and put back: a frame inside this text - an inline text box - sets its own)
     const noHyphen = ctx.noHyphen;
-    ctx.noHyphen = !!frame && frame.w < 30;
+    ctx.noHyphen = !!body.no_hyphen || (!!frame && frame.w < 30);
     const flow = renderFlow(body.paras, ctx);
     ctx.noHyphen = noHyphen;
     flow.opOwner = owner;
+    flow.opFitted = body.fit === 'best' || body.fit === 'shrink';
     if (ctx.editable && frame && frame.kind === 'text' && !owner.chain && body.paras.every((p) => p.runs.every((r) => !r.object && !/\S/.test(r.text)))) flow.classList.add('op-blank');
     // Centring and bottom alignment leave out the extra line spacing under the last line
     // (measured: tools/makeprobe4.ps1)
@@ -2174,6 +2249,16 @@
     return shape.kind !== 'line' && ![20, 32, 33, 34, 35, 36, 37, 38, 39, 40].includes(shape.shape_type);
   }
 
+  /** Keeps a line as thick all the way round when its path is stretched. The browser then takes
+   * the width as CSS pixels, not as the drawing's points: a 15 pt frame came out 11 pt (0.3.89). */
+  function evenStroke(node) {
+    node.setAttribute('vector-effect', 'non-scaling-stroke');
+    for (const at of ['stroke-width', 'stroke-dasharray']) {
+      const v = node.getAttribute(at);
+      if (v) node.setAttribute(at, v.split(' ').map((n) => +(parseFloat(n) * 96 / 72).toFixed(3)).join(' '));
+    }
+  }
+
   /** Draws one layer (fills or strokes) of a shape's geometry into an SVG element. */
   function drawPaths(svg, shape, geo, layer) {
     const lw = shape.line ? shape.line.width : 0;
@@ -2215,14 +2300,14 @@
         for (const [a, b] of parts) {
           const n = node.cloneNode();
           n.setAttribute('stroke-width', (b - a) * lw);
-          n.setAttribute('vector-effect', 'non-scaling-stroke');
+          evenStroke(n);
           n.setAttribute('transform', scaleAbout(base + (a + b) / 2 * lw));
           svg.appendChild(n);
         }
         continue;
       }
       if (inset) {
-        node.setAttribute('vector-effect', 'non-scaling-stroke');
+        evenStroke(node);
         node.setAttribute('transform', scaleAbout(lw / 2));
       }
       svg.appendChild(node);
@@ -2351,6 +2436,19 @@
       // ...and in Publisher (0.3.60, model.rs Shape::lum_contrast): one straight line for every
       // colour value, which CSS's own brightness() isn't - an SVG filter, in the picture's own
       // colour space
+      // a picture in shades of one colour (0.3.89; Publisher's Recolor Picture): each point is as
+      // far from that colour to white as it is light
+      let recolour = '';
+      if (shape.recolor && /^#[0-9a-f]{6}$/i.test(shape.recolor.color || '')) {
+        const id = 'opl' + (++gradId);
+        const defs = svgEl('svg', { class: 'op-svg', width: 0, height: 0 });
+        const f = svgEl('filter', { id, 'color-interpolation-filters': 'sRGB', x: 0, y: 0, width: 1, height: 1 });
+        const row = (i) => { const c = parseInt(shape.recolor.color.slice(i, i + 2), 16) / 255; return [0.299, 0.587, 0.114].map((k) => (k * (1 - c)).toFixed(4)).join(' ') + ' 0 ' + c.toFixed(4); };
+        f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: `${row(1)} ${row(3)} ${row(5)} 0 0 0 1 0` }));
+        defs.appendChild(f);
+        d.appendChild(defs);
+        recolour = `url(#${id})`;
+      }
       const lc = shape.lum_contrast > 0 ? Math.min(100, shape.lum_contrast) : 1, lb = Math.max(-0.5, Math.min(0.5, +shape.lum_bright || 0));
       if (Math.abs(lc - 1) > 0.0005 || Math.abs(lb) > 0.0005) {
         const id = 'opl' + (++gradId);
@@ -2364,6 +2462,7 @@
         d.appendChild(defs);
         fl.unshift(`url(#${id})`);
       }
+      if (recolour) fl.splice(Math.abs(lc - 1) > 0.0005 || Math.abs(lb) > 0.0005 ? 1 : 0, 0, recolour);
       if (fl.length) img.style.filter = fl.join(' ');
       // a see-through picture (a watermark behind text)
       if (shape.transparency > 0) img.style.opacity = String(1 - Math.min(0.95, shape.transparency));
@@ -2580,7 +2679,7 @@
           if (shape.fill) paint(t, { fill: shape.fill, line: shape.line }, svg);
           else paint(t, { line: shape.line }, svg);
           if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
-          if (shape.line) { t.setAttribute('vector-effect', 'non-scaling-stroke'); t.setAttribute('paint-order', 'stroke'); }
+          if (shape.line) { evenStroke(t); t.setAttribute('paint-order', 'stroke'); }
           stack.appendChild(t);
         });
       });
@@ -2624,7 +2723,7 @@
       else paint(t, { line: shape.line }, svg);
       if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
       // a stroke on stretched text would be stretched too
-      if (shape.line) { t.setAttribute('vector-effect', 'non-scaling-stroke'); t.setAttribute('paint-order', 'stroke'); }
+      if (shape.line) { evenStroke(t); t.setAttribute('paint-order', 'stroke'); }
       g.appendChild(t);
     });
     addDepth(shape, svg, g);
@@ -2848,7 +2947,7 @@
         if (f) paint(tx, { fill: f, line: shape.line }, svg);
         else paint(tx, { line: shape.line }, svg);
         if (!f && !shape.line) tx.setAttribute('fill', '#000000');
-        if (shape.line) { tx.setAttribute('vector-effect', 'non-scaling-stroke'); tx.setAttribute('paint-order', 'stroke'); }
+        if (shape.line) { evenStroke(tx); tx.setAttribute('paint-order', 'stroke'); }
       }
       svg.appendChild(letters);
     } else {
@@ -2872,7 +2971,7 @@
         for (const tx of letters.children) {
           tx.setAttribute('fill', 'none');
           paint(tx, { line: shape.line }, svg);
-          tx.setAttribute('vector-effect', 'non-scaling-stroke');
+          evenStroke(tx);
         }
         svg.appendChild(letters);
       }
@@ -2938,7 +3037,7 @@
       let cellW = -m[0] - m[2];
       for (let k = c.c0; k <= c1; k++) cellW += t.cols[k];
       const noHyphen = ctx.noHyphen;
-      ctx.noHyphen = cellW < 30;
+      ctx.noHyphen = !!t.no_hyphen || cellW < 30;
       const cellFlow = renderFlow(c.paras, ctx);
       ctx.noHyphen = noHyphen;
       cellFlow.opOwner = c;
@@ -3201,6 +3300,7 @@
   const runLen = (r) => (r.object ? 1 : r.text.length);
 
   /** Paragraphs from position `from` up to (not including) `to` (null = the end). */
+  const SPLIT = Symbol('split');
   function sliceStory(paras, from, to) {
     const out = [];
     const end = to || { p: paras.length, o: 0 };
@@ -3217,7 +3317,12 @@
       }
       const para = Object.assign({}, src, { runs: runs.length ? runs : [Object.assign({}, src.runs[0] || {}, { text: '' })] });
       if (a > 0) { para.bullet = null; para.drop = null; para.first = 0; para.before = 0; } // a paragraph carried on from the previous frame
-      if (b < Infinity) para.after = 0;
+      if (b < Infinity) {
+        para.after = 0;
+        // a word broken where the box is full keeps its hyphen (only drawn: a symbol isn't saved)
+        const t = src.runs.map((r) => (r.object ? '\ufffc' : r.text)).join('');
+        if (/[A-Za-zÀ-ɏ]/.test(t[b - 1] || '') && /[a-zß-ɏ]/.test(t[b] || '')) para[SPLIT] = true;
+      }
       out.push(para);
     }
     return out;
@@ -3274,7 +3379,8 @@
         r.setStart(it.node, it.i);
         r.setEnd(it.node, it.i + 1);
         const rects = r.getClientRects();
-        return rects.length ? rects[0].bottom + (it.node.parentNode.opBelow || 0) * px : -Infinity;
+        // (the last: a letter after a broken word's hyphen has an empty one at the end of that line too)
+        return rects.length ? rects[rects.length - 1].bottom + (it.node.parentNode.opBelow || 0) * px : -Infinity;
       };
       let lo = 0, hi = items.length; // first item that doesn't fit
       while (lo < hi) {
@@ -3333,6 +3439,7 @@
     frame.appendChild(made);
     host.appendChild(frame);
     layoutTabs(tctx);
+    keepZone(frame, 96 / 72);
     snapWraps(tctx.wrapFlows, 96 / 72);
     const cut = overflowPoint(box);
     frame.remove();
@@ -3439,16 +3546,43 @@
       const w = s.w * c + s.h * si, h = s.w * si + s.h * c, cx = s.x + s.w / 2, cy = s.y + s.h / 2;
       return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
     };
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      if (!f.text) continue;
+    // the frames: those on the page itself, and those in groups (they only make way for what
+    // Publisher says is in theirs). Not in a turned or mirrored group: its text is laid out unturned.
+    const frames = [];
+    const inGroup = (g) => {
+      if (g.rotation || g.flip_h || g.flip_v) return;
+      for (const c of g.children || []) {
+        if (c.kind === 'group') inGroup(c);
+        else if (c.text && c.text.wrap_with && c.text.wrap_with.length) frames.push([c, -1]);
+      }
+    };
+    list.forEach((s, i) => { if (s.kind === 'group') inGroup(s); else if (s.text) frames.push([s, i]); });
+    // The objects in a group that are in `names`: Publisher names the objects themselves, not
+    // their group (0.3.89: a picture with its caption). As they stand on the page.
+    const named = (g, names, out) => {
+      for (let c of g.children || []) {
+        if (c.hidden) continue;
+        if (g.rotation || g.flip_h || g.flip_v) c = placedIn(c, g);
+        if (names.has(c.seq)) out.push(c.from_master === g.from_master ? c : Object.assign({}, c, { from_master: g.from_master }));
+        else if (c.kind === 'group') named(c, names, out);
+      }
+      return out;
+    };
+    for (const [f, i] of frames) {
       const fr = [f.x, f.y, f.x + f.w, f.y + f.h];
       const rects = [];
       // the shapes Publisher found in this frame's way when it saved the file (shapes added in
       // OpenPub, numbered from 1000000, always count)
       const allowed = f.text.wrap_with ? new Set(f.text.wrap_with) : null;
+      const others = [];
       for (let j = i + 1; j < list.length; j++) {
         const o = list[j];
+        if (i < 0 && !(o.seq < 1000000)) continue;
+        if (o.kind === 'group' && allowed && o.seq < 1000000 && !allowed.has(o.seq)) { if (!o.hidden) named(o, allowed, others); }
+        else others.push(o);
+      }
+      for (const o of others) {
+        if (o === f || (i < 0 && o.seq === f.seq)) continue;
         const mode = o.wrap || 'square';
         if (o.hidden || mode === 'none' || (o.from_master && !f.from_master)) continue;
         if (allowed && o.seq < 1000000 && !allowed.has(o.seq)) continue;
@@ -3482,6 +3616,19 @@
       }
       if (rects.length) out.set(f, rects);
     }
+    return out;
+  }
+
+  /** A member of a turned or mirrored group as it stands on the page. */
+  function placedIn(c, g) {
+    const gx = g.x + g.w / 2, gy = g.y + g.h / 2, a = (g.rotation || 0) * Math.PI / 180;
+    const dx = (c.x + c.w / 2 - gx) * (g.flip_h ? -1 : 1), dy = (c.y + c.h / 2 - gy) * (g.flip_v ? -1 : 1);
+    const mx = gx + dx * Math.cos(a) - dy * Math.sin(a) - c.x - c.w / 2, my = gy + dx * Math.sin(a) + dy * Math.cos(a) - c.y - c.h / 2;
+    const move = (s) => Object.assign({}, s, { x: s.x + mx, y: s.y + my }, s.children ? { children: s.children.map(move) } : null);
+    const out = move(c);
+    out.rotation = (!!g.flip_h !== !!g.flip_v ? -1 : 1) * (c.rotation || 0) + (g.rotation || 0);
+    if (g.flip_h) out.flip_h = !c.flip_h;
+    if (g.flip_v) out.flip_v = !c.flip_v;
     return out;
   }
 
@@ -3579,6 +3726,8 @@
     pg.lang = 'en-GB';
     wrap.opFinish = () => {
       layoutTabs(ctx);
+      keepFitted(pg, ctx.pxPerPt());
+      keepZone(pg, ctx.pxPerPt());
       snapWraps(ctx.wrapFlows, ctx.pxPerPt());
       ctx.wrapFlows.length = 0;
       hideOverflow(pg);

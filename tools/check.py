@@ -58,4 +58,5 @@ for slug, path in samples():
     mean = sum(vals.values()) / max(1, len(vals))
     worst = sorted(vals.items(), key=lambda kv: -kv[1])[:6]
     print(f'{slug}: {len(vals)} pages, mean diff {mean:.2f}; worst ' + ', '.join(f'p{k} {v:.1f}' for k, v in worst))
-scores_path.write_text(json.dumps(scores, indent=1))
+if "--no-scores" not in sys.argv:  # (several of these at the same time would write over each other)
+    scores_path.write_text(json.dumps(scores, indent=1))

@@ -9,100 +9,7 @@ fn emu(v: u32) -> f64 {
     v as i32 as f64 / PT
 }
 
-/// The elements of an Escher array property (IMsoArray: count, allocated count, element size,
-/// then the elements). An element size of 0xFFF0 means 4 bytes.
-fn mso_array(b: &[u8]) -> Option<(usize, &[u8])> {
-    if b.len() < 6 {
-        return None;
-    }
-    let n = u16::from_le_bytes([b[0], b[1]]) as usize;
-    let cb = match u16::from_le_bytes([b[4], b[5]]) {
-        0xfff0 => 4,
-        v => v as usize,
-    };
-    if cb == 0 || 6 + n.checked_mul(cb)? > b.len() {
-        return None;
-    }
-    Some((cb, &b[6..6 + n * cb]))
-}
-
-/// A freeform outline (vertices 0x145, segments 0x146, drawn in the box 0x140-0x143) as an SVG
-/// path in that box. Segments: line to, curve to (3 points), move to, close, end, escapes (their
-/// points are skipped). Without segments the points are joined by lines.
-fn freeform_path(s: &EShape) -> Option<Path> {
-    let (cb, raw) = mso_array(s.complex.get(&0x145)?)?;
-    let pts: Vec<(f64, f64)> = match cb {
-        8 => raw.chunks_exact(8).map(|c| (i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64, i32::from_le_bytes([c[4], c[5], c[6], c[7]]) as f64)).collect(),
-        4 => raw.chunks_exact(4).map(|c| (i16::from_le_bytes([c[0], c[1]]) as f64, i16::from_le_bytes([c[2], c[3]]) as f64)).collect(),
-        _ => return None,
-    };
-    if pts.len() < 2 {
-        return None;
-    }
-    let geo_v = |id: u16, d: i32| s.props.get(&id).map(|v| *v as i32).unwrap_or(d) as f64;
-    let geo = [geo_v(0x140, 0), geo_v(0x141, 0), geo_v(0x142, 21600), geo_v(0x143, 21600)];
-    if !(geo[2] > geo[0] && geo[3] > geo[1]) {
-        return None;
-    }
-    let segs: Option<Vec<u16>> = s.complex.get(&0x146).and_then(|b| mso_array(b)).and_then(|(cb, raw)| (cb == 2).then(|| raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()));
-    let mut d = String::new();
-    let mut i = 0;
-    let mut open = false;
-    let put = |d: &mut String, cmd: char, p: &[(f64, f64)]| {
-        d.push(cmd);
-        for (x, y) in p {
-            d.push_str(&format!("{} {} ", x, y));
-        }
-    };
-    match segs {
-        Some(segs) if !segs.is_empty() => {
-            for v in segs {
-                let kind = v >> 13;
-                let n = (v & 0x1fff).max(1) as usize;
-                match kind {
-                    0 | 1 => {
-                        let per = if kind == 0 { 1 } else { 3 };
-                        for _ in 0..n {
-                            if i + per > pts.len() {
-                                break;
-                            }
-                            if !open {
-                                // (a path that doesn't start with a move starts at its last point)
-                                put(&mut d, 'M', &pts[i.saturating_sub(1)..i.max(1)]);
-                                open = true;
-                            }
-                            put(&mut d, if kind == 0 { 'L' } else { 'C' }, &pts[i..i + per]);
-                            i += per;
-                        }
-                    }
-                    2 => {
-                        if i < pts.len() {
-                            put(&mut d, 'M', &pts[i..i + 1]);
-                            i += 1;
-                            open = true;
-                        }
-                    }
-                    3 => {
-                        if open {
-                            d.push('Z');
-                        }
-                    }
-                    4 => open = false,
-                    _ => i += (v & 0xff) as usize, // escapes: their points aren't drawn
-                }
-            }
-        }
-        _ => {
-            put(&mut d, 'M', &pts[..1]);
-            put(&mut d, 'L', &pts[1..]);
-        }
-    }
-    let d = d.trim().to_string();
-    if d.len() < 3 {
-        return None;
-    }
-    Some(Path { d, geo })
-}
+use crate::outline::{mso_array, outline};
 
 /// Gradient colours (fill colour at 0, second colour at 1) laid out for a focus (0-1): the fill
 /// colour at the focus, the gradient mirrored on either side of it.
@@ -149,7 +56,7 @@ mod freeform_tests {
         s.complex.insert(0x146, array(2, &g));
         s.props.insert(0x142, 20);
         s.props.insert(0x143, 20);
-        let path = freeform_path(&s).unwrap();
+        let path = outline(&s.props, &s.complex, false).unwrap();
         assert_eq!(path.d, "M0 0 C10 0 20 10 20 20 L0 20 Z");
         assert_eq!(path.geo, [0.0, 0.0, 20.0, 20.0]);
     }
@@ -165,7 +72,7 @@ mod freeform_tests {
         };
         for _ in 0..4000 {
             let mut s = EShape::default();
-            for id in [0x145u16, 0x146] {
+            for id in [0x145u16, 0x146, 0x156] {
                 let len = (next() % 200) as usize;
                 let mut b: Vec<u8> = (0..len).map(|_| next() as u8).collect();
                 if b.len() >= 6 && next() % 2 == 0 {
@@ -182,7 +89,7 @@ mod freeform_tests {
                     s.props.insert(id, next());
                 }
             }
-            if let Some(p) = freeform_path(&s) {
+            if let Some(p) = outline(&s.props, &s.complex, false) {
                 assert!(p.d.len() < 200 * 40, "path too long: {}", p.d.len());
                 assert!(p.geo[2] > p.geo[0] && p.geo[3] > p.geo[1]);
             }
@@ -291,6 +198,9 @@ struct ContentsInfo {
     wraps: HashMap<u32, Vec<u32>>,
     /// text frame seq -> vertical alignment of its text (0 top, 1 middle, 2 bottom)
     valigns: HashMap<u32, u32>,
+    /// stories Publisher doesn't hyphenate, and how the text of others keeps fitting its box
+    no_hyphen: HashSet<u32>,
+    fits: HashMap<u32, u32>,
     /// text frame seq -> its position in a chain of linked frames sharing one story
     chains: HashMap<u32, u32>,
     /// text frame seq -> the stories of its "(Continued on page...)" and "(Continued from...)"
@@ -357,6 +267,21 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                     _ => String::new(),
                 };
                 pages.insert(*seq, PageInfo { seq: *seq, shapes, master: int(&bs, 0xd), is_master: kind == 3, visible, background: int(&bs, 0xa), ignore_master: has(&bs, 7), layout: int(&bs, 3), guides: int(&bs, 4), name });
+            }
+            // how each story is laid out (0.3.89; found by asking Publisher itself about 141 boxes
+            // of its designs): 4 there = hyphenation switched off; 5 = Text Fit, 1 best, 3 shrink
+            0x65 => {
+                let bs = chunk_blocks(d, *off);
+                for e in list(&bs, 2).unwrap_or(&[]) {
+                    let BVal::List(sub) = &e.val else { continue };
+                    let Some(id) = int(sub, 1) else { continue };
+                    if has(sub, 4) {
+                        info.no_hyphen.insert(id);
+                    }
+                    if let Some(v) = int(sub, 5) {
+                        info.fits.insert(id, v);
+                    }
+                }
             }
             0x4c => {
                 let bs = chunk_blocks(d, *off);
@@ -458,12 +383,34 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
         page_order = pages.keys().copied().collect();
         page_order.sort();
     }
+    // Every file's list ends with four pages of Publisher's own, always these numbers and never
+    // shown. In files made from its ready-made designs the first of them is marked as if it were
+    // in use, and came up as an empty page at the end. (An empty page somebody added stands before
+    // them.) One with something on it is kept, to be safe.
+    let own = built_in_pages(&page_order).to_vec();
     for seq in page_order {
+        if own.contains(&seq) && pages.get(&seq).is_some_and(|p| p.shapes.is_empty()) {
+            continue;
+        }
         if let Some(p) = pages.remove(&seq) {
             info.pages.push(p);
         }
     }
     info
+}
+
+/// The pages of Publisher's own at the end of a file's page list.
+fn built_in_pages(order: &[u32]) -> &[u32] {
+    const OWN: [u32; 4] = [269, 272, 275, 279];
+    if order.ends_with(&OWN) { &order[order.len() - 4..] } else { &[] }
+}
+
+#[cfg(test)]
+#[test]
+fn publishers_own_pages_are_told_from_the_users() {
+    assert_eq!(built_in_pages(&[300, 310, 269, 272, 275, 279]), &[269, 272, 275, 279]);
+    assert!(built_in_pages(&[300, 269, 272]).is_empty());
+    assert!(built_in_pages(&[269, 272, 275, 279, 300]).is_empty());
 }
 
 fn hex_color(c: [u8; 3]) -> String {
@@ -633,6 +580,7 @@ impl TextCtx<'_> {
                         _ => 0.0,
                     },
                     kerning: rp.kerning.map(|k| k as f64 / EMU_PER_PT).filter(|k| k.abs() < 200.0).unwrap_or(0.0),
+                    kern_from: rp.kern_from.map(|k| k as f64 / EMU_PER_PT).filter(|k| *k > 0.0 && *k < 2000.0 && (*k - 14.0).abs() > 0.01).unwrap_or(0.0),
                     // (measured: tools/makeprobe9.ps1)
                     scale: match rp.scale {
                         Some(t) if t != 1000 && (10..=6000).contains(&t) => t as f64 / 1000.0,
@@ -649,7 +597,7 @@ impl TextCtx<'_> {
                 // the paragraph mark keeps its formatting as an empty run, so that empty
                 // paragraphs get the right height
                 let same_format = |a: &Run, b: &Run| {
-                    a.inline.is_none() && b.inline.is_none() && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.scale == b.scale && a.field == b.field && a.link == b.link && a.underline_style == b.underline_style
+                    a.inline.is_none() && b.inline.is_none() && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.kern_from == b.kern_from && a.scale == b.scale && a.field == b.field && a.link == b.link && a.underline_style == b.underline_style
                 };
                 match para.runs.last_mut() {
                     // (words of one colour, only some of them marked as following the scheme, stay together)
@@ -1204,9 +1152,13 @@ impl<'a> Conv<'a> {
                 2 => 270.0,
                 _ => 0.0,
             },
-            // (how Publisher stores its Text Fit isn't known: its automation doesn't set it, and
-            // tools/makeprobe21.vbs got no file with it. The sizes stored are the fitted ones.)
-            fit: None,
+            // (the sizes stored are the fitted ones; how "Grow text box to fit" is stored isn't known)
+            fit: match self.info.fits.get(&story) {
+                Some(1) => Some("best".into()),
+                Some(3) => Some("shrink".into()),
+                _ => None,
+            },
+            no_hyphen: self.info.no_hyphen.contains(&story),
             paras,
             story,
             chain: 0,
@@ -1276,7 +1228,7 @@ impl<'a> Conv<'a> {
             }
             cells.push(cell);
         }
-        Some(Table { cols: t.col_w.clone(), rows: t.row_h.clone(), cells, exact_rows: None })
+        Some(Table { cols: t.col_w.clone(), rows: t.row_h.clone(), cells, no_hyphen: story.is_some_and(|id| info.no_hyphen.contains(&id)), exact_rows: None })
     }
 
     fn cell_fill(&mut self, cs: &EShape) -> Option<Fill> {
@@ -1317,8 +1269,15 @@ impl<'a> Conv<'a> {
         };
         if !s.children.is_empty() || s.flags & 0x1 != 0 {
             let from = s.group_rect.map(|r| [r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64]).unwrap_or(emu_rect);
-            let gm = GroupMap { from, to: emu_rect };
-            let r = self.rect_pt(emu_rect);
+            // (a group on its side: the stored box is the turned one, as for a single object below)
+            let mut to = emu_rect;
+            let turn = s.props.get(&0x04).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0).rem_euclid(360.0);
+            if (45.0..135.0).contains(&turn) || (225.0..315.0).contains(&turn) {
+                let (cx, cy, w, h) = ((to[0] + to[2]) / 2.0, (to[1] + to[3]) / 2.0, to[2] - to[0], to[3] - to[1]);
+                to = [cx - h / 2.0, cy - w / 2.0, cx + h / 2.0, cy + w / 2.0];
+            }
+            let gm = GroupMap { from, to };
+            let r = self.rect_pt(to);
             let mut g = Shape { seq: s.seq.unwrap_or(0), kind: "group".into(), x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1], from_master, ..Default::default() };
             g.rotation = s.props.get(&0x04).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0);
             g.flip_h = s.flags & 0x40 != 0;
@@ -1379,8 +1338,9 @@ impl<'a> Conv<'a> {
             }
         }
         // a freeform (drawn with the freeform, curve or scribble tool): its own outline
-        if s.shape_type == 0 && sh.image.is_none() {
-            sh.path = freeform_path(s);
+        // - and shapes of other kinds that Publisher has cut (0.3.89: a circle over the page's edge)
+        if sh.image.is_none() && sh.wordart.is_none() && !is_line && !is_table {
+            sh.path = outline(&s.props, &s.complex, s.shape_type != 0);
         }
         for id in 0x147u16..=0x150 {
             sh.adjust.push(s.props.get(&id).map(|v| *v as i32));
@@ -1465,6 +1425,12 @@ impl<'a> Conv<'a> {
                 sh.lum_bright = b.unwrap_or(0.0);
             }
         }
+        // a picture redrawn in shades of one colour (0.3.89)
+        if sh.image.is_some() {
+            if let Some(v) = s.props.get(&0x11a).copied().filter(|v| *v != 0xffff_ffff) {
+                sh.recolor = self.color(v).map(|color| Recolor { color, sc: scheme_slot(v) });
+            }
+        }
         // a web or e-mail address the object links to
         if sh.link.is_none() {
             sh.link = s.complex.get(&0x382).and_then(|b| hlink_address(b));
@@ -1506,10 +1472,6 @@ impl<'a> Conv<'a> {
         if [0x83f, 0x8bf].iter().any(|id| s.props.get(id).is_some_and(|v| v & 0x10001 == 0x10001)) {
             lost.push("effect");
         }
-        // (a picture redrawn in shades of one colour: shown in its own colours)
-        if sh.image.is_some() && s.props.contains_key(&0x11a) {
-            lost.push("recolour");
-        }
         if s.flags & 0x10 != 0 {
             lost.push("object");
         }
@@ -1542,12 +1504,27 @@ pub fn compute_wraps(doc: &mut Document) {
         [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0]
     }
     for page in &mut doc.pages {
-        let obstacles: Vec<(usize, u32, [f64; 4], String, [f64; 4], bool, bool)> = page
-            .shapes
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (i, s.seq, bounds(s), s.wrap.clone().unwrap_or_else(|| "square".into()), s.wrap_dist.unwrap_or([9.0, 0.0, 9.0, 0.0]), s.from_master, s.wordart.is_some()))
-            .collect();
+        type Obstacle = (usize, u32, [f64; 4], String, [f64; 4], bool, bool);
+        let obstacle = |i: usize, s: &Shape| -> Obstacle { (i, s.seq, bounds(s), s.wrap.clone().unwrap_or_else(|| "square".into()), s.wrap_dist.unwrap_or([9.0, 0.0, 9.0, 0.0]), s.from_master, s.wordart.is_some()) };
+        let obstacles: Vec<Obstacle> = page.shapes.iter().enumerate().map(|(i, s)| obstacle(i, s)).collect();
+        // the objects in groups: Publisher names those in a text's way, not their group (0.3.89:
+        // a picture with its caption)
+        fn members(s: &Shape, turned: bool, i: usize, out: &mut Vec<(usize, Shape)>) {
+            let turned = turned || s.rotation != 0.0 || s.flip_h || s.flip_v;
+            for c in &s.children {
+                let c = if turned { placed_in(c, s) } else { c.clone() };
+                members(&c, turned, i, out);
+                out.push((i, Shape { children: Vec::new(), text: None, table: None, ..c }));
+            }
+        }
+        let mut inside: Vec<Vec<Obstacle>> = Vec::new();
+        for (i, s) in page.shapes.iter().enumerate() {
+            let mut list = Vec::new();
+            if s.kind == "group" && s.seq < NEW_SHAPE_SEQ {
+                members(s, false, i, &mut list);
+            }
+            inside.push(list.iter().map(|(i, s)| obstacle(*i, s)).collect());
+        }
         for (i, frame) in page.shapes.iter_mut().enumerate() {
             let fr = [frame.x, frame.y, frame.x + frame.w, frame.y + frame.h];
             let from_master = frame.from_master;
@@ -1556,13 +1533,12 @@ pub fn compute_wraps(doc: &mut Document) {
             let allowed = t.wrap_with.clone();
             t.wrap.clear();
             t.wrap_seq.clear();
-            for (j, seq, r, wrap, d, master, wordart) in &obstacles {
-                // shapes Publisher didn't count as in the way stay out of it (new shapes count)
-                if let Some(a) = &allowed {
-                    if *seq < NEW_SHAPE_SEQ && !a.contains(seq) {
-                        continue;
-                    }
-                }
+            // shapes Publisher didn't count as in the way stay out of it (new shapes count)
+            let found = obstacles.iter().flat_map(|o| match &allowed {
+                Some(a) if o.1 < NEW_SHAPE_SEQ && !a.contains(&o.1) => inside[o.0].iter().filter(|c| a.contains(&c.1)).collect::<Vec<_>>(),
+                _ => vec![o],
+            });
+            for (j, seq, r, wrap, d, master, wordart) in found {
                 // WordArt wrapped tightly: around its letters, not its whole box
                 let mut r = *r;
                 if *wordart && (wrap == "tight" || wrap == "through") {
@@ -1602,6 +1578,25 @@ pub fn compute_wraps(doc: &mut Document) {
             }
         }
     }
+}
+
+/// A member of a turned or mirrored group as it stands on the page (its place and its turn; for a
+/// member that is itself a group, its members too).
+fn placed_in(c: &Shape, group: &Shape) -> Shape {
+    let (gx, gy) = (group.x + group.w / 2.0, group.y + group.h / 2.0);
+    let (mut dx, mut dy) = (c.x + c.w / 2.0 - gx, c.y + c.h / 2.0 - gy);
+    if group.flip_h {
+        dx = -dx;
+    }
+    if group.flip_v {
+        dy = -dy;
+    }
+    let (si, co) = group.rotation.to_radians().sin_cos();
+    let (x, y) = (gx + dx * co - dy * si - c.w / 2.0, gy + dx * si + dy * co - c.h / 2.0);
+    let mut out = c.clone();
+    shift(&mut out, x - c.x, y - c.y);
+    out.rotation = (if group.flip_h != group.flip_v { -c.rotation } else { c.rotation }) + group.rotation;
+    out
 }
 
 fn shift(s: &mut Shape, dx: f64, dy: f64) {

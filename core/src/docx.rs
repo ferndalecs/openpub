@@ -138,6 +138,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         images: &doc.images,
         image_colors: HashMap::new(),
         links: Vec::new(),
+        no_hyphen: false,
         link: None,
         descr: None,
     };
@@ -251,10 +252,10 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     }
     doc_rels.push_str("</Relationships>");
 
-    // Kerning, as OpenPub kerns its letters: lines then break where OpenPub breaks them far
-    // more often (62% -> 73% of words in place on nine samples). Not where text was placed
-    // line by line (the export that looks the same), which allows for Word not kerning.
-    let kern = if has_exact(doc) { "" } else { "<w:kern w:val=\"1\"/>" };
+    // Kerning from 14 pt up, as Publisher and OpenPub do (28 half points; a run may say otherwise).
+    // Not where text was placed line by line (the export that looks the same), which allows for
+    // Word not kerning.
+    let kern = if has_exact(doc) { "" } else { "<w:kern w:val=\"28\"/>" };
     let styles = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"{NS_W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/>{kern}<w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/><w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl w:val=\"0\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"1\"/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Caption\"><w:name w:val=\"caption\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:uiPriority w:val=\"99\"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/><w:tblCellMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"0\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style></w:styles>"
     );
@@ -807,6 +808,8 @@ struct Exporter<'a> {
     image_colors: HashMap<usize, Option<String>>,
     /// Web and e-mail addresses objects link to (relationship rIdLink<index>).
     links: Vec<String>,
+    /// Whether the text being written is never hyphenated (`TextBody::no_hyphen`).
+    no_hyphen: bool,
     /// The link of the object being written.
     link: Option<usize>,
     /// A description for the next object written (what a picture shows, for a screen reader).
@@ -1079,6 +1082,10 @@ impl<'a> Exporter<'a> {
                 } else if s.lum_contrast > 0.0 || s.lum_bright != 0.0 {
                     let (bright, contrast) = lum_percent(s.lum_contrast, s.lum_bright);
                     let _ = write!(fx, "<a:lum bright=\"{bright}\" contrast=\"{contrast}\"/>");
+                }
+                // in shades of one colour, from it to white
+                if let Some(c) = s.recolor.as_ref().map(|r| r.color.trim_start_matches('#')).filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit())) {
+                    let _ = write!(fx, "<a:duotone><a:srgbClr val=\"{}\"/><a:srgbClr val=\"FFFFFF\"/></a:duotone>", c.to_ascii_uppercase());
                 }
                 fx.insert_str(0, &alpha_xml(s.transparency));
                 fx
@@ -1606,6 +1613,7 @@ impl<'a> Exporter<'a> {
     /// outline drawn inside the edge - as Publisher does). `linked`: the frame is part of a
     /// chain of linked frames (its text may flow on to the next).
     fn text_body(&mut self, t: &TextBody, s: &Shape, extra: f64, page: u32, linked: bool) -> (String, String) {
+        self.no_hyphen = t.no_hyphen;
         let mut ins = t.margins;
         let content = if t.rotate == 0.0 && t.columns <= 1 {
             let area = [ins[0] + extra, ins[1] + extra, ins[2] + extra, ins[3] + extra];
@@ -1981,7 +1989,7 @@ impl<'a> Exporter<'a> {
             if let Some(o) = &r.object {
                 if let (Some(t), "table") = (&o.table, o.kind.as_str()) {
                     if !runs.is_empty() {
-                        out.push_str(&para_xml(p, mark, &runs, piece, hide, num));
+                        out.push_str(&para_xml(p, mark, &runs, piece, hide, num, self.no_hyphen));
                         runs.clear();
                     } else if piece == 0 && p.before >= 0.5 {
                         // a table can't have space above it
@@ -2047,7 +2055,7 @@ impl<'a> Exporter<'a> {
             let _ = write!(runs, "<w:r>{}{}</w:r>", rpr_raised(r, hide, self.raise(p, r)), text_xml(&r.text, &r.font));
         }
         if !runs.is_empty() || !emitted_table {
-            out.push_str(&para_xml(p, mark, &runs, piece, hide, num));
+            out.push_str(&para_xml(p, mark, &runs, piece, hide, num, self.no_hyphen));
             *ends_with_table = false;
         } else if p.after >= 0.5 {
             // the paragraph was nothing but the table: keep its space after
@@ -2259,7 +2267,9 @@ impl<'a> Exporter<'a> {
                                 p.spacing = 1.0;
                             }
                         }
+                        let around = std::mem::replace(&mut self.no_hyphen, t.no_hyphen);
                         o.push_str(&self.flow(&paras, page, &[]));
+                        self.no_hyphen = around;
                     }
                     _ => o.push_str(TINY_PARA),
                 }
@@ -2444,6 +2454,9 @@ fn rpr_spaced(r: &Run, hide: bool, add: i64) -> String {
     if r.scale > 0.0 && (r.scale - 1.0).abs() > 0.005 {
         let _ = write!(o, "<w:w w:val=\"{}\"/>", ((r.scale * 100.0).round() as i64).clamp(1, 600));
     }
+    if r.kern_from > 0.0 {
+        let _ = write!(o, "<w:kern w:val=\"{}\"/>", ((r.kern_from * 2.0).round() as i64).clamp(1, 3276));
+    }
     match r.script {
         1 => o.push_str("<w:vertAlign w:val=\"superscript\"/>"),
         2 => o.push_str("<w:vertAlign w:val=\"subscript\"/>"),
@@ -2534,7 +2547,7 @@ fn word_style(name: &str) -> Option<&'static str> {
     })
 }
 
-fn para_xml(p: &Para, mark: Option<&Run>, runs: &str, piece: usize, hide: bool, num: Option<u32>) -> String {
+fn para_xml(p: &Para, mark: Option<&Run>, runs: &str, piece: usize, hide: bool, num: Option<u32>, no_hyphen: bool) -> String {
     let mut o = String::from("<w:p><w:pPr>");
     if let Some(name) = p.style.as_deref().filter(|n| *n != "Body" && !n.is_empty()) {
         let id = word_style(name).map(str::to_string).unwrap_or_else(|| own_style_id(name));
@@ -2565,6 +2578,9 @@ fn para_xml(p: &Para, mark: Option<&Run>, runs: &str, piece: usize, hide: bool, 
             let _ = write!(o, " w:pos=\"{}\"/>", tw(t.pos));
         }
         o.push_str("</w:tabs>");
+    }
+    if no_hyphen {
+        o.push_str("<w:suppressAutoHyphens/>");
     }
     let before = if piece == 0 { p.before } else { 0.0 };
     let _ = write!(o, "<w:spacing w:before=\"{}\" w:after=\"{}\"", tw(before).max(0), tw(p.after).max(0));
@@ -3177,7 +3193,7 @@ mod tests {
         assert!(!has_exact(&doc));
         let out = dir.join("edit.docx");
         export_docx(&doc, &out).unwrap();
-        assert!(part(&out, "word/styles.xml").unwrap().contains("<w:kern w:val=\"1\"/>"));
+        assert!(part(&out, "word/styles.xml").unwrap().contains("<w:kern w:val=\"28\"/>"));
         // (which fonts are installed can only be told on Windows)
         if cfg!(windows) {
             let fonts = part(&out, "word/fontTable.xml").expect("a font table");
@@ -3188,6 +3204,23 @@ mod tests {
         }
         // the words are still in the font the publication names
         assert!(part(&out, "word/document.xml").unwrap().contains("w:ascii=\"Zzyzx Not A Font\""));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn text_that_is_not_hyphenated_stays_so_in_word() {
+        let dir = std::env::temp_dir().join(format!("opub-docx-hyph-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut plain = text_box("Arial", "Never split");
+        plain.text.as_mut().unwrap().no_hyphen = true;
+        let doc = Document { width: 595.0, height: 842.0, pages: vec![Page { shapes: vec![plain, text_box("Arial", "May be split")], ..Default::default() }], ..Default::default() };
+        let out = dir.join("hyph.docx");
+        export_docx(&doc, &out).unwrap();
+        let xml = part(&out, "word/document.xml").unwrap();
+        // (each box is written twice, for new and for old readers; the setting is on the first box only)
+        let near = |words: &str| { let at = xml.find(words).unwrap(); let from = xml[..at].rfind("<w:pPr>").unwrap(); xml[from..at].contains("<w:suppressAutoHyphens/>") };
+        assert!(near("Never split"));
+        assert!(!near("May be split"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

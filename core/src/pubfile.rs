@@ -318,7 +318,10 @@ fn parse_blip(d: &[u8], o: usize) -> Option<(Vec<u8>, Option<String>)> {
             if w < 8 || hh < 8 {
                 (w, hh) = (600, 600);
             }
-            let k = (2400.0 / w.max(hh) as f64).min(1.0);
+            // (small clip art is drawn larger than that: Publisher's designs enlarge it, and draw
+            // it with sharp edges)
+            let longest = w.max(hh) as f64;
+            let k = (2400.0 / longest).min((1200.0 / longest).max(1.0));
             let (w, hh) = (((w as f64) * k) as u32, ((hh as f64) * k) as u32);
             match crate::metafile::to_png(&data, ty == 0xF01B, w, hh) {
                 Some(png) => Some((png, None)),
@@ -586,6 +589,8 @@ struct RunProps {
     tracking: Option<u32>,
     /// extra character spacing in EMU
     kerning: Option<i32>,
+    /// the smallest size (EMU) whose letter pairs are kerned; 14 pt when not stored
+    kern_from: Option<u32>,
     /// character width in thousandths (500 = 50%)
     scale: Option<u32>,
     /// field type of the character (5 = page number)
@@ -661,6 +666,7 @@ fn run_props(bs: &[Block]) -> RunProps {
             (0x14, BVal::Int(v)) => r.all_caps = Some(*v != 0),
             (0x1f, BVal::Int(v)) => r.tracking = Some(*v),
             (0x1b, BVal::Int(v)) => r.kerning = Some(*v as i32),
+            (0x18, BVal::Int(v)) => r.kern_from = Some(*v),
             (0x20, BVal::Int(v)) => r.scale = Some(*v),
             (0x00, BVal::Int(v)) => r.field = Some(*v),
             (0x12, BVal::Int(v)) => r.lang = Some(*v),
@@ -771,6 +777,7 @@ impl RunProps {
             all_caps: self.all_caps.or(base.all_caps),
             tracking: self.tracking.or(base.tracking),
             kerning: self.kerning.or(base.kerning),
+            kern_from: self.kern_from.or(base.kern_from),
             scale: self.scale.or(base.scale),
             field: self.field,
             lang: self.lang.or(base.lang),
@@ -1252,6 +1259,9 @@ pub fn dump_text(path: &std::path::Path) -> Result<String, String> {
     for r in quill_refs(&s.quill).iter().filter(|r| r.name == "TCD " || r.name == "STRS" || r.name == "SYID") {
         let v: Vec<u32> = (0..(r.len / 4).min(40)).filter_map(|i| u32_at(&s.quill, r.offset + i * 4)).collect();
         let _ = writeln!(out, "{} {} : {:?}", r.name, r.id, v);
+    }
+    for r in quill_refs(&s.quill) {
+        let _ = writeln!(out, "TABLE {:?} {} at {:x} length {:x}", r.name, r.id, r.offset, r.len);
     }
     for (k, (id, a, b)) in q.stories.iter().enumerate() {
         let _ = writeln!(out, "STORY {id} index {k} chars {a}..{b}");

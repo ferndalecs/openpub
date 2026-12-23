@@ -2009,6 +2009,7 @@
     if (r.tracking) o.tracking = r.tracking;
     if (r.scale) o.scale = r.scale;
     if (r.kerning) o.kerning = r.kerning;
+    if (r.kern_from) o.kern_from = r.kern_from;
     if (r.field) o.field = r.field;
     if (r.lang) o.lang = r.lang;
     if (r.sc) o.sc = r.sc;
@@ -2018,7 +2019,7 @@
     if (r.object) o.object = r.object;
     return o;
   }
-  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '') && ((a.underline && a.underline_style) || '') === ((b.underline && b.underline_style) || '');
+  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.kern_from || 0) === (b.kern_from || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '') && ((a.underline && a.underline_style) || '') === ((b.underline && b.underline_style) || '');
 
   /** Reads the runs of one paragraph element (or a fragment of one). */
   function readRuns(node, fallback) {
@@ -2687,6 +2688,7 @@
     if (r.caps === 1 || r.caps === 2) o.caps = r.caps;
     if (numIn(r.tracking, 0.1, 6, 0)) o.tracking = numIn(r.tracking, 0.1, 6, 0);
     if (numIn(r.kerning, -200, 200, 0)) o.kerning = numIn(r.kerning, -200, 200, 0);
+    if (numIn(r.kern_from, 0, 2000, 0)) o.kern_from = numIn(r.kern_from, 0, 2000, 0);
     if (numIn(r.scale, 0.01, 6, 0)) o.scale = numIn(r.scale, 0.01, 6, 0);
     if (Number.isInteger(r.lang) && r.lang > 0 && r.lang < 65536) o.lang = r.lang;
     if (isHex(r.highlight)) o.highlight = r.highlight.toLowerCase();
@@ -4229,7 +4231,7 @@
   function setPicture(change) {
     editShapes((s) => {
       if (s.image == null) return;
-      for (const k of ['brightness', 'contrast', 'lum_contrast', 'lum_bright']) if (k in change) { if (change[k]) s[k] = change[k]; else delete s[k]; }
+      for (const k of ['brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor']) if (k in change) { if (change[k]) s[k] = change[k]; else delete s[k]; }
       if ('gray' in change) { if (change.gray) s.gray = true; else delete s.gray; }
       if ('transparency' in change) {
         const t = Math.max(0, Math.min(0.95, +change.transparency || 0));
@@ -4891,6 +4893,22 @@
     if (!sel) return [];
     const chains = OpenPub.storyChains(doc);
     return sel.shapes.filter((s) => s.text && s.kind !== 'table' && !s.wordart && !chains.has(s.text.story));
+  }
+  /** The boxes whose words can be split at the end of a line or not (linked ones too). */
+  const hyphenTargets = () => (sel ? sel.shapes.filter((s) => s.text && s.kind !== 'table' && !s.wordart) : []);
+  /** Splits long words with a hyphen in the selected text, or stops doing so; in linked boxes, all through the story. */
+  function toggleHyphens() {
+    const list = hyphenTargets();
+    if (!list.length) return;
+    commitEdit();
+    const off = !list.every((s) => s.text.no_hyphen), pages = new Set([sel.page]);
+    const chains = list.map(chainOf);
+    pushUndo(chains.some(Boolean) ? null : sel.page);
+    const set = (s) => { if (off) s.text.no_hyphen = true; else delete s.text.no_hyphen; };
+    list.forEach((s, i) => { set(s); for (const f of chains[i] || []) { set(f.shape); pages.add(f.page); } });
+    for (const i of pages) rerender(i);
+    showSel();
+    syncToolbar();
   }
   /** Where the text of a box ends, in points below the top of the box (null if it has none). */
   function textBottom(page, sh) {
@@ -6969,7 +6987,8 @@
     en(['gx', 'gy', 'grot', 'rotl', 'rotr', 'rot0'], s);
     en(['gw', 'gh'], s && n === 1);
     en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap'], s && lv.some((x) => x.text));
-    en(['fitbox', 'fittext', 'fitbtn'], s && !busy && fitTargets().length > 0);
+    en(['fitbox', 'fittext'], s && !busy && fitTargets().length > 0);
+    en(['fitbtn'], s && !busy && hyphenTargets().length > 0);
     {
       const c = s && n === 1 ? chainOf(sel.shape) : null;
       const at = c ? c.findIndex((f) => f.shape === sel.shape) : -1;
@@ -7833,7 +7852,7 @@
     commitEdit();
     cropMode = false;
     pushUndo(sel.page);
-    for (const at of ['image', 'crop', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'gray', 'transparency']) delete s[at];
+    for (const at of ['image', 'crop', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency']) delete s[at];
     s.kind = 'shape';
     s.placeholder = true;
     rerender(sel.page);
@@ -8683,7 +8702,6 @@
     shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? "s aren't" : " isn't"} drawn.`,
-    recolour: (n) => `${n} picture${n > 1 ? 's were' : ' was'} recoloured in Publisher: ${n > 1 ? 'they are' : 'it is'} shown in ${n > 1 ? 'their' : 'its'} own colours.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
     link: (n) => `${n} link${n > 1 ? 's' : ''} to another page or to a file ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses are).`,
   };
@@ -9812,9 +9830,12 @@
             }
             continue;
           }
+          // (a word that goes on in the next linked box ends in a hyphen: render.js op-split)
+          const split = b === text.length && node.parentNode.classList.contains('op-split') ? '-' : '';
+          const edge = split ? [...node.parentNode.getClientRects()].pop().right : -Infinity;
           const oneLine = rects.every((r) => Math.abs(r.top - rects[0].top) < 1);
           if (oneLine) {
-            put({ left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)), top: rects[0].top, bottom: rects[0].bottom }, m[0]);
+            put({ left: Math.min(...rects.map((r) => r.left)), right: Math.max(edge, ...rects.map((r) => r.right)), top: rects[0].top, bottom: rects[0].bottom }, m[0] + split);
             continue;
           }
           // a word broken over two lines (at a hyphenation point): letter by letter
@@ -9834,6 +9855,7 @@
             // (an optional hyphen with a width is one the line was broken at: it shows as a hyphen)
             part.text += ch === '\u00ad' ? (rc.width > 0.5 ? '-' : '') : ch;
           }
+          if (part && split) { part.text += split; part.right = Math.max(part.right, edge); }
           flush();
         }
       }
@@ -10534,9 +10556,15 @@
   on('fittext', shrinkTextToFit);
   $('fitbtn').addEventListener('click', () => {
     const l = fitTargets(), how = l.length && l.every((s) => (s.text.fit || '') === (l[0].text.fit || '')) ? l[0].text.fit || '' : null;
-    for (const b of document.querySelectorAll('#fitpop [data-fit]')) b.setAttribute('aria-checked', String(b.dataset.fit === how));
+    for (const b of document.querySelectorAll('#fitpop [data-fit]')) {
+      b.setAttribute('aria-checked', String(b.dataset.fit === how));
+      b.disabled = !l.length; // (linked boxes keep their sizes)
+    }
+    const h = hyphenTargets();
+    $('hyphtext').setAttribute('aria-checked', String(h.length > 0 && !h.every((s) => s.text.no_hyphen)));
   }, true);
   for (const b of document.querySelectorAll('#fitpop [data-fit]')) b.addEventListener('click', () => { closeMenus(); setFit(b.dataset.fit); });
+  $('hyphtext').addEventListener('click', () => { closeMenus(); toggleHyphens(); });
   on('linkbox', armLink);
   on('unlinkbox', breakLink);
   on('contbtn', toggleContinued);
@@ -10649,7 +10677,7 @@
   $('styleadd').addEventListener('click', (e) => { e.stopPropagation(); addStyleFromMenu(); });
   $('stylename').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addStyleFromMenu(); } });
   on('styleclear', () => { closeMenus(); clearStyle(); });
-  on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, gray: false, transparency: 0, shape_type: 75 }));
+  on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, recolor: null, gray: false, transparency: 0, shape_type: 75 }));
   onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
   on('picmark', toggleWatermark);
   on('picfit', () => fitPicture('fit'));

@@ -78,8 +78,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 11) a picture in shades of one colour; text that isn't hyphenated
+    fn recolored(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(recolored),
+            serde_json::Value::Object(o) => o.get("recolor").is_some_and(|x| x.is_object()) || o.get("no_hyphen").and_then(|x| x.as_bool()) == Some(true) || o.values().any(recolored),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if drops(doc) {
+    let needed = if recolored(doc) {
+        11
+    } else if drops(doc) {
         10
     } else if doc.get("number_format").is_some_and(|v| v.is_string()) || doc.get("number_start").and_then(|v| v.as_u64()).unwrap_or(0) > 1 || dates(doc) {
         9
@@ -411,6 +421,17 @@ mod tests {
         linked.pages[0].shapes[0].link = Some("https://example.org/".into());
         write(&linked, &hl).unwrap();
         assert_eq!(read(&hl).unwrap().format, 1);
+        // a recoloured picture, and text that is never hyphenated, are format 11
+        let mut tinted = doc_with_wordart(136);
+        tinted.pages[0].shapes[0].recolor = Some(openpub_core::model::Recolor { color: "#336699".into(), ..Default::default() });
+        write(&tinted, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].recolor.as_ref().unwrap().color.as_str()), (11, "#336699"));
+        let mut whole = doc_with_wordart(136);
+        whole.pages[0].shapes[0].text = Some(openpub_core::model::TextBody { no_hyphen: true, ..Default::default() });
+        write(&whole, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].text.as_ref().unwrap().no_hyphen), (11, true));
         // from a later OpenPub with a higher format number and a field this one doesn't know
         let later = dir.join("later.opub");
         {

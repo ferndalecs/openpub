@@ -804,12 +804,14 @@
       </div>
       <div class="grp" role="group" aria-label="Text that doesn't fit">
         <div class="gb">
-          <div class="menu"><button id="fitbtn" class="big" title="Text fit: let the text or its box keep changing size so that they always fit" aria-haspopup="true" aria-expanded="false" aria-controls="fitpop"><svg class="i"><use href="#i-vm"/></svg><span>Text fit ▾</span></button>
+          <div class="menu"><button id="fitbtn" class="big" title="Text fit: let the text or its box keep changing size so that they always fit, and choose whether long words are hyphenated" aria-haspopup="true" aria-expanded="false" aria-controls="fitpop"><svg class="i"><use href="#i-vm"/></svg><span>Text fit ▾</span></button>
             <div class="pop" id="fitpop" hidden>
               <button data-fit="" role="menuitemradio" aria-checked="true" title="The text and the box keep the sizes you give them">Do not fit</button>
               <button data-fit="best" role="menuitemradio" aria-checked="false" title="The text is always as large as the box has room for: good for headings">Best fit</button>
               <button data-fit="shrink" role="menuitemradio" aria-checked="false" title="Text that doesn't fit is made smaller (not below 6 pt)">Shrink text on overflow</button>
               <button data-fit="grow" role="menuitemradio" aria-checked="false" title="The box is always as tall as its text">Grow text box to fit</button>
+              <hr>
+              <button id="hyphtext" role="menuitemcheckbox" aria-checked="true" title="Let a long word be split with a hyphen at the end of a line. Untick to keep every word whole">Hyphenate this text</button>
             </div></div>
         <div class="col">
           <div class="r"><button id="fitbox" class="ib" title="Make the box taller or shorter so all its text shows"><svg class="i"><use href="#i-vm"/></svg>Make box fit text</button></div>
@@ -1223,6 +1225,7 @@
         <div><h3>Change all the colours or fonts together</h3><p><b>Page</b> &gt; <b>Colours</b>: choose a set of colours and the whole publication changes to match. <b>Your own colours</b> takes four, such as your school's. <b>Page</b> &gt; <b>Fonts</b>: one font for headings and one for the rest. Black, white, greys and pictures stay as they are, and Undo puts everything back.</p></div>
         <div><h3>Headings, calendars, borders and coupons, ready made</h3><p><b>Insert</b> &gt; <b>Page parts</b>, <b>Calendar</b>, <b>Borders</b> or <b>Adverts</b>: choose a colour, then click a picture to put that part on the page. Click the words to change them. For a calendar, choose the month, the year, the first day of the week, and English or Welsh first; it comes as a table, so you can type in its days.</p></div>
         <div><h3>Use the text of a Word document</h3><p><b>Insert</b> &gt; <b>Word file</b>, then choose the document. The text goes where the cursor is, into the selected text box, or into a new one, with its fonts, colours, headings and lists. If there is more than fits, OpenPub offers to add pages. Pictures don't come with it: copy them in Word and paste them on the page.</p></div>
+        <div><h3>Keep long words whole</h3><p>OpenPub splits a long word with a hyphen at the end of a line, as Publisher does. To stop that, select the box, then <b>Text Box</b> &gt; <b>Text fit</b> and untick <b>Hyphenate this text</b>. In linked boxes it counts for the whole story.</p></div>
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
         <div><h3>Margins, columns and guides</h3><p><b>Page</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>

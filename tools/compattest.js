@@ -61,10 +61,11 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     const after = (start, word) => {
       const s = find(1, start), flow = flowOf(1, s);
       const tab = flow.querySelector('.op-tab');
-      const sp = [...flow.querySelectorAll('span')].find((x) => x.firstChild && x.firstChild.nodeType === 3 && x.textContent.includes(word));
+      const sp = [...flow.querySelectorAll('span')].find((x) => x.firstChild && x.firstChild.nodeType === 3 && x.textContent.replace(/\u00ad/g, '').includes(word));
       const range = document.createRange();
-      const i = sp.firstChild.data.indexOf(word);
-      range.setStart(sp.firstChild, i); range.setEnd(sp.firstChild, i + word.length);
+      // (the places where a word may be split are marked in the text: they aren't letters)
+      const m = new RegExp([...word].join('\\u00ad?')).exec(sp.firstChild.data), i = m.index;
+      range.setStart(sp.firstChild, i); range.setEnd(sp.firstChild, i + m[0].length);
       const rc = range.getBoundingClientRect(), fr = flow.getBoundingClientRect(), tr = tab.getBoundingClientRect();
       return { left: (rc.left - fr.left) / k(), right: (rc.right - fr.left) / k(), tabLeft: (tr.left - fr.left) / k(), tabRight: (tr.right - fr.left) / k(), tab };
     };

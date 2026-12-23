@@ -99,6 +99,7 @@
         const w = Math.max(0.0005, Math.min(1, s.w * s.h / area));
         fill(s.fill, w);
         mark(s.line, ['color'], 0.002);
+        mark(s.recolor, ['color'], w * 0.3);
         mark(s.shadow, ['color'], 0.0005);
         mark(s.extrude, ['color'], 0.0005);
         if (s.text) paras(s.text.paras);

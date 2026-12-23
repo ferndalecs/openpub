@@ -110,7 +110,9 @@ pub struct FontScheme {
 ///   9  (0.3.74) page numbers in another style or from another number, dates that update
 ///  10  (0.3.79) drop caps (`Para::drop`), "Continued on page" notices (`TextBody::continued_on`),
 ///      shapes filled with a texture (`Fill::tile`)
-pub const OPUB_FORMAT: u32 = 10;
+///  11  (0.3.89) pictures in shades of one colour (`Shape::recolor`), text that isn't hyphenated
+///      (`TextBody::no_hyphen`, `Table::no_hyphen`)
+pub const OPUB_FORMAT: u32 = 11;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -298,6 +300,10 @@ pub struct Shape {
     pub lum_contrast: f64,
     #[serde(skip_serializing_if = "is_zero")]
     pub lum_bright: f64,
+    /// A picture redrawn in shades of one colour (0.3.89; Publisher's Recolor Picture): what is
+    /// black in it becomes this colour, what is white stays white.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recolor: Option<Recolor>,
     /// How see-through a picture is: 0 (solid) to 0.95; 0.8 makes a watermark (0.3.53).
     #[serde(skip_serializing_if = "is_zero")]
     pub transparency: f64,
@@ -577,6 +583,16 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
+/// See `Shape::recolor`.
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Recolor {
+    pub color: String,
+    /// The scheme colour it follows, if any (as `Line::sc`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 pub struct TextBody {
@@ -594,6 +610,9 @@ pub struct TextBody {
     /// (the text is as large as fits). The box and the sizes are stored as they are now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fit: Option<String>,
+    /// Hyphenation switched off for this text (0.3.89; all the boxes of a linked story have it).
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_hyphen: bool,
     pub paras: Vec<Para>,
     /// The text as laid out on the page: set by the page for an export that must look the same,
     /// never saved.
@@ -802,6 +821,10 @@ pub struct Run {
     /// 0.875 = tight, 1.25 = very loose); 0 = normal.
     #[serde(skip_serializing_if = "is_zero")]
     pub tracking: f64,
+    /// The smallest size, in points, whose pairs of letters are kerned ("AV" moved together); 0:
+    /// 14, as in Publisher (its "Automatic pair kerning", 0.3.89).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub kern_from: f64,
     /// Extra space after each character, in points (Publisher's "kerning": expand or condense).
     #[serde(skip_serializing_if = "is_zero")]
     pub kerning: f64,
@@ -847,6 +870,9 @@ pub struct Table {
     pub cols: Vec<f64>,
     pub rows: Vec<f64>,
     pub cells: Vec<Cell>,
+    /// Hyphenation switched off for the text in it (0.3.89).
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_hyphen: bool,
     /// The heights of the rows as laid out on the page (they grow with their text): set by the
     /// page for an export that must look the same, never saved.
     #[serde(skip_serializing)]
