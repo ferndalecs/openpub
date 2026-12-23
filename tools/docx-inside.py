@@ -142,6 +142,20 @@ elif what == 'pagelinks':
         check(f'{name}: the objects link where they do in Publisher', sorted(got) == sorted(want), got)
         words = re.findall(r'<w:hyperlink w:anchor="(op_page_\d)"', xml)
         check(f'{name}: and the words', list(dict.fromkeys(words)) == ['op_page_1', 'op_page_4', 'op_page_3'] and len(words) >= 5, words)
+elif what == 'looks':
+    # (tools/lookstest.js) soft edges and reflections are Word's own effects in both documents;
+    # curved WordArt is Word's own in the one to edit, a picture in the one that looks the same
+    for f in files:
+        xml, name = body(f), f.replace('\\', '/').split('/')[-1]
+        rad = {int(v) for v in re.findall(r'<a:softEdge rad="(\d+)"/>', xml)}
+        check(f'{name}: soft edges in all six sizes', rad >= {12700, 31750, 63500, 127000, 317500, 635000}, rad)
+        ref = {(p, d) for p, d in re.findall(r'<a:reflection [^>]*endPos="(\d+)" dist="(\d+)"', xml)}
+        check(f'{name}: nine kinds of reflection', len(ref) == 9, ref)
+        check(f'{name}: an effect list holds them in the order Word wants', not re.search(r'<a:softEdge[^>]*/><a:(reflection|outerShdw)|<a:reflection[^>]*/><a:outerShdw', xml))
+    a, b = body(files[0]), body(files[1])
+    warps = set(re.findall(r'prst="(text(?:Circle|Button|ArchUp|ArchDown|RingInside|RingOutside)(?:Pour)?)"', a))
+    check('the document to edit has Word\'s own curved WordArt', len(warps) >= 8, warps)
+    check('...the one that looks the same has pictures of it', 'prst="textCircle"' not in b and b.count('<pic:pic') > a.count('<pic:pic'), (a.count('<pic:pic'), b.count('<pic:pic')))
 elif what == 'sections':
     # (tools/sectiontest.js) i ii | 1 2 3 | carries on | E F: Word's own sections
     xml = body(files[0])

@@ -35,7 +35,7 @@ def one(n):
     t = t.resize((w, h), Image.LANCZOS)
     ours_path = out / f'page-{n:03d}-ours.png'
     url = (export / 'index.html').resolve().as_uri() + f'?page={n}&scale={SCALE}'
-    with tempfile.TemporaryDirectory() as profile:  # separate profiles so runs can overlap
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:  # separate profiles so runs can overlap
         subprocess.run([EDGE, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', f'--user-data-dir={profile}',
                         f'--window-size={w},{h}', f'--screenshot={ours_path.resolve()}', '--virtual-time-budget=5000', url],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)

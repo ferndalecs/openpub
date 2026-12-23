@@ -223,6 +223,11 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     saved with the publication and read from Publisher files, and is never printed or exported.
     What hangs over the edge of a page is seen whole, on the grey (0.3.93); only the part on the
     page prints.
+  * **Soft edges and reflections** (0.3.97): Shape Format > *Effects* or Picture > *Effects*
+    (also on a right-click) fades the edges of a picture, shape or WordArt, or mirrors it below
+    itself, with Publisher's own choices, each shown on the object itself. Those in a Publisher
+    file are read, and *Word document* exports keep them as Word's own effects. *WordArt shape*
+    also has the circle, button and rings now. Kept in format 14.
   * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
     in black and white, sepia, one of the publication's scheme colours or any other colour, as
     Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes
@@ -422,8 +427,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   (`openpub-survey.csv` unless `--out` names another): whether it opened and how long that took,
   its pages, text boxes, pictures, tables and WordArt, the fonts it uses that this computer
   doesn't have, and how many of its objects OpenPub doesn't draw as Publisher does (pictures it
-  can't draw, WordArt shapes drawn
-  straight or as a similar shape, 3-D shapes, soft or slanted shadows, objects from other
+  can't draw, 3-D shapes, soft or slanted shadows, objects from other
   programs, links to a file). Beside it, `<report>-summary.txt` has the totals with no file
   names - which fonts are missing from the most files, for one - so it can be passed on.
   Nothing of what the publications say is written. Exit code 0 when the survey was made.
@@ -571,10 +575,13 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     every edge on its own), no shine on metallic styles; publications saved as .opub before
     0.3.45 keep the older flat depth until reopened from the .pub. Gradients of several
     colours, gradients from the middle out and texture fills are drawn (a texture is spread
-    over the letters rather than repeated at its own size). The two ring shapes are drawn
-    straight.
+    over the letters rather than repeated at its own size). The curved
+    shapes (arches, circle, button, the two rings, and the ones with bent letters) and the
+    deflate-inflate pair follow Publisher's own outlines since 0.3.97 (`tools/makeprobe28.vbs`),
+    several lines too, as do the outline and spacing of straight WordArt.
   * Shapes filled with a picture or a texture, double lines and soft shadows are drawn since
-    0.3.79. Soft edges and reflections are not; File > Info says so when a file has them.
+    0.3.79, soft edges and reflections since 0.3.97 (not on tables; the words in a text box
+    stay sharp and aren't mirrored, as in Publisher).
   * BorderArt (picture borders) is drawn from the tiles stored in the file, on Windows. In the
     editor a picture border can be added (eight built-in designs, or one already in the
     publication), resized or taken off. In the Word export it becomes a picture of the border
@@ -645,10 +652,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     offset shadow (the stretched and slanted shadows of Publisher's WordArt gallery are drawn
     since 0.3.63: the copy of the letters is put through the four numbers Publisher stores,
     about its fixed point; format 6); 3-D effects on shapes
-    other than WordArt aren't drawn; WordArt in the two ring shapes is drawn straight, circle,
-    button and pour as arches, and the deflate-inflate shapes (made for two or three lines) as
-    one small line where Publisher puts it (stop and the chevrons are drawn since 0.3.62,
-    `tools/makeprobe11.ps1`); objects from other
+    other than WordArt aren't drawn; soft edges and reflections on tables aren't drawn; objects from other
     programs (an Excel chart) are shown as their picture; links to a file aren't kept (links
     to web and e-mail addresses are, and links to pages of the publication).
     System colours (Windows' own "window text" and the like) come out black.

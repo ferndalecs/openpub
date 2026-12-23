@@ -10,6 +10,9 @@
 .op-page * { box-sizing: border-box; }
 .op-shape { position: absolute; }
 .op-svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.op-look, .op-mirror { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.op-mirror { pointer-events: none; }
+.op-mirror * { pointer-events: none !important; }
 .op-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
 .op-pic img { position: absolute; display: block; max-width: none; }
 .op-text { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
@@ -2410,6 +2413,7 @@
       d.appendChild(svg);
       depth3d(shape, d, svg);
       addShadow(d, shape, ctx);
+      addLooks(d, shape);
       parent.appendChild(d);
       return;
     }
@@ -2520,7 +2524,101 @@
     }
     if (shape.border_art) d.appendChild(renderBorderArt(shape, ctx));
     addShadow(d, shape, ctx);
+    addLooks(d, shape);
     parent.appendChild(d);
+  }
+
+  /** A shape's soft edges and reflection as numbers to draw with, or null (they come from a file). */
+  function softEdge(shape) {
+    return typeof shape.soft_edge === 'number' && shape.soft_edge > 0.05 ? Math.min(400, shape.soft_edge) : 0;
+  }
+  function reflectionOf(shape) {
+    const r = shape.reflection;
+    if (!r || typeof r !== 'object') return null;
+    const num = (v, d, most) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(most, v)) : d);
+    const o = { opacity: num(r.opacity, 0.5, 1), size: num(r.size, 0.35, 1), distance: num(r.distance, 0, 1000), blur: num(r.blur, 0, 100) };
+    return o.opacity > 0 && o.size > 0 ? o : null;
+  }
+
+  /**
+   * Soft edges and a reflection (0.3.97), measured on Publisher's own drawing of
+   * tools/makeprobe28.vbs. Both are of everything drawn but the words: those stay sharp, and
+   * aren't mirrored.
+   *
+   * Soft edges: the outline is drawn in by 0.83 of the radius, then its see-throughness (not its
+   * colours) is blurred by a third of it. The shadow is softened the same way, on its own.
+   *
+   * The reflection hangs below everything the shape draws, its shadow too, as it lies on the
+   * page: a turned shape is mirrored turned, about a level line. It fades evenly to nothing.
+   */
+  function addLooks(d, shape) {
+    const soft = softEdge(shape), mirror = reflectionOf(shape);
+    if (!soft && !mirror) return;
+    const shadow = d.querySelector(':scope > .op-shadow');
+    const words = (e) => e.classList.contains('op-text') || e.classList.contains('op-turn') || !!e.querySelector('.op-flow');
+    const drawn = [...d.children].filter((e) => e !== shadow && !words(e));
+    if (soft && drawn.length) {
+      const look = el('div', 'op-look');
+      drawn[0].before(look);
+      for (const e of drawn) look.appendChild(e);
+      const id = 'ops' + (++gradId), px = 96 / 72;
+      const defs = svgEl('svg', { class: 'op-svg', width: 0, height: 0 });
+      const f = svgEl('filter', { id, x: -0.5, y: -0.5, width: 2, height: 2, 'color-interpolation-filters': 'sRGB' });
+      const step = (from, slope, intercept, result) => {
+        const t = svgEl('feComponentTransfer', { in: from, result });
+        t.appendChild(svgEl('feFuncA', { type: 'linear', slope, intercept }));
+        f.appendChild(t);
+      };
+      // (drawn in the same way all round, by blurring it and keeping only what is nearly solid:
+      // the browser's own way, feMorphology, has a square brush, which makes an oval a lemon)
+      step('SourceAlpha', 20, 0, 'solid');
+      f.appendChild(svgEl('feGaussianBlur', { in: 'solid', stdDeviation: (soft * 0.415 * px).toFixed(2), result: 'spread' }));
+      step('spread', 30, 0.5 - 30 * 0.977, 'core');
+      f.appendChild(svgEl('feGaussianBlur', { in: 'core', stdDeviation: (soft / 3 * px).toFixed(2), result: 'fade' }));
+      f.appendChild(svgEl('feComposite', { in: 'SourceGraphic', in2: 'fade', operator: 'in' }));
+      defs.appendChild(f);
+      d.insertBefore(defs, d.firstChild);
+      look.style.filter = `url(#${id})`;
+      if (shadow) shadow.style.filter = `${shadow.style.filter || ''} url(#${id})`.trim();
+    }
+    if (!mirror) return;
+    const W = shape.w, H = shape.h;
+    // what is drawn, in the shape's own box: the outline reaches out, the shadow too
+    const l = shape.line, out = l && !shape.wordart && !(l.inset && insetShape(shape)) ? (l.width || 0) / 2 : 0;
+    let box = [-out, -out, W + out, H + out];
+    const sh = shadow && shape.shadow && !shape.shadow.matrix ? shape.shadow : null;
+    if (sh) box = [Math.min(box[0], box[0] + sh.dx), Math.min(box[1], box[1] + sh.dy), Math.max(box[2], box[2] + sh.dx), Math.max(box[3], box[3] + sh.dy)];
+    // ...and on the page, about the shape's middle
+    const deg = +shape.rotation || 0, a = deg * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const at = [[0, 1], [2, 1], [2, 3], [0, 3]].map(([i, j]) => { const x = box[i] - W / 2, y = box[j] - H / 2; return [x * cos - y * sin, x * sin + y * cos]; });
+    const x0 = Math.min(...at.map((q) => q[0])), x1 = Math.max(...at.map((q) => q[0]));
+    const y0 = Math.min(...at.map((q) => q[1])), y1 = Math.max(...at.map((q) => q[1]));
+    const tall = y1 - y0, gap = mirror.distance, pad = 2 + mirror.blur;
+    const holder = el('div', 'op-mirror');
+    holder.setAttribute('aria-hidden', 'true');
+    // (upright on the page, whatever the shape is turned to)
+    if (deg) holder.style.transform = `rotate(${-deg}deg)`;
+    const fade = el('div');
+    const from = 0.6 * gap, to = from + mirror.size * (tall + from);
+    const mask = `linear-gradient(to bottom, rgba(0,0,0,${mirror.opacity}) ${pt(from)}, rgba(0,0,0,0) ${pt(to)})`;
+    fade.style.cssText = `position:absolute;overflow:hidden;left:${pt(W / 2 + x0 - pad)};top:${pt(H / 2 + y1)};width:${pt(x1 - x0 + 2 * pad)};height:${pt(Math.min(gap + tall, to) + 1)}`;
+    fade.style.webkitMaskImage = mask;
+    fade.style.maskImage = mask;
+    const copy = el('div');
+    // the shape's own box, turned as it is and then turned over about the level line y1 + gap/2
+    copy.style.cssText = `position:absolute;width:${pt(W)};height:${pt(H)};left:${pt(-x0 + pad - W / 2)};top:${pt(-y1 - H / 2)}`;
+    copy.style.transform = `translate(0, ${pt(2 * y1 + gap)}) scale(1, -1)${deg ? ` rotate(${deg}deg)` : ''}`;
+    if (mirror.blur > 1) copy.style.filter = `blur(${pt(mirror.blur / 2)})`;
+    for (const e of [...d.children]) {
+      if (words(e)) continue;
+      const c = e.cloneNode(true);
+      const was = [...e.querySelectorAll('img')];
+      [...c.querySelectorAll('img')].forEach((im, i) => { if (was[i].opMask) im.opMask = was[i].opMask; });
+      copy.appendChild(c);
+    }
+    fade.appendChild(copy);
+    holder.appendChild(fade);
+    d.insertBefore(holder, d.firstChild);
   }
 
   /**
@@ -2638,17 +2736,16 @@
     const ink = measureCanvas.measureText('HÉgjpÅ');
     // the ink of particular words (above and below the baseline)
     const inkOf = (t) => { const r = measureCanvas.measureText(t); return { a: (r.actualBoundingBoxAscent || 0) / 100, d: (r.actualBoundingBoxDescent || 0) / 100 }; };
-    return { asc, desc, inkAsc: (ink.actualBoundingBoxAscent || 72) / 100, inkDesc: (ink.actualBoundingBoxDescent || 20) / 100, width: (t) => measureCanvas.measureText(t).width / 100, inkOf };
+    // ...and how far they reach left and right of where they start
+    const across = (t) => { const r = measureCanvas.measureText(t); return { l: -(r.actualBoundingBoxLeft || 0) / 100, r: (r.actualBoundingBoxRight || 0) / 100 }; };
+    return { asc, desc, across, inkAsc: (ink.actualBoundingBoxAscent || 72) / 100, inkDesc: (ink.actualBoundingBoxDescent || 20) / 100, width: (t) => measureCanvas.measureText(t).width / 100, inkOf };
   }
 
   // Baseline offset (as a fraction of the shape height) and slope along the text, for the
   // common WordArt warps; t runs from 0 to 1 across the text.
   function wordArtWarp(type) {
-    const s = (k) => (t) => k * Math.sin(Math.PI * t);
     return {
-      144: s(-0.35), 145: s(0.35), // arch up / down
-      146: s(-0.35), 147: s(-0.2), // circle, button: approximated as arches
-      148: s(-0.25), 149: s(0.25), 150: s(-0.25), 151: s(-0.2),
+      // (rings, arches, circles and buttons: wordArtCurves)
       152: (t) => -0.25 * t * t, 153: (t) => 0.25 * t * t, // curve up / down
       156: (t) => 0.06 * Math.sin(2 * Math.PI * t), 157: (t) => -0.06 * Math.sin(2 * Math.PI * t), // wave 1 / 2
       158: (t) => 0.08 * Math.sin(4 * Math.PI * t), 159: (t) => -0.08 * Math.sin(4 * Math.PI * t), // double wave
@@ -2659,6 +2756,8 @@
   /** WordArt: one font size for every line, lines centred, the block stretched to fill the shape. */
   function renderWordArt(shape, svg) {
     const wa = shape.wordart;
+    const curves = !wa.vertical && shape.w > 0 && shape.h > 0 && wordArtCurves(shape);
+    if (curves) return curvedWordArt(shape, svg, curves);
     const env = !wa.vertical && wordArtEnvelope(shape);
     if (env) return envelopeWordArt(shape, svg, env);
     const lines = String(wa.text || '').replace(/\r\n?/g, '\n').split('\n').filter((l, i, a) => l || a.length === 1);
@@ -2668,16 +2767,15 @@
     const warp = wordArtWarp(shape.shape_type);
     // with a warp, the letters need room to move up and down
     const room = warp ? 0.85 : 1;
-    const lineH = H * room / n;
-    // Publisher stretches the words' own ink to the shape's height: a word without descenders
-    // ("Chwaraeon", Cymru p28) has taller letters than one with them
-    const inks = lines.filter((l) => l.trim()).map((l) => m.inkOf(l));
-    const inkA = inks.length ? Math.max(...inks.map((q) => q.a)) : m.inkAsc;
-    const inkD = inks.length ? Math.max(...inks.map((q) => q.d)) : m.inkDesc * 0.5;
-    const inkH = inkA + inkD > 0.3 ? inkA + inkD : m.inkAsc + m.inkDesc * 0.5;
-    const size = lineH / Math.max(0.3, inkH);
-    const widths = lines.map((l) => m.width(l) * size);
-    const block = Math.max(1, ...widths);
+    // Publisher stretches the words' own ink to the shape, from the top of the first line to the
+    // bottom of the last and across the widest: a word without descenders ("Chwaraeon", Cymru
+    // p28) has taller letters than one with them. The lines are as far apart as the font's
+    // height, each centred by its ink (0.3.97, measured as wordArtCurves)
+    const inks = lines.map((l) => (l.trim() ? Object.assign(m.inkOf(l), m.across(l)) : { a: 0.1, d: 0, l: 0, r: 0 }));
+    const pitch = m.asc + m.desc;
+    const inkTop = Math.max(...inks.map((q, i) => q.a - i * pitch)), inkFoot = Math.min(...inks.map((q, i) => -q.d - i * pitch));
+    const size = H * room / Math.max(0.1, inkTop - inkFoot);
+    const block = Math.max(1, ...inks.map((q) => (q.r - q.l) * size));
     const sx = wa.stretch === false ? Math.min(1, W / block) : W / block;
     if (wa.vertical) {
       // stacked letters: along the shape's length, each turned a quarter turn back (the shape
@@ -2700,7 +2798,7 @@
           if (shape.fill) paint(t, { fill: shape.fill, line: shape.line }, svg);
           else paint(t, { line: shape.line }, svg);
           if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
-          if (shape.line) { evenStroke(t); t.setAttribute('paint-order', 'stroke'); }
+          if (shape.line) evenStroke(t);
           stack.appendChild(t);
         });
       });
@@ -2710,7 +2808,7 @@
       return svg;
     }
     const g = svgEl('g', { transform: `scale(${sx} 1)` });
-    const top = (H - lineH * n) / 2;
+    const top = H * (1 - room) / 2;
     lines.forEach((line, i) => {
       const t = svgEl('text', {});
       t.setAttribute('font-family', fontFamily(wa.font));
@@ -2718,8 +2816,8 @@
       if (wa.bold) t.setAttribute('font-weight', 'bold');
       if (wa.italic) t.setAttribute('font-style', 'italic');
       t.setAttribute('xml:space', 'preserve');
-      const x0 = (block - widths[i]) / 2;
-      const base = top + i * lineH + (lineH - inkH * size) / 2 + (inkA + inkD > 0.3 ? inkA : m.inkAsc) * size;
+      const x0 = block / 2 - (inks[i].l + inks[i].r) / 2 * size;
+      const base = top + (inkTop + i * pitch) * size;
       if (warp) {
         // place letter by letter along the bent baseline
         let x = x0;
@@ -2744,7 +2842,7 @@
       else paint(t, { line: shape.line }, svg);
       if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
       // a stroke on stretched text would be stretched too
-      if (shape.line) { evenStroke(t); t.setAttribute('paint-order', 'stroke'); }
+      if (shape.line) evenStroke(t);
       g.appendChild(t);
     });
     addDepth(shape, svg, g);
@@ -2884,10 +2982,6 @@
       case 137: { const a = Math.min(0.45, A(0.25)); return { top: (t) => a * v(t), bottom: (t) => 1 - a * v(t) }; }
       case 140: { const a = Math.min(0.9, A(0.25)); return { top: (t) => a * v(t), bottom: (t) => 1 - a * (1 - v(t)) }; }
       case 141: { const a = Math.min(0.9, A(0.25)); return { top: (t) => a * (1 - v(t)), bottom: (t) => 1 - a * v(t) }; }
-      // deflate-inflate (-deflate): shapes for two or three lines. One line takes the first
-      // line's place, as Publisher draws it: a band at the top of the shape
-      case 166: return { top: () => 0.04, bottom: () => 0.4 };
-      case 167: return { top: () => 0.05, bottom: () => 0.33 };
       case 138: { const a = A(0.5); return { top: (t) => a * v(t), bottom: () => 1 }; } // triangle up
       case 139: { const a = A(0.5); return { top: () => 0, bottom: (t) => a + (1 - a) * (1 - v(t)) }; } // triangle down
       // cascade up / down: rising and growing towards one end
@@ -2911,6 +3005,166 @@
     }
   }
 
+  /** A curve as a run of points: how long it is, and the point and direction (radians) at a part
+   * `s` of its length (0-1; before and after it, straight on). */
+  function curveOf(points) {
+    const run = [0];
+    for (let i = 1; i < points.length; i++) run.push(run[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+    const len = run[run.length - 1] || 1e-6;
+    const at = (s) => {
+      const q = s * len;
+      let lo = 0, hi = points.length - 2;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (run[m] <= q) lo = m; else hi = m - 1; }
+      const [p0, p1] = [points[lo], points[lo + 1]], d = run[lo + 1] - run[lo] || 1e-9, k = (q - run[lo]) / d;
+      return [p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k, Math.atan2(p1[1] - p0[1], p1[0] - p0[0])];
+    };
+    return { len, at };
+  }
+
+  /**
+   * The WordArt styles that follow curves (0.3.97: Office's text shapes 142-151, 166 and 167),
+   * worked out from the letter outlines in Publisher's own PDF of tools/makeprobe28.vbs:
+   * `rigid`: paths the letters stand on, each in its own shape and turned to the path, or
+   * `bands`: pairs of a top and a bottom edge the letters are bent between.
+   */
+  function wordArtCurves(shape) {
+    const W = shape.w, H = shape.h, N = 180;
+    const adj = (i) => (shape.adjust && typeof shape.adjust[i] === 'number' ? shape.adjust[i] : null);
+    const line = (x0, y0, x1, y1) => curveOf([[x0, y0], [x1, y1]]);
+    // an arc of an ellipse, from one angle to another (degrees, clockwise from the right)
+    const arc = (cy, rx, ry, a0, a1) => curveOf(Array.from({ length: N + 1 }, (_, i) => { const t = (a0 + (a1 - a0) * i / N) * Math.PI / 180; return [W / 2 + rx * Math.cos(t), cy + ry * Math.sin(t)]; }));
+    const round = (k, a0, a1) => arc(H / 2, k * W / 2, k * H / 2, a0, a1);
+    // a curve level at its ends (at height `end`) and in the middle (`mid`): fractions of the height
+    const bend = (end, mid) => curveOf(Array.from({ length: N + 1 }, (_, i) => { const t = i / N; return [W * t, H * (end + (mid - end) * 4 * t * (1 - t))]; }));
+    const angle = (d) => { const v = adj(0); return v == null ? d : Math.max(-360, Math.min(360, v / 65536)); };
+    // (the pour styles: how far in the inner edge is)
+    const inner = () => { const v = adj(1); return v == null ? 0.5 : Math.max(0.02, Math.min(0.98, v / 10800)); };
+    const part = (d) => { const v = adj(0); return v == null ? d : Math.max(0, Math.min(1, v / 21600)); };
+    const up = (k, a) => round(k, a, 540 - a), down = (k, a) => round(k, 180 - a, a), under = (k, a) => round(k, 360 - a, a - 180);
+    switch (shape.shape_type) {
+      case 142: case 143: { // rings: round the edge of a drum, seen from inside or outside
+        const ry = Math.max(0.01, Math.min(0.5, part(0.625) / 2)) * H, end = shape.shape_type === 142 ? 540 : -180;
+        return { bands: [[arc(ry, W / 2, ry, 180, end), arc(H - ry, W / 2, ry, 180, end)]] };
+      }
+      case 144: return { rigid: [up(1, angle(180))] };
+      case 145: return { rigid: [down(1, angle(0))] };
+      case 146: { const a = angle(-179); return { rigid: [round(1, a, -a)] }; }
+      case 147: { const a = angle(180); return { rigid: [up(1, a), line(0, H / 2, W, H / 2), under(1, a)] }; }
+      case 148: { const a = angle(180); return { bands: [[up(1, a), up(inner(), a)]] }; }
+      case 149: { const a = angle(0); return { bands: [[down(inner(), a), down(1, a)]] }; }
+      case 150: { const a = angle(-179); return { bands: [[round(1, a, -a), round(inner(), a, -a)]] }; }
+      case 151: {
+        const a = angle(180), k = inner(), x = k * W / 2 * Math.cos(Math.PI / 6), y = k * H / 4;
+        return { bands: [[up(1, a), up(k, a)], [line(W / 2 - x, H / 2 - y, W / 2 + x, H / 2 - y), line(W / 2 - x, H / 2 + y, W / 2 + x, H / 2 + y)], [under(k, a), under(1, a)]] };
+      }
+      case 166: { const m = part(0.2813), g = 0.03125; return { bands: [[bend(0, 0), bend(0.5 - g, m - g)], [bend(0.5 + g, m + g), bend(1, 1)]] }; }
+      case 167: { const m = part(0.2803), g = 0.0208, e = 0.3266; return { bands: [[bend(0, 0), bend(e - g, m - g)], [bend(e + g, m + g), bend(1 - e - g, 1 - m - g)], [bend(1 - e + g, 1 - m + g), bend(1, 1)]] }; }
+      default: return null;
+    }
+  }
+
+  /**
+   * WordArt along curves (wordArtCurves). Where a style has several paths or bands, each takes its
+   * lines in turn (four lines on three: two, one, one); one size serves them all, as large as the
+   * fullest allows.
+   */
+  function curvedWordArt(shape, svg, curves) {
+    const wa = shape.wordart, W = shape.w, H = shape.h, S = 100; // (letters are laid out at 100pt)
+    const lines = String(wa.text || '').replace(/\r\n?/g, '\n').split('\n').filter((l, i, a) => l || a.length === 1);
+    const m = fontMetrics(wa.font, wa.bold, wa.italic);
+    const pitch = (m.asc + m.desc) * S;
+    const places = curves.rigid || curves.bands;
+    // the lines of each place, with where each letter starts in its line
+    const groups = [];
+    for (let i = 0, from = 0; i < places.length; i++) {
+      const n = Math.ceil((lines.length - from) / (places.length - i));
+      const mine = lines.slice(from, from + n).map((text) => {
+        const ink = m.across(text), tall = m.inkOf(text);
+        let before = '';
+        const letters = [];
+        for (const ch of text) {
+          const own = m.width(ch);
+          before += ch;
+          if (ch.trim()) letters.push({ ch, w: own * S, x: (m.width(before) - own) * S });
+        }
+        return { letters, w: m.width(text) * S, l: ink.l * S, r: ink.r * S, a: tall.a * S, d: tall.d * S };
+      });
+      from += n;
+      if (mine.some((q) => q.letters.length)) groups.push({ place: places[i], lines: mine });
+    }
+    const letters = svgEl('g', {});
+    const letter = (ch, matrix, anchor) => {
+      const tx = svgEl('text', { x: 0, y: 0, 'font-size': S, transform: `matrix(${matrix.map((v) => +v.toFixed(5)).join(' ')})` });
+      if (anchor) tx.setAttribute('text-anchor', anchor);
+      tx.setAttribute('font-family', fontFamily(wa.font));
+      if (wa.bold) tx.setAttribute('font-weight', 'bold');
+      if (wa.italic) tx.setAttribute('font-style', 'italic');
+      tx.textContent = ch;
+      return tx;
+    };
+    if (curves.rigid && groups.length) {
+      // the path runs through the middle of the letters' em square, the lines of one path evenly
+      // on both sides of it
+      const k = Math.min(...groups.map((g) => g.place.len / Math.max(1, ...g.lines.map((q) => q.w))));
+      for (const g of groups) {
+        g.lines.forEach((q, j) => {
+          const rise = ((g.lines.length - 1) / 2 - j) * pitch - (0.5 - m.desc) * S;
+          for (const c of q.letters) {
+            const [x, y, a] = g.place.at(0.5 + k * (c.x + c.w / 2 - q.w / 2) / g.place.len);
+            const cos = Math.cos(a) * k, sin = Math.sin(a) * k;
+            letters.appendChild(letter(c.ch, [cos, sin, -sin, cos, x + sin * rise, y - cos * rise], 'middle'));
+          }
+        });
+      }
+    } else if (groups.length) {
+      // bent between a band's two edges: a letter is drawn in thin slices, each one straight
+      for (const g of groups) {
+        g.wide = Math.max(1, ...g.lines.map((q) => q.r - q.l));
+        g.top = Math.max(...g.lines.map((q, j) => q.a - j * pitch));
+        g.bottom = Math.min(...g.lines.map((q, j) => -q.d - j * pitch));
+        g.len = (g.place[0].len + g.place[1].len) / 2;
+      }
+      const k = Math.min(...groups.map((g) => g.len / g.wide));
+      const tall = Math.max(1, ...groups.map((g) => g.top - g.bottom));
+      const slices = wa.extrude ? 48 : 220; // (3-D letters are drawn many times over)
+      const defs = svgEl('defs', {});
+      const edge = (shape.line ? shape.line.width || 0 : 0) + 0.5;
+      for (const g of groups) {
+        const [top, bottom] = g.place;
+        const mid = (g.top + g.bottom) / 2;
+        const at = (X, v) => { const u = 0.5 + k * X / g.len, t = top.at(u), b = bottom.at(u); return [b[0] + (t[0] - b[0]) * v, b[1] + (t[1] - b[1]) * v]; };
+        g.lines.forEach((q, j) => {
+          const shift = -(q.l + q.r) / 2, base = -j * pitch;
+          for (const c of q.letters) {
+            const ink = m.across(c.ch);
+            const x0 = c.x + shift, l = x0 + ink.l * S, r = x0 + Math.max(ink.r, ink.l + 0.01) * S;
+            const n = Math.max(1, Math.ceil((r - l) * k / g.len * slices));
+            for (let i = 0; i < n; i++) {
+              const a = l + (r - l) * i / n, b = l + (r - l) * (i + 1) / n;
+              const [ta, tb, ba, bb] = [at(a, 1), at(b, 1), at(a, 0), at(b, 0)];
+              const ax = [0, 1].map((z) => (tb[z] - ta[z] + bb[z] - ba[z]) / 2 / (b - a));
+              const ay = [0, 1].map((z) => (ta[z] - ba[z] + tb[z] - bb[z]) / 2 / tall);
+              const o = [0, 1].map((z) => (ta[z] + tb[z] + ba[z] + bb[z]) / 4 + ax[z] * (x0 - (a + b) / 2) + ay[z] * (base - mid));
+              const tx = letter(c.ch, [...ax, -ay[0], -ay[1], ...o]);
+              // (a little over at each side, so that no gap shows between two slices)
+              const lap = 0.12 / k, id = 'opm' + (++gradId);
+              const u0 = a - (i ? lap : edge / k), u1 = b + (i < n - 1 ? lap : edge / k);
+              const clip = svgEl('clipPath', { id, clipPathUnits: 'userSpaceOnUse' });
+              clip.appendChild(svgEl('path', { d: 'M' + [at(u0, -0.2), at(u0, 1.2), at(u1, 1.2), at(u1, -0.2)].map((p) => p.map((v) => v.toFixed(3)).join(' ')).join('L') + 'Z' }));
+              defs.appendChild(clip);
+              const cut = svgEl('g', { 'clip-path': `url(#${id})` });
+              cut.appendChild(tx);
+              letters.appendChild(cut);
+            }
+          }
+        });
+      }
+      svg.appendChild(defs);
+    }
+    const over = curves.rigid ? 0.3 : 0.05;
+    return paintLetters(shape, svg, letters, { x: -W * over, y: -H * over, width: W * (1 + 2 * over), height: H * (1 + 2 * over) }, !curves.rigid);
+  }
+
   /** WordArt fitted between the edges of `env` (wordArtEnvelope): each letter scaled to the
    * height between them where it stands and sheared to follow them. */
   function envelopeWordArt(shape, svg, env) {
@@ -2920,26 +3174,30 @@
     const W = shape.w, H = shape.h;
     const m = fontMetrics(wa.font, wa.bold, wa.italic);
     const S = 100; // letters are laid out at 100pt, then scaled
-    const ink = (l) => { const q = l.trim() ? m.inkOf(l) : null; return q && q.a + q.d > 0.3 ? q : { a: m.inkAsc, d: m.inkDesc * 0.5 }; };
+    // (the ink of all the lines together fills the shape, as in renderWordArt)
+    const inks = lines.map((l) => (l.trim() ? Object.assign(m.inkOf(l), m.across(l)) : { a: 0.1, d: 0, l: 0, r: 0 }));
+    const pitch = m.asc + m.desc;
+    const inkTop = Math.max(...inks.map((q, i) => q.a - i * pitch)), inkFoot = Math.min(...inks.map((q, i) => -q.d - i * pitch));
+    const tall = Math.max(0.1, inkTop - inkFoot);
+    const sx = W / Math.max(1, ...inks.map((q) => (q.r - q.l) * S));
     const letters = svgEl('g', {});
     lines.forEach((line, i) => {
-      const chars = [...line];
-      const total = chars.reduce((s, ch) => s + m.width(ch) * S, 0);
-      if (!(total > 0)) return;
-      const sx = W / total;
-      const k = ink(line);
+      const chars = [...line], k = inks[i];
+      if (!line.trim()) return;
+      const from = (inkTop - k.a + i * pitch) / tall, to = (inkTop + k.d + i * pitch) / tall;
       const edges = (t) => {
         const top = env.top(t), bottom = env.bottom(t);
         // (several lines share the height between the edges)
-        return [top + (bottom - top) * i / n, top + (bottom - top) * (i + 1) / n].map((y) => y * H);
+        return [top + (bottom - top) * from, top + (bottom - top) * to].map((y) => y * H);
       };
       // the baseline where a letter's ink fills the band between the edges
       const base = (t) => { const [y0, y1] = edges(t); return y0 + (y1 - y0) * k.a / (k.a + k.d); };
-      let x = 0;
+      const x0 = W / 2 - (k.l + k.r) / 2 * S * sx;
+      let before = '';
       for (const ch of chars) {
         const cw = m.width(ch) * S;
-        const mid = (x + cw / 2) * sx;
-        x += cw;
+        before += ch;
+        const mid = x0 + (m.width(before) * S - cw / 2) * sx;
         if (!ch.trim()) continue;
         const t = Math.max(0, Math.min(1, mid / W));
         const [y0, y1] = edges(t);
@@ -2960,15 +3218,25 @@
         letters.appendChild(tx);
       }
     });
+    const top = Math.min(0, ...[0, 0.5, 1].map((t) => env.top(t) * H)) - H * 0.1;
+    return paintLetters(shape, svg, letters, { x: -W * 0.1, y: top, width: W * 1.2, height: H * 1.2 - top });
+  }
+
+  /** Paints WordArt made letter by letter (`letters`: a group of text elements, perhaps in groups
+   * of their own) in the shape's fill and outline; `area`: the rectangle a gradient or picture
+   * is spread over. `sliced`: a letter may be several pieces that overlap a little. */
+  function paintLetters(shape, svg, letters, area, sliced) {
+    const W = shape.w, H = shape.h;
+    const texts = (g) => g.querySelectorAll('text');
     addDepth(shape, svg, letters);
     const f = shape.fill;
-    const plain = !f || (!f.color2 && !Number.isInteger(f.image) && !HEX16.test(f.pattern || ''));
+    const plain = !f || (!f.color2 && !Number.isInteger(f.image) && !HEX16.test(f.pattern || '') && !(sliced && f.opacity < 1));
     if (plain) {
-      for (const tx of letters.children) {
+      for (const tx of texts(letters)) {
         if (f) paint(tx, { fill: f, line: shape.line }, svg);
         else paint(tx, { line: shape.line }, svg);
         if (!f && !shape.line) tx.setAttribute('fill', '#000000');
-        if (shape.line) { evenStroke(tx); tx.setAttribute('paint-order', 'stroke'); }
+        if (shape.line) evenStroke(tx);
       }
       svg.appendChild(letters);
     } else {
@@ -2978,18 +3246,17 @@
       const id = 'opm' + (++gradId);
       const mask = svgEl('mask', { id, maskUnits: 'userSpaceOnUse', x: -W, y: -H, width: 3 * W, height: 3 * H });
       const cut = letters.cloneNode(true);
-      for (const tx of cut.children) tx.setAttribute('fill', '#ffffff');
+      for (const tx of texts(cut)) tx.setAttribute('fill', '#ffffff');
       mask.appendChild(cut);
       const defs = svgEl('defs', {});
       defs.appendChild(mask);
       svg.appendChild(defs);
-      const top = Math.min(0, ...[0, 0.5, 1].map((t) => env.top(t) * H)) - H * 0.1;
-      const rect = svgEl('rect', { x: -W * 0.1, y: top, width: W * 1.2, height: H * 1.2 - top, 'data-wa': 1 });
+      const rect = svgEl('rect', Object.assign({ 'data-wa': 1 }, area));
       paint(rect, { fill: f }, svg);
       rect.setAttribute('mask', `url(#${id})`);
       svg.appendChild(rect);
       if (shape.line) {
-        for (const tx of letters.children) {
+        for (const tx of texts(letters)) {
           tx.setAttribute('fill', 'none');
           paint(tx, { line: shape.line }, svg);
           evenStroke(tx);

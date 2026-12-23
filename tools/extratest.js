@@ -34,7 +34,9 @@ const change = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event('chan
   check('typing changes the text', last().wordart.text === 'Sports Day' && el(last()).querySelector('svg text').textContent === 'Sports Day');
   change('wastyle', '144');
   await wait(250);
-  check('a shape bends it', last().shape_type === 144 && el(last()).querySelector('svg text').getAttribute('rotate'));
+  // (each letter is placed on its own: the first leans left, the last right, all there)
+  const bent = [...el(last()).querySelectorAll('svg text')], lean = (t) => { const m = t.getCTM(); return Math.atan2(m.b, m.a) * 180 / Math.PI; };
+  check('a shape bends it', last().shape_type === 144 && bent.map((t) => t.textContent).join('') === 'SportsDay' && lean(bent[0]) < -20 && lean(bent[bent.length - 1]) > 20, bent.length && [bent.map((t) => t.textContent).join(''), lean(bent[0]), lean(bent[bent.length - 1])]);
   check('the status bar calls it WordArt', $('selinfo').textContent === 'WordArt', $('selinfo').textContent);
 
   // ---- gradient and shadow (on the WordArt and on a rectangle)

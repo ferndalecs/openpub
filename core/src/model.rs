@@ -119,7 +119,8 @@ pub struct FontScheme {
 ///      (`TextBody::no_hyphen`, `Table::no_hyphen`)
 ///  12  (0.3.92) objects parked beside the pages (`Document::scratch`)
 ///  13  (0.3.94) sections with page numbers of their own (`Page::section`)
-pub const OPUB_FORMAT: u32 = 13;
+///  14  (0.3.97) soft edges and reflections (`Shape::soft_edge`, `Shape::reflection`)
+pub const OPUB_FORMAT: u32 = 14;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -379,6 +380,13 @@ pub struct Shape {
     pub path: Option<Path>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
+    /// Soft edges (0.3.97): how far in, in points, the shape fades out at its edges. Its words
+    /// stay sharp, as in Publisher.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soft_edge: Option<f64>,
+    /// A reflection under the shape (0.3.97).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reflection: Option<Reflection>,
     /// WordArt: text drawn as a shape (fill and outline come from the shape).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wordart: Option<WordArt>,
@@ -415,6 +423,29 @@ pub struct Shadow {
     /// How far the shadow's edge fades, in points (0: a hard edge).
     #[serde(skip_serializing_if = "is_zero")]
     pub blur: f64,
+}
+
+/// A shape mirrored below itself, fading out (0.3.97; Publisher's Reflection). Its words aren't
+/// mirrored; its shadow is.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Reflection {
+    /// How strong it is at the top (0-1), fading evenly to nothing.
+    pub opacity: f64,
+    /// How much of the shape's height shows (0-1).
+    pub size: f64,
+    /// The gap between the shape and its reflection, in points.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub distance: f64,
+    /// How blurred it is, in points.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub blur: f64,
+}
+
+impl Default for Reflection {
+    fn default() -> Self {
+        Reflection { opacity: 0.5, size: 0.35, distance: 0.0, blur: 0.0 }
+    }
 }
 
 impl Default for Shadow {

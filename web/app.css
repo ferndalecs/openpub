@@ -763,6 +763,12 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #bookmap .bhalf.blank { forced-color-adjust: none; color: #000; }
   #bar button.tog.on, #bar button[aria-pressed=true], [role=tab][aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+/* the Effects menu (0.3.97): soft edges and reflections, five small pictures to a row */
+#fxpop .partcells { grid-template-columns: repeat(5, 1fr); }
+#fxpop .partpic { height: 60px; align-items: flex-start; }
+#bar #fxpop button.part { padding: 3px 2px 2px; gap: 2px; }
+#bar #fxpop button.part[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); }
+#fxpop .popnote { margin: 4px 6px; max-width: 420px; white-space: normal; }
 /* the Recolour menu (0.3.90): all of it in sight, four small pictures to a row */
 #recpop .partcells { grid-template-columns: repeat(4, 1fr); }
 #recpop .partpic { height: 58px; }

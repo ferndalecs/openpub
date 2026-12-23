@@ -86,8 +86,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 14) soft edges or a reflection
+    fn soft(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(soft),
+            serde_json::Value::Object(o) => o.get("soft_edge").is_some_and(|x| x.is_number()) || o.get("reflection").is_some_and(|x| x.is_object()) || o.values().any(soft),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if doc.get("pages").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|p| p.get("section").is_some_and(|s| s.is_object()))) {
+    let needed = if soft(doc) {
+        14
+    } else if doc.get("pages").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|p| p.get("section").is_some_and(|s| s.is_object()))) {
         13
     } else if doc.get("scratch").and_then(|s| s.as_array()).is_some_and(|s| !s.is_empty()) {
         12
@@ -465,6 +475,17 @@ mod tests {
         write(&whole, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.pages[0].shapes[0].text.as_ref().unwrap().no_hyphen), (11, true));
+        // soft edges and reflections are format 14
+        let mut soft = doc_with_wordart(146);
+        soft.pages[0].shapes[0].soft_edge = Some(5.0);
+        write(&soft, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].soft_edge), (14, Some(5.0)));
+        let mut mirrored = doc_with_wordart(136);
+        mirrored.pages[0].shapes[0].reflection = Some(openpub_core::model::Reflection { size: 0.55, ..Default::default() });
+        write(&mirrored, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].reflection.as_ref().unwrap().size), (14, 0.55));
         // from a later OpenPub with a higher format number and a field this one doesn't know
         let later = dir.join("later.opub");
         {

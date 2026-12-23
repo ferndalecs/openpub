@@ -7,7 +7,7 @@
 //! shape's fill, outline and shadow as Word 2010 text effects. Office shape types map to
 //! DrawingML presets (adjust values converted), shadows to hard outer shadows.
 
-use crate::model::{Cell, Document, ExactText, Fill, Line, Para, Run, Shadow, Shape, Table, TextBody, BorderArt, Image, VisPiece};
+use crate::model::{Cell, Document, ExactText, Fill, Line, Para, Reflection, Run, Shadow, Shape, Table, TextBody, BorderArt, Image, VisPiece};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -1148,7 +1148,7 @@ impl<'a> Exporter<'a> {
                     f.xfrm(),
                     geometry(s),
                     ln_xml(s.line.as_ref(), false),
-                    shadow_xml(s.shadow.as_ref())
+                    effects_xml(s)
                 );
                 out.push(self.anchor(&f, &format!("Line {}", s.seq), NS_WPS, &g));
             }
@@ -1201,10 +1201,10 @@ impl<'a> Exporter<'a> {
             Some(fill) if fill.image.is_none() => g.push_str(&self.fill_xml(Some(fill))),
             _ => {}
         }
-        if s.line.is_some() || s.shadow.is_some() {
+        if s.line.is_some() || s.shadow.is_some() || s.reflection.is_some() || s.soft_edge.is_some() {
             g.push_str(&ln_xml(s.line.as_ref(), inset_shape(s)));
         }
-        g.push_str(&shadow_xml(s.shadow.as_ref()));
+        g.push_str(&effects_xml(s));
         g.push_str("</pic:spPr></pic:pic>");
         g
     }
@@ -1270,7 +1270,7 @@ impl<'a> Exporter<'a> {
             geometry(s),
             self.fill_xml(fill.as_ref()),
             ln_xml(s.line.as_ref(), inset_shape(s)),
-            shadow_xml(s.shadow.as_ref())
+            effects_xml(s)
         );
         if let Some(t) = own_text {
             let linked = self.chains.get(&t.story).cloned();
@@ -1660,7 +1660,7 @@ impl<'a> Exporter<'a> {
         };
         let hp = ((size * 2.0).round() as i64).clamp(2, 3276);
         let _ = write!(rpr, "<w:color w:val=\"{solid}\"/><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>");
-        rpr.push_str(&w14_effects(fill.as_ref(), s.line.as_ref(), s.shadow.as_ref()));
+        rpr.push_str(&w14_effects(fill.as_ref(), s.line.as_ref(), s.shadow.as_ref(), s.reflection.as_ref()));
         rpr.push_str("</w:rPr>");
         let mut content = String::new();
         for l in &lines {
@@ -2744,15 +2744,33 @@ fn shadow_offset(sh: &Shadow) -> Option<(i64, i64)> {
     Some((emu(dist), ((dir * 60000.0).round() as i64).rem_euclid(21_600_000)))
 }
 
-/// A hard drop shadow (no blur), as an effect list for `<*:spPr>`.
-fn shadow_xml(sh: Option<&Shadow>) -> String {
-    let Some(sh) = sh else { return String::new() };
-    let Some((dist, dir)) = shadow_offset(sh) else { return String::new() };
-    format!("<a:effectLst><a:outerShdw blurRad=\"{}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"tl\" rotWithShape=\"1\">{}</a:outerShdw></a:effectLst>", (sh.blur.clamp(0.0, 200.0) * 12700.0).round() as i64, color_xml(&sh.color, sh.opacity))
+/// A shape's shadow, reflection and soft edges, as an effect list for `<*:spPr>`.
+fn effects_xml(s: &Shape) -> String {
+    let mut o = String::new();
+    if let Some((sh, (dist, dir))) = s.shadow.as_ref().and_then(|sh| shadow_offset(sh).map(|d| (sh, d))) {
+        let _ = write!(o, "<a:outerShdw blurRad=\"{}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"tl\" rotWithShape=\"1\">{}</a:outerShdw>", (sh.blur.clamp(0.0, 200.0) * 12700.0).round() as i64, color_xml(&sh.color, sh.opacity));
+    }
+    if let Some(r) = &s.reflection {
+        let _ = write!(o, "<a:reflection {} algn=\"bl\" rotWithShape=\"0\"/>", reflection_attrs(r, ""));
+    }
+    if let Some(r) = s.soft_edge.filter(|r| *r > 0.0 && r.is_finite()) {
+        let _ = write!(o, "<a:softEdge rad=\"{}\"/>", (r.min(400.0) * 12700.0).round() as i64);
+    }
+    if o.is_empty() { o } else { format!("<a:effectLst>{o}</a:effectLst>") }
+}
+
+/// The numbers of a reflection, for DrawingML (`ns` "") and for Word's text effects ("w14:").
+fn reflection_attrs(r: &Reflection, ns: &str) -> String {
+    let part = |v: f64| (v.clamp(0.0, 1.0) * 100000.0).round() as i64;
+    let len = |v: f64, most: f64| (v.clamp(0.0, most) * 12700.0).round() as i64;
+    format!(
+        "{ns}blurRad=\"{}\" {ns}stA=\"{}\" {ns}stPos=\"0\" {ns}endA=\"300\" {ns}endPos=\"{}\" {ns}dist=\"{}\" {ns}dir=\"5400000\" {ns}fadeDir=\"5400000\" {ns}sx=\"100000\" {ns}sy=\"-100000\" {ns}kx=\"0\" {ns}ky=\"0\"",
+        len(r.blur, 100.0), part(r.opacity), part(r.size), len(r.distance, 1000.0)
+    )
 }
 
 /// Word 2010 text effects for WordArt letters: the shape's shadow, outline and fill.
-fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>) -> String {
+fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>, reflection: Option<&Reflection>) -> String {
     let clr = |c: &str, opacity: f64| {
         if opacity < 1.0 {
             format!("<w14:srgbClr w14:val=\"{}\"><w14:alpha w14:val=\"{}\"/></w14:srgbClr>", hex(c), (opacity.clamp(0.0, 1.0) * 100000.0).round() as i64)
@@ -2768,6 +2786,9 @@ fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>
             (sh.blur.clamp(0.0, 200.0) * 12700.0).round() as i64,
             clr(&sh.color, sh.opacity)
         );
+    }
+    if let Some(r) = reflection {
+        let _ = write!(o, "<w14:reflection {} w14:algn=\"bl\"/>", reflection_attrs(r, "w14:"));
     }
     if let Some(l) = line {
         let dash = match l.dash {

@@ -1332,6 +1332,9 @@ impl<'a> Conv<'a> {
         sh.fill = if is_line || is_table { None } else { self.fill(s, default_on) };
         sh.line = if is_table { None } else { self.line(s, 0x1c0, default_on, 0.75) };
         sh.shadow = self.shadow(s);
+        if !is_table {
+            (sh.soft_edge, sh.reflection) = (soft_edge(s), reflection(s));
+        }
         if let Some(&n) = self.info.border_art_of.get(&seq) {
             let size = s.props.get(&0x1cb).map(|v| emu(*v)).unwrap_or(0.0);
             if let (true, Some(tiles)) = ((1.0..=400.0).contains(&size), self.border_art(n)) {
@@ -1475,14 +1478,8 @@ impl<'a> Conv<'a> {
         if s.props.get(&0x104).is_some_and(|pib| *pib != 0 && !self.empty_frame(*pib)) && sh.image.is_none() {
             lost.push("picture");
         }
-        if sh.wordart.is_some() {
-            match s.shape_type {
-                // (the two rings; stop and the chevrons are drawn since 0.3.62)
-                142 | 143 => lost.push("wordart_plain"),
-                146..=151 | 166 | 167 => lost.push("wordart_near"),
-                _ => {}
-            }
-        } else if on(0x2bf, 3) {
+        // (every WordArt shape is drawn since 0.3.97)
+        if sh.wordart.is_none() && on(0x2bf, 3) {
             lost.push("shape_3d");
         }
         // (shadow type 0 is the plain offset shadow OpenPub draws, and 2 the stretched or slanted
@@ -1490,8 +1487,8 @@ impl<'a> Conv<'a> {
         if sh.shadow.is_some() && s.props.get(&0x200).is_some_and(|v| *v != 0 && !(*v == 2 && sh.wordart.is_some())) {
             lost.push("shadow_kind");
         }
-        // (soft edges 0x83f and a reflection 0x8bf, each with its "use" bit)
-        if [0x83f, 0x8bf].iter().any(|id| s.props.get(id).is_some_and(|v| v & 0x10001 == 0x10001)) {
+        // (soft edges and a reflection: drawn since 0.3.97, but not on a table)
+        if (soft_edge(s).is_some() && sh.soft_edge.is_none()) || (reflection(s).is_some() && sh.reflection.is_none()) {
             lost.push("effect");
         }
         if s.flags & 0x10 != 0 {
@@ -1505,6 +1502,24 @@ impl<'a> Conv<'a> {
             *self.losses.entry(what.into()).or_default() += 1;
         }
     }
+}
+
+/// Soft edges (0x83f, with its "use" bit): the radius is 0x800 (tools/makeprobe28.vbs).
+fn soft_edge(s: &EShape) -> Option<f64> {
+    let on = s.props.get(&0x83f).is_some_and(|v| v & 0x10001 == 0x10001);
+    s.props.get(&0x800).map(|v| emu(*v)).filter(|r| on && (0.1..=400.0).contains(r))
+}
+
+/// A reflection (0x8bf, with its "use" bit): how blurred (0x880), how strong at the top (0x881,
+/// 65536ths), how much of the height shows (0x884, 65536ths), the gap (0x885).
+fn reflection(s: &EShape) -> Option<Reflection> {
+    if !s.props.get(&0x8bf).is_some_and(|v| v & 0x10001 == 0x10001) {
+        return None;
+    }
+    let part = |id: u16, d: f64| s.props.get(&id).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(d).clamp(0.0, 1.0);
+    let len = |id: u16| s.props.get(&id).map(|v| emu(*v)).filter(|v| (0.0..=1000.0).contains(v)).unwrap_or(0.0);
+    let r = Reflection { opacity: part(0x881, 1.0), size: part(0x884, 1.0), distance: len(0x885), blur: len(0x880).min(100.0) };
+    (r.opacity > 0.0 && r.size > 0.0).then_some(r)
 }
 
 /// Works out, for every text frame, the areas its text has to keep clear of: the shapes in front

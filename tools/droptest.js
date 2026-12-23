@@ -89,7 +89,7 @@ const check = (name, cond, detail) => {
     check('a double line is two lines', dbl && [...svg(dbl).querySelectorAll('path')].filter((p) => p.getAttribute('stroke') !== 'none').length === 2);
     const soft = pages()[0].shapes.find((s) => s.shadow && s.shadow.blur > 0);
     check('a soft shadow fades', soft && soft.shadow.blur === 8 && /blur/.test((svg(soft).querySelector('.op-shadow') || { style: {} }).style.filter || ''));
-    check('soft edges and reflections are owned up to', (T.doc().losses || {}).effect === 2, T.doc().losses);
+    check('soft edges and reflections are read, not lost', !(T.doc().losses || {}).effect && pages().flatMap((p) => p.shapes).filter((s) => s.soft_edge || s.reflection).length === 2, T.doc().losses);
 
     // ---- spacing
     T.goTo(1); await wait(300);

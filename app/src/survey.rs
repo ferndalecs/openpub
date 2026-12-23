@@ -85,7 +85,7 @@ const LOSSES: [(&str, &str, &str); 10] = [
     ("wordart_near", "WordArt in a similar shape", "WordArt drawn in a similar shape"),
     ("shape_3d", "3-D shapes", "3-D effects on shapes"),
     ("shadow_kind", "soft or slanted shadows", "Soft or slanted shadows"),
-    ("effect", "soft edges or reflections", "Soft edges or reflections"),
+    ("effect", "soft edges or reflections on tables", "Soft edges or reflections on tables"),
     ("object", "objects from other programs", "Objects from other programs (shown as pictures)"),
     ("link", "links to a file", "Links to a file (links to web and e-mail addresses and to pages are kept)"),
 ];

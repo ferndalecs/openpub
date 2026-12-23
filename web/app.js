@@ -1349,7 +1349,7 @@
       const W = Math.max(s.w, 1), H = Math.max(s.h, 1), svg = document.createElementNS(NS, 'svg');
       svg.setAttribute('class', 'op-hit');
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      const drawn = s.border_art ? [] : [...el.querySelectorAll(':scope > .op-svg path, :scope > .op-svg rect, :scope > .op-svg ellipse')].filter((p) => !p.closest('defs, clipPath, mask, pattern'));
+      const drawn = s.border_art ? [] : [...(el.querySelector(':scope > .op-look') || el).querySelectorAll(':scope > .op-svg path, :scope > .op-svg rect, :scope > .op-svg ellipse')].filter((p) => !p.closest('defs, clipPath, mask, pattern'));
       if (!drawn.length) { const r = document.createElementNS(NS, 'rect'); r.setAttribute('width', W); r.setAttribute('height', H); drawn.push(r); }
       else if (s.flip_h || s.flip_v) svg.style.transform = `scale(${s.flip_h ? -1 : 1}, ${s.flip_v ? -1 : 1})`;
       const wide = s.border_art ? 2 * (s.border_art.width || 12) * k() : s.line ? s.line.width * k() : 0;
@@ -4507,7 +4507,7 @@
     let look = null;
     if (!editing && sel && sel.shapes.length === 1 && !sel.shape.wordart && sel.shape.kind !== 'table' && sel.shape.kind !== 'group') {
       const s = sel.shape;
-      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, kind: s.kind };
+      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, reflection: s.reflection ? clone(s.reflection) : null, kind: s.kind };
     }
     return text || look ? { text, look } : null;
   }
@@ -4520,6 +4520,8 @@
       }
       if (t.look.line) shape.line = clone(t.look.line); else if (shape.kind !== 'line') delete shape.line;
       if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
+      if (t.look.soft_edge) shape.soft_edge = t.look.soft_edge; else delete shape.soft_edge;
+      if (t.look.reflection) shape.reflection = clone(t.look.reflection); else delete shape.reflection;
     }
     if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
     if (t.text && shape.wordart) {
@@ -4701,6 +4703,70 @@
       if (!on) { delete s.shadow; return; }
       s.shadow = Object.assign({ color: $('shadowcolor').value, opacity: 1, dx: 3, dy: 3 }, s.shadow, color ? { color } : {});
     });
+  }
+  // ---- soft edges and reflections (0.3.97; Publisher's own choices, with its numbers)
+  const SOFT_EDGES = [1, 2.5, 5, 10, 25, 50];
+  const REFLECTIONS = [[0, [0.35, 0.55, 0.9]], [4, [0.385, 0.555, 0.9]], [8, [0.4, 0.555, 0.92]]].flatMap(([gap, sizes]) => sizes.map((size, i) => ({
+    name: ['Short', 'Half', 'Full'][i] + (gap ? `, ${gap} pt` : ''), title: ['Short', 'Half', 'Full'][i] + ' reflection, ' + (gap ? `${gap} pt below` : 'touching'),
+    look: { opacity: !gap && !i ? 0.52 : 0.5, size, distance: gap, blur: 0.5 } })));
+  /** The objects the Effects menu is for: not tables, nor the empty box round a group. */
+  const fxShapes = () => (sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : []);
+  function setSoftEdge(r) {
+    const v = Math.max(0, Math.min(100, Number(r) || 0));
+    editShapes((s) => { if (v > 0.05) s.soft_edge = v; else delete s.soft_edge; });
+  }
+  function setReflection(look) {
+    editShapes((s) => { if (look) s.reflection = clone(look); else delete s.reflection; });
+  }
+  /** Fills the Effects menu: the selected object itself with each choice. */
+  function fillEffects() {
+    const pop = $('fxpop'), p = fxShapes()[0];
+    pop.textContent = '';
+    if (!p) return;
+    const bare = !p.wordart && !p.border_art && p.image == null && p.kind !== 'line' && !p.fill && !p.line;
+    if (bare) pop.appendChild(mk('p', 'popnote', "These change the box, not its words. Give it a fill colour or an outline to see them."));
+    const group = (title, tall, list, now, pick) => {
+      pop.appendChild(mk('h3', '', title));
+      const cells = mk('div', 'partcells');
+      cells.setAttribute('role', 'radiogroup');
+      cells.setAttribute('aria-label', title);
+      const z = Math.min(56 / Math.max(1, p.w), tall / Math.max(1, p.h)), w = Math.max(6, p.w * z), h = Math.max(4, p.h * z);
+      list.forEach((c, i) => {
+        const b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.fx = c.key;
+        b.title = c.title;
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-label', c.title);
+        b.setAttribute('aria-checked', String(i === now));
+        b.append(pic, mk('span', '', c.name));
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); pick(c.value); });
+        cells.appendChild(b);
+        const s = JSON.parse(JSON.stringify(p));
+        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art']) delete s[k];
+        Object.assign(s, { x: 4, y: 4, w, h, seq: 1, rotation: 0 }, c.show(z));
+        if (bare || p.border_art) s.fill = { color: '#9aa5b1', opacity: 1 };
+        if (s.line && s.line.width) s.line.width = Math.max(0.5, s.line.width * z);
+        const high = c.key.startsWith('r') ? h * 2 + 6 : h + 8;
+        const wrap = OpenPub.renderPage({ width: w + 8, height: high, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
+        wrap.setAttribute('aria-hidden', 'true');
+        for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
+        pic.appendChild(wrap);
+        wrap.opFinish();
+      });
+      pop.appendChild(cells);
+    };
+    const soft = p.soft_edge || 0, r = p.reflection;
+    group('Soft edges', 34, [{ key: 's0', name: 'None', title: 'No soft edges', value: 0, show: () => ({}) }].concat(SOFT_EDGES.map((v) => (
+      { key: 's' + v, name: v + ' pt', title: `Soft edges, ${v} pt`, value: v, show: (z) => ({ soft_edge: v * z }) }))), [0, ...SOFT_EDGES].findIndex((v) => Math.abs(v - soft) < 0.05), setSoftEdge);
+    const l = mk('label', 'popfield', 'Another amount (pt) '), n = mk('input', '');
+    Object.assign(n, { type: 'number', min: 0, max: 100, step: 0.5, id: 'fxsoft', value: soft ? Math.round(soft * 10) / 10 : 0 });
+    n.setAttribute('aria-label', 'Soft edges in points');
+    n.addEventListener('change', () => { closeMenus(); setSoftEdge(n.value); });
+    l.appendChild(n);
+    pop.appendChild(l);
+    group('Reflection', 20, [{ key: 'r0', name: 'None', title: 'No reflection', value: null, show: () => ({}) }].concat(REFLECTIONS.map((q, i) => (
+      { key: 'r' + (i + 1), name: q.name, title: q.title, value: q.look, show: (z) => ({ reflection: Object.assign({}, q.look, { distance: q.look.distance * z, blur: 0 }) }) }))),
+    r ? 1 + REFLECTIONS.findIndex((q) => Math.abs(q.look.size - r.size) < 0.02 && Math.abs(q.look.distance - (r.distance || 0)) < 0.5) || -1 : 0, setReflection);
   }
   /** A typed address as a link: web and e-mail addresses only. */
   function normalLink(v) {
@@ -5848,8 +5914,9 @@
         add(ctxItem(y ? 'Next year' : 'Next month', '', () => changeCalendar({ step: 1 })));
         add(ctxItem(y ? 'Another year…' : 'Another month…', '', calAsk));
       }
-      if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { showTab('picture'); setTimeout(() => $('recbtn').click(), 0); }));
-      if (pic) add(ctxItem('Caption…', '', () => { showTab('picture'); setTimeout(() => $('capbtn').click(), 0); }));
+      if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { openRibbonMenu('picture', 'recbtn'); }));
+      if (one && fxShapes().length) add(ctxItem('Soft edges, reflection…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
+      if (pic) add(ctxItem('Caption…', '', () => { openRibbonMenu('picture', 'capbtn'); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
       if (one && linkable(shape)) {
@@ -5863,7 +5930,7 @@
       add(ctxItem('Send backward', 'Ctrl+[', () => stepStack(false)));
       add(ctxItem('Send to back', 'Ctrl+Shift+[', () => reorder(false)));
       // (the Wrap text list opens under its button on the Shape Format tab, after this click)
-      add(ctxItem('Wrap text…', '', () => { showTab('shape'); setTimeout(() => $('wrapbtn').click(), 0); }));
+      add(ctxItem('Wrap text…', '', () => { openRibbonMenu('shape', 'wrapbtn'); }));
       if (one) add(ctxItem('Format painter', '', armPainter));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
@@ -5898,7 +5965,7 @@
     add('Delete this page', '', deletePage, doc.pages.length > 1);
     m.appendChild(document.createElement('hr'));
     add(doc.pages[i].section && i > 0 ? 'Join to the section before' : 'Start a new section here', '', () => toggleSection(i), i > 0);
-    add('Page numbers…', '', () => { showTab('insert'); setTimeout(() => $('pnbtn').click(), 0); });
+    add('Page numbers…', '', () => { openRibbonMenu('insert', 'pnbtn'); });
     openCtx(x, y);
   }
   function openCtx(x, y) {
@@ -7559,6 +7626,7 @@
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
     en(['shadowbtn', 'shadowcolor', 'linkbtn', 'wrapbtn'], s);
+    en(['fxbtn', 'p-fxbtn'], s && lv.length > 0);
     en(['addwa'], has);
     en(['linecolor', 'linewidth', 'dash'], s && lv.length > 0);
     en(['arrows'], s && lv.some((x) => x.kind === 'line'));
@@ -7687,6 +7755,16 @@
       const b = g.querySelector(':scope > .gfold');
       if (b) b.setAttribute('aria-expanded', 'false');
     }
+  }
+  /** Opens a ribbon button's menu from elsewhere (the right-click menu), once that click is over;
+   * on a narrow window the button may be in a folded group, which is opened first. */
+  function openRibbonMenu(tab, id) {
+    showTab(tab);
+    setTimeout(() => {
+      const g = $(id).closest('.grp');
+      if (g && g.classList.contains('folded') && !g.classList.contains('open')) { const f = g.querySelector(':scope > .gfold'); if (f) f.click(); }
+      $(id).click();
+    }, 0);
   }
   window.addEventListener('resize', fitRibbon);
   function updateTabs() {
@@ -8604,7 +8682,7 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); recolourPicture(key === 'none' ? null : key); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
-        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency']) delete s[k];
+        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'reflection']) delete s[k];
         Object.assign(s, { x: 0, y: 0, w, h, seq: 1, rotation: 0, line: null, gray: key === 'gray', recolor: isHex(key) ? { color: key } : undefined });
         const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
         wrap.setAttribute('aria-hidden', 'true');
@@ -9422,7 +9500,7 @@
     wordart_near: (n) => `${n} WordArt heading${n > 1 ? 's are' : ' is'} drawn in a similar shape, not Publisher's exact one (circle, button and pour styles).`,
     shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
-    effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? "s aren't" : " isn't"} drawn.`,
+    effect: (n) => `Soft edges or a reflection on ${n} table${n > 1 ? "s aren't" : " isn't"} drawn.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
     link: (n) => `${n} link${n > 1 ? 's' : ''} to a file or to a missing page ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses and to pages are).`,
   };
@@ -10708,7 +10786,10 @@
         const b = aabb(s);
         // room around it: a shadow, an outline, the depth of letters turned in space
         const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + 6 : 0;
-        const m = Math.ceil(Math.max(6, shadow, s.wordart ? Math.min(160, 0.35 * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2));
+        // (the lines of words round a circle lie outside and inside it; a reflection hangs below)
+        const round = s.wordart && s.shape_type >= 144 && s.shape_type <= 147 && /\n/.test(String(s.wordart.text || '').trim());
+        const mirror = s.reflection ? (s.reflection.size || 0) * b.h + (s.reflection.distance || 0) + 4 : 0;
+        const m = Math.ceil(Math.max(6, shadow, mirror, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2));
         const crop = { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m };
         const dpi = Math.max(72, Math.min(200, 4000 * 72 / Math.max(crop.w, crop.h)));
         const alone = Object.assign({}, doc, { pages: [Object.assign({}, doc.pages[i], { shapes: [copy], background: null, background_fill: null })] });
@@ -11330,6 +11411,7 @@
   onChange('picbri', (v) => setPicture({ brightness: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   $('recbtn').addEventListener('click', () => { if ($('recpop').hidden) fillRecolour(); }, true);
+  for (const id of ['fxbtn', 'p-fxbtn']) $(id).addEventListener('click', () => { if ($('fxpop').hidden || $('fxpop').parentNode !== $(id).parentNode) fillEffects(); }, true);
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
   on('addqr', qrCommand);
   on('objbtn', () => showObjects(!objOpen()));
@@ -11713,7 +11795,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['recbtn', 'recpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
