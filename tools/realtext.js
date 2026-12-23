@@ -141,6 +141,26 @@ suite([
     if (st) await click(mid(st));
     T.commitEdit();
     check('numbering and a style from their menus', !!box.text.paras[1].bullet && /heading/i.test(box.text.paras[1].style || ''), box.text.paras[1]);
+    // a style of one's own, made and renamed (0.3.95)
+    T.select(page(), box); await wait(500);
+    await click(letter(box, 'lin')); await wait(300);
+    const into = async (id) => { $(id).scrollIntoView({ block: 'nearest' }); await wait(40); const r = reach($(id)); check(`Styles: ${id} can be clicked`, r === true, r); await click(mid($(id))); };
+    await tap('stylebtn'); await wait(80);
+    await into('stylename'); await type('Mine'); await press('Enter'); await wait(250);
+    const after = () => live(box).text.paras[1].style;
+    check('a style of one\'s own', after() === 'Mine', after());
+    T.commitEdit(); T.select(page(), live(box)); await wait(500);
+    await click(letter(box, 'lin')); await wait(300);
+    await tap('stylebtn'); await wait(80);
+    await into('stylerename'); await wait(60);
+    check('Rename opens its box, with the old name marked', !$('stylerenbox').hidden && document.activeElement === $('stylerenname') && !$('stylename').getClientRects().length && $('stylepop').getBoundingClientRect().bottom <= innerHeight, $('stylepop').getBoundingClientRect().bottom);
+    await press('Escape');
+    check('Esc closes only the box', $('stylerenbox').hidden && !$('stylepop').hidden && !!$('stylename').getClientRects().length);
+    await into('stylerename'); await type('Ours'); await into('stylerenok'); await wait(250);
+    check('Rename gives the style and its text the new name', after() === 'Ours' && T.styleNames().includes('Ours') && !T.styleNames().includes('Mine') && $('stylepop').hidden, [after(), T.styleNames()]);
+    await press('z', CTRL); await wait(250);
+    check('Ctrl+Z gives the old one back', after() === 'Mine' && T.styleNames().includes('Mine'), [after(), T.styleNames()]);
+    box = live(box); // (Undo puts copies in place of the objects)
   }],
   ['symbols, dates and links', async () => {
     T.select(page(), box); await wait(500);

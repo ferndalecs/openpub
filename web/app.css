@@ -69,12 +69,20 @@ body:not(.has-doc) .ribbon { display: none; }
 /* a header or footer being typed in shows its box */
 body.master-mode .op-text.editing { outline: 1px dashed var(--master); }
 /* the Styles menu: each style's name in its own look */
+#stylepop { max-height: calc(100vh - 118px); overflow-y: auto; }
+#stylepop > * { flex: none; }
 #stylelist { display: flex; flex-direction: column; min-width: 230px; max-height: 300px; overflow: auto; }
 #bar .pop #stylelist button { height: auto; min-height: 30px; padding: 4px 10px; white-space: nowrap; overflow: hidden; justify-content: flex-start; line-height: 1.15; }
 #bar .pop #stylelist button[aria-selected=true] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 #stylepop .stylenew { flex-direction: column; align-items: stretch; gap: 4px; border-top: 1px solid var(--bar-line); padding-top: 7px; }
 #bar #stylepop .stylenew input { width: 100%; margin: 0; box-sizing: border-box; }
-#stylewhy { margin: 2px 8px 4px; font-size: 12px; color: #a3261b; max-width: 215px; white-space: normal; }
+#stylerenbox { display: flex; padding: 2px 0 7px; }
+#stylerenbox[hidden] { display: none; }
+/* (one box for a name at a time) */
+#stylepop.renaming > .popfield.stylenew, #stylepop.renaming > #styleadd, #stylepop.renaming > #styledel { display: none; }
+#stylerenbox .popfield { flex-direction: column; align-items: stretch; gap: 4px; }
+#bar #stylepop #stylerenok { margin: 0 8px; border-radius: 4px; justify-content: center; }
+#stylewhy, #stylerenwhy { margin: 2px 8px 4px; font-size: 12px; color: #a3261b; max-width: 215px; white-space: normal; }
 #stylepop > button#styleadd { border-radius: 4px !important; border-top: 0 !important; }
 #stylepop > button { border-top: 1px solid var(--bar-line) !important; border-radius: 0 !important; }
 .popfield { display: flex; align-items: center; gap: 6px; padding: 3px 8px; color: var(--ink); white-space: nowrap; }
@@ -600,10 +608,17 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #partsay:empty { display: none; }
 .partown { position: relative; min-width: 0; display: flex; }
 .partown .part { flex: 1; min-width: 0; }
-.partown .part > span:last-child { max-width: calc(100% - 24px); margin-right: 18px; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+#bar .pop.parts .partown.mayedit button.part { padding-bottom: 28px; }
+.partown .part > span:last-child { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+#bar .pop.parts button.partren { position: absolute; bottom: 2px; right: 27px; width: 22px; min-width: 0; height: 22px; padding: 0; justify-content: center; border: 1px solid transparent; border-radius: 4px; background: #fff; color: var(--muted); font-size: 13px; line-height: 1; opacity: .75; }
+#bar .pop.parts button.partren:hover, #bar .pop.parts button.partren:focus-visible { opacity: 1; color: var(--accent); border-color: var(--accent); }
 #bar .pop.parts button.partdel { position: absolute; bottom: 2px; right: 2px; width: 22px; min-width: 0; height: 22px; padding: 0; justify-content: center; border: 1px solid transparent; border-radius: 4px; background: #fff; color: var(--muted); font-size: 15px; line-height: 1; opacity: .75; }
 #bar .pop.parts button.partdel:hover, #bar .pop.parts button.partdel:focus-visible { opacity: 1; color: #a4262c; border-color: #a4262c; }
 .partsure { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid #a4262c; border-radius: 6px; font-size: 12.5px; }
+.partsure.ren { border-color: var(--accent); flex-wrap: wrap; }
+#bar .partsure.ren input { flex: 1; min-width: 120px; height: 28px; padding: 0 7px; box-sizing: border-box; }
+.partsure.ren p { flex: 0 0 100%; margin: 0; color: #a3261b; font-size: 12px; }
+.partsure.ren p:empty { display: none; }
 .partsure span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #bar .pop.parts .partsure button, #bar .pop.parts button#partsave { width: auto; justify-content: center; border: 1px solid var(--bar-line); }
 #bar .pop.parts button#partsave { width: 100%; height: 30px; flex: none; margin: 4px 0 8px; }

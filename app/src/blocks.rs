@@ -185,6 +185,29 @@ pub fn delete(testing: bool, id: &str) -> Result<String, String> {
     Ok(part.name)
 }
 
+/// Gives a part another name. Returns the old name, the new one and the new id.
+pub fn rename(testing: bool, id: &str, name: &str) -> Result<(String, String, String), String> {
+    let all = list(testing);
+    let part = all.iter().find(|p| p.id == id).ok_or("This page part isn't there any more.")?;
+    let clean = crate::templates::file_name_of(name).ok_or("That can't be the name of a page part.")?;
+    let file = rename_in(part, &clean, &all)?;
+    // (its id is its file's name)
+    let id = list(testing).into_iter().find(|p| p.file == file).map(|p| p.id).unwrap_or_default();
+    Ok((part.name.clone(), clean, id))
+}
+fn rename_in(part: &Part, clean: &str, all: &[Part]) -> Result<PathBuf, String> {
+    let lower = clean.to_lowercase();
+    let target = part.file.with_file_name(format!("{clean}.opub"));
+    // (Windows renames over a file of that name without a word. A change of capitals only is the same file)
+    let itself = part.name.to_lowercase() == lower;
+    if all.iter().any(|p| p.id != part.id && p.school == part.school && p.name.to_lowercase() == lower) || (!itself && target.exists()) {
+        return Err(format!("There is already a page part called \"{clean}\"."));
+    }
+    std::fs::rename(&part.file, &target).map_err(|e| format!("The part couldn't be renamed: {e}"))?;
+    cache().lock().unwrap().remove(&part.file);
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +236,18 @@ mod tests {
         crate::opub::write(&two, &list[1].file).unwrap();
         let (b, again) = open(&list[1]).unwrap();
         assert!(a != b && again.pages[0].shapes.len() == 2);
+        // renamed: the same part under another name, never over one that is there
+        assert!(rename_in(&list[1], "Broken", &list).is_err());
+        assert!(rename_in(&list[1], "BROKEN", &[]).is_err(), "nor one that came since the list was made");
+        assert!(dir.join("broken.opub").metadata().unwrap().len() == 17 && list[1].file.exists());
+        let file = rename_in(&list[1], "school ADDRESS", &list).unwrap();
+        let list = list_in(&dir, true);
+        assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["broken", "school ADDRESS"], "capitals only");
+        assert_eq!(list[1].file, file);
+        rename_in(&list[1], "Swyddfa'r ysgol", &list).unwrap();
+        let list = list_in(&dir, true);
+        assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["broken", "Swyddfa'r ysgol"]);
+        assert_eq!(open(&list[1]).unwrap().1.pages[0].shapes.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

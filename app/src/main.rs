@@ -248,6 +248,7 @@ enum UserEvent {
     PartsList,
     PartSave { name: String, school: bool, doc: String },
     PartDelete(String),
+    PartRename { id: String, name: String },
     PartTake { token: u64, id: String },
     /// The parts, for the page, after one of those: { parts, school, done, error }.
     Parts(serde_json::Value),
@@ -1530,6 +1531,18 @@ fn main() -> wry::Result<()> {
                     let _ = proxy.send_event(UserEvent::Parts(answer));
                 });
             }
+            Event::UserEvent(UserEvent::PartRename { id, name }) => {
+                let (testing, proxy) = (state.lock().unwrap().testing, proxy.clone());
+                std::thread::spawn(move || {
+                    let done = blocks::rename(testing, &id, &name);
+                    let mut answer = blocks::json(testing);
+                    match done {
+                        Ok((from, to, id)) => answer["renamed"] = serde_json::json!({ "from": from, "to": to, "id": id }),
+                        Err(e) => answer["error"] = e.into(),
+                    }
+                    let _ = proxy.send_event(UserEvent::Parts(answer));
+                });
+            }
             Event::UserEvent(UserEvent::PartTake { token, id }) => {
                 let (testing, proxy) = (state.lock().unwrap().testing, proxy.clone());
                 std::thread::spawn(move || {
@@ -1826,6 +1839,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             _ => return,
         },
         Some("partDelete") => UserEvent::PartDelete(msg["id"].as_str().unwrap_or("").to_string()),
+        Some("partRename") => UserEvent::PartRename { id: msg["id"].as_str().unwrap_or("").to_string(), name: msg["name"].as_str().unwrap_or("").to_string() },
         Some("partTake") => UserEvent::PartTake { token: msg["token"].as_u64().unwrap_or(0), id: msg["id"].as_str().unwrap_or("").to_string() },
         Some("clipPaste") => UserEvent::ClipPaste {
             token: msg["token"].as_u64().unwrap_or(0),

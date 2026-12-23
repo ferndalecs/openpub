@@ -6973,11 +6973,11 @@
     return out;
   }
   const lookOf = (st) => ({ font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0 });
-  /** What is wrong with a name for a new style ('' for nothing). */
-  function styleNameFault(name) {
+  /** What is wrong with a name for a style ('' for nothing). `self`: the style that is getting it. */
+  function styleNameFault(name, self) {
     if (!name) return 'Type a name for the style first.';
     if (name.length > 40 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(name) || /^__/.test(name)) return 'That can\'t be the name of a style.';
-    const same = styleNames().find((n) => n.toLocaleLowerCase() === name.toLocaleLowerCase());
+    const same = styleNames().find((n) => n !== self && n.toLocaleLowerCase() === name.toLocaleLowerCase());
     return same ? `There is already a style called ${same}.` : '';
   }
   /** A style of the user's own, from the look of the paragraph the cursor is in, which is given
@@ -7000,6 +7000,23 @@
     setDirty(true);
     updateButtons();
     showNotes([`${name} is now one of this publication's styles: Home > Styles.`], 5000);
+    return '';
+  }
+  /** Gives a style of the user's own another name; its text stays in it. Says what is wrong
+   * instead ('' when it is done, or is called that already). */
+  function renameStyle(old, name) {
+    if (!isOwnStyle(old)) return 'This style can\'t be renamed.';
+    name = String(name == null ? '' : name).trim().replace(/\s+/g, ' ');
+    const fault = styleNameFault(name, old);
+    if (fault || name === old) return fault;
+    commitEdit();
+    pushUndo();
+    // (in the place of the old one, so that the publication lists them as before)
+    doc.styles = Object.fromEntries(Object.entries(doc.styles).map(([n, look]) => [n === old ? name : n, look]));
+    for (const o of allOwners()) for (const p of o.paras || []) if (p.style === old) p.style = name;
+    setDirty(true);
+    syncToolbar();
+    showNotes([`The style ${old} is now called ${name}.`], 5000);
     return '';
   }
   /** Takes a style of the user's own out of the publication; its text keeps its look. */
@@ -7217,8 +7234,29 @@
     $('styledel').hidden = !own;
     $('styledel').textContent = own ? `Delete the style ${cur}` : 'Delete the style';
     $('styledel').dataset.style = own ? cur : '';
+    $('stylerename').hidden = !own;
+    $('stylerename').textContent = own ? `Rename the style ${cur}…` : 'Rename the style';
+    showStyleRename(false);
     $('stylename').value = '';
     $('stylewhy').hidden = true;
+  }
+  /** The box for a style's new name, under "Rename the style". */
+  function showStyleRename(on) {
+    $('stylerenbox').hidden = !on;
+    $('stylepop').classList.toggle('renaming', on);
+    $('stylerename').setAttribute('aria-expanded', String(on));
+    $('stylerenwhy').hidden = true;
+    if (!on) return;
+    $('stylerenname').value = $('styledel').dataset.style;
+    $('stylerenname').focus();
+    $('stylerenname').select();
+  }
+  function renameStyleFromMenu() {
+    const why = renameStyle($('styledel').dataset.style, $('stylerenname').value);
+    if (!why) { closeMenus(); return; }
+    $('stylerenwhy').textContent = why;
+    $('stylerenwhy').hidden = false;
+    $('stylerenname').focus();
   }
   function addStyleFromMenu() {
     const why = addStyle($('stylename').value);
@@ -8693,7 +8731,7 @@
   // ---- page parts of one's own (0.3.84) ------------------------------------------------------
   // The program keeps them (app/src/blocks.rs), one file each, and sends the list; one put on a
   // page comes back as objects pasted from another window do (clipAnswer).
-  const own = { parts: [], school: false, deleting: null };
+  const own = { parts: [], school: false, deleting: null, renaming: null, typed: null };
   const ownAsk = () => { if (doc) send({ cmd: 'parts' }); };
   /** The list from the program, after it was asked for or after one was saved or deleted. */
   function ownParts(r) {
@@ -8703,9 +8741,11 @@
     own.school = !!r.school;
     if (r.saved) showNotes([`"${r.saved}" is saved. It is at the top of Insert > Page parts, in every publication.`], 6000);
     if (r.deleted) showNotes([`"${r.deleted}" is deleted from the page parts. Pages it is on keep it.`], 5000);
+    if (r.renamed) showNotes([`"${r.renamed.from}" is now called "${r.renamed.to}".`], 5000);
     if (r.error) showNotes([r.error]);
     if (partAskOpen()) partCheck();
-    if (!$('partpop').hidden && $('partpop').dataset.kind === 'page' && (r.deleted || JSON.stringify([own.parts.map((p) => [p.id, p.stamp]), own.school]) !== was)) refillParts('page');
+    const now = r.renamed && own.parts.find((p) => p.id === r.renamed.id);
+    if (!$('partpop').hidden && $('partpop').dataset.kind === 'page' && (r.deleted || r.renamed || r.error || JSON.stringify([own.parts.map((p) => [p.id, p.stamp]), own.school]) !== was)) refillParts('page', now ? `[data-own="${now.id}"]` : own.renaming ? '#partrename' : null);
   }
   /** Puts one of them on the page: in view, all of it selected. */
   function insertOwn(id) {
@@ -8791,6 +8831,48 @@
       stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
     } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
   }
+  /** A part in the menu while it is being renamed: a box with its name. */
+  function renameRow(part) {
+    const row = mk('div', 'partsure ren'), box = mk('input'), ok = mk('button', '', 'Rename'), no = mk('button', '', 'Cancel'), why = mk('p');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', `Rename "${part.name}"${part.school ? ' for the whole school' : ''}`);
+    box.id = 'partrename';
+    box.dataset.esc = '1';
+    box.type = 'text';
+    box.maxLength = 60;
+    box.autocomplete = 'off';
+    box.spellcheck = false;
+    box.value = own.typed == null ? part.name : own.typed;
+    box.setAttribute('aria-label', 'New name of the page part');
+    ok.dataset.ren = 'yes';
+    no.dataset.ren = 'no';
+    why.setAttribute('role', 'alert');
+    const stop = () => { own.renaming = own.typed = null; refillParts('page', `[data-own="${part.id}"]`); };
+    const go = () => {
+      const name = partFileName(box.value);
+      if (name === part.name) { stop(); return; }
+      const same = own.parts.find((p) => p !== part && p.school === part.school && p.name.toLowerCase() === name.toLowerCase());
+      if (!name || same) {
+        why.textContent = same ? `There is already a page part called "${same.name}".` : 'Type a name first.';
+        box.focus();
+        return;
+      }
+      own.renaming = own.typed = null;
+      ok.disabled = true;
+      send({ cmd: 'partRename', id: part.id, name });
+    };
+    box.addEventListener('input', () => { own.typed = box.value; why.textContent = ''; });
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Enter') { if (!ok.disabled) go(); } else stop();
+    });
+    ok.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+    no.addEventListener('click', (e) => { e.stopPropagation(); stop(); });
+    row.append(box, ok, no, why);
+    return row;
+  }
   /** The person's own parts and the school's, at the top of the Page parts menu. */
   function fillOwn(pop) {
     for (const [title, list] of [['Your own', own.parts.filter((p) => !p.school)], ['From your school', own.parts.filter((p) => p.school)]]) {
@@ -8810,6 +8892,7 @@
           cells.appendChild(row);
           continue;
         }
+        if (own.renaming === part.id) { cells.appendChild(renameRow(part)); continue; }
         const cell = mk('div', 'partown'), b = mk('button', 'part'), pic = mk('span', 'partpic');
         b.dataset.own = part.id;
         b.title = 'Put this on the page: ' + part.name;
@@ -8817,10 +8900,16 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); insertOwn(part.id); });
         cell.appendChild(b);
         if (mine || own.school) {
+          cell.classList.add('mayedit');
+          const r = mk('button', 'partren', '✎');
+          r.title = `Rename "${part.name}"…`;
+          r.setAttribute('aria-label', 'Rename ' + part.name);
+          r.addEventListener('click', (e) => { e.stopPropagation(); own.deleting = null; own.renaming = part.id; own.typed = null; refillParts('page', '#partrename'); $('partrename').select(); });
+          cell.appendChild(r);
           const x = mk('button', 'partdel', '×');
           x.title = `Delete "${part.name}"…`;
           x.setAttribute('aria-label', 'Delete ' + part.name);
-          x.addEventListener('click', (e) => { e.stopPropagation(); own.deleting = part.id; refillParts('page', '[data-sure="no"]'); });
+          x.addEventListener('click', (e) => { e.stopPropagation(); own.renaming = null; own.deleting = part.id; refillParts('page', '[data-sure="no"]'); });
           cell.appendChild(x);
         }
         cells.appendChild(cell);
@@ -11224,7 +11313,7 @@
   $('fontschbtn').addEventListener('click', () => { if ($('fontschpop').hidden) fillFontSchemes(); }, true);
   for (const [id, kind] of [['partsbtn', 'page'], ['calbtn', 'calendar'], ['borderbtn', 'border'], ['advbtn', 'advert']]) {
     // (the one menu opens under whichever button was clicked)
-    $(id).addEventListener('click', () => { if ($('partpop').hidden || $('partpop').dataset.kind !== kind) { own.deleting = null; fillParts(kind); if (kind === 'page') ownAsk(); } }, true);
+    $(id).addEventListener('click', () => { if ($('partpop').hidden || $('partpop').dataset.kind !== kind) { own.deleting = own.renaming = own.typed = null; fillParts(kind); if (kind === 'page') ownAsk(); } }, true);
   }
   onChange('dtauto', () => { dateUpdates = $('dtauto').checked; });
   on('mdate', () => insertDate(DATE_FORMATS[0], true));
@@ -11232,6 +11321,12 @@
   $('stylebtn').addEventListener('click', fillStyles, true);
   on('styleupdate', () => { closeMenus(); updateStyle(); });
   on('styledel', () => { closeMenus(); deleteStyle($('styledel').dataset.style); });
+  $('stylerename').addEventListener('click', (e) => { e.stopPropagation(); showStyleRename($('stylerenbox').hidden); });
+  $('stylerenok').addEventListener('click', (e) => { e.stopPropagation(); renameStyleFromMenu(); });
+  $('stylerenname').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); renameStyleFromMenu(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showStyleRename(false); $('stylerename').focus(); }
+  });
   $('styleadd').addEventListener('click', (e) => { e.stopPropagation(); addStyleFromMenu(); });
   $('stylename').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addStyleFromMenu(); } });
   on('styleclear', () => { closeMenus(); clearStyle(); });
@@ -11561,7 +11656,8 @@
     closeMenus();
   });
   document.addEventListener('keydown', (e) => {
-    const g = e.key === 'Escape' && !e.opDone && document.querySelector('.grp.open');
+    // (a box in a menu that closes by itself has data-esc)
+    const g = e.key === 'Escape' && !e.opDone && !(e.target.dataset && e.target.dataset.esc) && document.querySelector('.grp.open');
     if (!g) return;
     e.stopPropagation();
     closeFolds();
@@ -11806,7 +11902,7 @@
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
-      addStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
+      addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,

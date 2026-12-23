@@ -95,6 +95,67 @@ const words = (s) => [s, ...(s.children || [])].map((x) => (x.text ? x.text.para
     await openMenu();
     const heads = [...$('partpop').querySelectorAll('h3')].map((h) => h.textContent);
     check('...in a list of its own', heads[0] === 'Your own' && heads[1] === 'From your school' && mine().length === 2, heads);
+    // ---- renamed (0.3.95)
+    const ren = () => [...$('partpop').querySelectorAll('.partren')], field = () => $('partrename');
+    const typeIn = (t) => { field().value = t; field().dispatchEvent(new Event('input', { bubbles: true })); };
+    check('each can be renamed', ren().length === 2 && ren()[0].getAttribute('aria-label') === 'Rename School address');
+    ren()[0].click(); await wait(80);
+    check('...in the menu, with the old name in the box', !$('partpop').hidden && document.activeElement === field() && field().value === 'School address' && field().selectionEnd === 14);
+    send({ cmd: 'uiPicture', name: 'ownpart-rename' }); await wait(500);
+    typeIn('Office'); T.ownAsk(); await wait(400);
+    check('...the list coming again keeps what was typed', !!field() && field().value === 'Office');
+    key(field(), 'Escape'); await wait(80);
+    check('Esc keeps the name, and the menu open', !$('partpop').hidden && !field() && T.own.parts.some((p) => p.name === 'School address') && document.activeElement.dataset.own === T.own.parts[0].id);
+    ren()[0].click(); await wait(60);
+    typeIn('  '); key(field(), 'Enter'); await wait(60);
+    check('it must have a name', !!field() && /Type a name/.test($('partpop').querySelector('[role=alert]').textContent));
+    typeIn('Office: "front" desk'); $('partpop').querySelector('[data-ren="yes"]').click();
+    check('it is renamed, with a name Windows allows', await until(() => T.own.parts.some((p) => p.name === 'Office front desk')) && T.own.parts.length === 2 && !T.own.parts.some((p) => p.name === 'School address'), T.own.parts.map((p) => p.name));
+    check('...the menu shows it, and says so', !$('partpop').hidden && !field() && /Office front desk/.test(mine()[0].textContent) && document.activeElement === mine()[0] && /now called "Office front desk"/.test($('notes').textContent), $('notes').textContent);
+    // with a real mouse and real keys: what is under the pointer gets them
+    const cdp = (method, params) => send({ cmd: 'cdp', method, params });
+    const press = async (el) => {
+      el.scrollIntoView({ block: 'nearest' }); await wait(40);
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      for (const type of ['mousePressed', 'mouseReleased']) cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await wait(200);
+    };
+    const realKey = async (k, vk, text) => {
+      cdp('Input.dispatchKeyEvent', Object.assign({ type: text ? 'keyDown' : 'rawKeyDown', key: k, windowsVirtualKeyCode: vk }, text ? { text } : {}));
+      cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, windowsVirtualKeyCode: vk });
+      await wait(60);
+    };
+    await press(ren()[0]);
+    check('a real click on the pencil opens the box', !!field() && document.activeElement === field() && shapes(page).length > 0);
+    const objects = shapes(page).length;
+    await realKey('Delete', 46); await realKey('a', 65, 'a'); await realKey('b', 66, 'b'); await realKey('Backspace', 8);
+    check('...and real keys go in it, not to the page', !!field() && field().value === 'a' && shapes(page).length === objects, field() && field().value);
+    await realKey('Escape', 27);
+    check('...Esc closes only the box', !field() && !$('partpop').hidden);
+    await press(ren()[0]); await realKey('Z', 90, 'Z'); await press($('partpop').querySelector('[data-ren="yes"]'));
+    check('...Rename renames', await until(() => T.own.parts.some((p) => p.name === 'Z')) && !$('partpop').hidden);
+    await press(ren()[0]); await realKey('O', 79, 'O'); await realKey('Enter', 13, '\r');
+    check('...and so does Enter', await until(() => T.own.parts.some((p) => p.name === 'O')) && !$('partpop').hidden && !field());
+    T.savePart('Second', false);
+    await until(() => T.own.parts.length === 3);
+    ren()[0].click(); await wait(60);
+    typeIn('second'); key(field(), 'Enter'); await wait(60);
+    check('...never over another', !!field() && /already a page part called "Second"/.test($('partpop').querySelector('[role=alert]').textContent));
+    $('partpop').querySelector('[data-ren="no"]').click(); await wait(60);
+    const second = T.own.parts.find((p) => p.name === 'Second');
+    send({ cmd: 'partRename', id: second.id, name: 'o' }); // (as from a list that is out of date)
+    check('...nor when the page didn\'t know', await until(() => /already a page part called/.test($('notes').textContent)) && T.own.parts.filter((p) => !p.school).length === 2, $('notes').textContent);
+    send({ cmd: 'partDelete', id: second.id });
+    await until(() => T.own.parts.length === 2);
+    ren()[1].click(); await wait(60);
+    typeIn('School logo'); key(field(), 'Enter');
+    check('the school\'s can be renamed by staff', await until(() => T.own.parts.some((p) => p.school && p.name === 'School logo')), T.own.parts.map((p) => p.name));
+    ren()[1].click(); await wait(60); typeIn('Logo'); key(field(), 'Enter');
+    await until(() => T.own.parts.some((p) => p.school && p.name === 'Logo'));
+    ren()[0].click(); await wait(60); typeIn('School address'); key(field(), 'Enter');
+    await until(() => T.own.parts.some((p) => p.name === 'School address'));
+
     const del = () => [...$('partpop').querySelectorAll('.partdel')];
     del()[0].click(); await wait(80);
     check('deleting asks first, with the menu still open', !$('partpop').hidden && /Delete "School address"\?/.test($('partpop').textContent) && document.activeElement.dataset.sure === 'no');

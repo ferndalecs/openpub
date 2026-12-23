@@ -267,6 +267,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     selected (a logo, an address block) > *Save as a page part*, and it is at the top of Insert >
     *Page parts* in every publication. They are kept in `%APPDATA%\OpenPub\Page parts`. Staff who may write to the
     school's template folder can share one with everybody: it goes in `Page parts` in that folder.
+    The pencil beside a part in the menu renames it (0.3.95), the × deletes it.
   * **Colour and font schemes** (0.3.83), as in Publisher: Page > *Colours* gives the whole publication
     one of 16 sets of colours, or four of your own (a school's colours), and Page > *Fonts* a pair of fonts,
     one for headings and one for the rest. What follows a Publisher file's own scheme is read from
@@ -314,7 +315,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     and drops the names. **Styles with your own names** (0.3.77): *New style from this text* in
     the same menu takes a name and makes a style of the look of the paragraph the cursor is in
     (font, size, bold, italic, colour, alignment, space after). It is listed after the others,
-    updated the same way, can be deleted (its text keeps its look), and is a style of that name
+    updated the same way, can be renamed (0.3.95; its text stays in it) or deleted (its text keeps its look), and is a style of that name
     in the Word document to edit. A style belongs to its publication. **Styles from
     Publisher files** (0.3.78): text in a named style keeps the name, and the styles that text
     uses, and any the user made, are in the menu with their look. Publisher's Heading 1 and
