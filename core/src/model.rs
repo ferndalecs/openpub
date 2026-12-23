@@ -118,7 +118,8 @@ pub struct FontScheme {
 ///  11  (0.3.89) pictures in shades of one colour (`Shape::recolor`), text that isn't hyphenated
 ///      (`TextBody::no_hyphen`, `Table::no_hyphen`)
 ///  12  (0.3.92) objects parked beside the pages (`Document::scratch`)
-pub const OPUB_FORMAT: u32 = 12;
+///  13  (0.3.94) sections with page numbers of their own (`Page::section`)
+pub const OPUB_FORMAT: u32 = 13;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -222,6 +223,18 @@ pub struct Image {
     pub bytes: Vec<u8>,
 }
 
+/// How the pages of a section are numbered (Publisher: Page Number > Format Page Numbers).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Section {
+    /// "i", "I", "a" or "A"; none for 1, 2, 3.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// The number of its first page; 0 when it carries on from the page before.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub start: u32,
+}
+
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 pub struct Page {
@@ -235,6 +248,11 @@ pub struct Page {
     /// Not there in older files: pages that share master items then share a master.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub master: Option<u32>,
+    /// The page starts a section (0.3.94): its numbers from here on are written, and may be
+    /// counted, in a way of their own. Never on the first page: `Document::number_format` and
+    /// `number_start` are its section's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<Section>,
     /// Guides on this page only.
     #[serde(skip_serializing_if = "Guides::is_empty")]
     pub guides: Guides,

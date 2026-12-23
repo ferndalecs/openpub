@@ -379,6 +379,7 @@
       thumbsEl.appendChild(b);
       thumbObserver.observe(b);
     });
+    labelSections();
     setCurrent(current);
   }
 
@@ -4004,10 +4005,14 @@
     if (fill) {
       doc.pages.forEach((p, pi) => {
         const n = OpenPubMerge.eachField(p.shapes, owners, () => {});
-        for (let at = 0; at === 0 || (n && at < rows.length); at += n) copy(pi, (nth) => at + nth, new Map());
+        for (let at = 0; at === 0 || (n && at < rows.length); at += n) { copy(pi, (nth) => at + nth, new Map()); if (at) delete out[out.length - 1].section; }
       });
     } else {
-      rows.forEach((_, at) => { const stories = new Map(); doc.pages.forEach((p, pi) => copy(pi, () => at, stories)); });
+      rows.forEach((_, at) => { const stories = new Map(); doc.pages.forEach((p, pi) => {
+        copy(pi, () => at, stories);
+        // (with sections, each person's copy is numbered as the original is)
+        if (at && !pi && hasSections()) out[out.length - 1].section = { format: doc.number_format, start: doc.number_start || 1 };
+      }); });
     }
     return out;
   }
@@ -4201,20 +4206,80 @@
     setDirty(true);
     redraw(0);
   }
-  /** How page numbers are written ('' 1 2 3, 'i', 'I', 'a', 'A') and the first page's number. */
+  // ---- sections (0.3.94): pages with numbers of their own, as in Publisher
+  // A page may start a section (page.section: { format, start }); it goes on to the page before
+  // the next one that does. The first page's numbering is the publication's own.
+  /** The first and last page of the section page i is in. */
+  function sectionOf(i) {
+    let a = i, b = i;
+    while (a > 0 && !doc.pages[a].section) a--;
+    while (b + 1 < doc.pages.length && !doc.pages[b + 1].section) b++;
+    return [a, b];
+  }
+  const hasSections = () => !!doc && doc.pages.some((p, i) => i > 0 && p.section);
+  /** How the numbers are written in a section that starts with page a: { format, start } (start 0:
+   * it carries on from the page before). */
+  function numbersOf(a) {
+    const s = a > 0 && doc.pages[a].section;
+    return s ? { format: s.format || '', start: s.start || 0 } : { format: doc.number_format || '', start: doc.number_start || 1 };
+  }
+  function setSection(a, format, start) {
+    if (a > 0) {
+      const s = {};
+      if (format) s.format = format;
+      if (start) s.start = start;
+      doc.pages[a].section = s;
+      return;
+    }
+    if (format) doc.number_format = format; else delete doc.number_format;
+    if (start > 1) doc.number_start = start; else delete doc.number_start;
+  }
+  function renumbered() {
+    setDirty(true);
+    labelSections();
+    doc.pages.forEach((p, i) => redraw(i));
+  }
+  /** How page numbers are written ('' 1 2 3, 'i', 'I', 'a', 'A') and the first one, in the section
+   * of the page being worked on (start 0: carries on from the page before). */
   function setNumberStyle(change) {
     if (!doc) return false;
-    const f = 'format' in change ? change.format : doc.number_format || '';
-    const n = 'start' in change ? Math.round(change.start) : doc.number_start || 1;
-    if (!['', 'i', 'I', 'a', 'A'].includes(f) || !(n >= 1 && n <= 9999)) return false;
-    if (f === (doc.number_format || '') && n === (doc.number_start || 1)) return true;
+    const [a] = sectionOf(current), now = numbersOf(a);
+    const f = 'format' in change ? change.format : now.format;
+    const n = 'start' in change ? Math.round(change.start) : now.start;
+    if (!['', 'i', 'I', 'a', 'A'].includes(f) || !(n >= (a > 0 ? 0 : 1) && n <= 9999)) return false;
+    if (f === now.format && n === now.start) return true;
     commitEdit();
     pushUndo(null);
-    if (f) doc.number_format = f; else delete doc.number_format;
-    if (n > 1) doc.number_start = n; else delete doc.number_start;
-    setDirty(true);
-    doc.pages.forEach((p, i) => redraw(i));
+    setSection(a, f, n);
+    renumbered();
     return true;
+  }
+  /** Page i starts a section, or no longer does. A new one looks the same until its numbers are
+   * changed: written alike, and carrying on. */
+  function toggleSection(i) {
+    if (!doc || !(i > 0) || i >= doc.pages.length) return;
+    commitEdit();
+    const on = !doc.pages[i].section, was = numbersOf(sectionOf(i)[0]).format;
+    pushUndo(null);
+    if (on) setSection(i, was, 0); else delete doc.pages[i].section;
+    renumbered();
+    announce(on ? `A new section starts on page ${i + 1}` : `Page ${i + 1} is in the section before it again`);
+  }
+  /** Page i is going (deleted, or moved away): the section it starts starts with the next page. */
+  function passSection(i) {
+    const s = i > 0 && doc.pages[i].section, next = doc.pages[i + 1];
+    if (!s) return;
+    delete doc.pages[i].section;
+    if (next && !next.section) next.section = s;
+  }
+  /** The list of pages: a line where a section starts, and what a page's number is. */
+  function labelSections() {
+    const any = hasSections();
+    for (const t of thumbs) {
+      const starts = t.index > 0 && !!(doc.pages[t.index] && doc.pages[t.index].section);
+      t.el.classList.toggle('section', starts);
+      t.el.title = `Page ${t.index + 1}${any ? `, numbered ${OpenPub.pageText(doc, t.index + 1)}` : ''}${starts ? ' (a new section starts here)' : ''} (drag to move it)`;
+    }
   }
   /** The Page number menu: what is chosen now. */
   function fillPageNumbers() {
@@ -4223,8 +4288,16 @@
     $('pnhere').disabled = !(editing || (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text));
     $('pnfirst').setAttribute('aria-checked', String(!(doc && doc.hide_first_number)));
     $('pnoff').disabled = !at;
-    for (const b of document.querySelectorAll('#pnpop [data-pf]')) b.setAttribute('aria-pressed', String(b.dataset.pf === ((doc && doc.number_format) || '')));
-    $('pnstart').value = String((doc && doc.number_start) || 1);
+    if (!doc) return;
+    const [a, b] = sectionOf(current), now = numbersOf(a);
+    for (const e of document.querySelectorAll('#pnpop [data-pf]')) e.setAttribute('aria-pressed', String(e.dataset.pf === now.format));
+    $('pnstart').value = String(now.start || OpenPub.numbering(doc, a + 1).n);
+    $('pnwhich').hidden = !hasSections();
+    $('pnwhich').textContent = a === b ? `Numbers on page ${a + 1}` : `Numbers on pages ${a + 1} to ${b + 1}`;
+    $('pnsection').disabled = !(current > 0);
+    $('pnsection').setAttribute('aria-checked', String(current > 0 && !!doc.pages[current].section));
+    $('pncarry').hidden = !(a > 0);
+    $('pncarry').setAttribute('aria-checked', String(!now.start));
   }
   /** The stretch of a paragraph around `pos` that has the link `link`. */
   function linkExtent(owner, pos, link) {
@@ -5738,6 +5811,22 @@
       }));
       add(ctxItem('Add a picture…', '', insertPicture));
     }
+    openCtx(x, y);
+  }
+  /** The menu of a page in the page list. */
+  function showPageCtx(x, y, i) {
+    const m = $('ctxmenu'), add = (...a) => m.appendChild(ctxItem(...a));
+    m.textContent = '';
+    add('Add a page after this one', '', addPage);
+    add('Duplicate this page', '', duplicatePage);
+    add('Delete this page', '', deletePage, doc.pages.length > 1);
+    m.appendChild(document.createElement('hr'));
+    add(doc.pages[i].section && i > 0 ? 'Join to the section before' : 'Start a new section here', '', () => toggleSection(i), i > 0);
+    add('Page numbers…', '', () => { showTab('insert'); setTimeout(() => $('pnbtn').click(), 0); });
+    openCtx(x, y);
+  }
+  function openCtx(x, y) {
+    const m = $('ctxmenu');
     m.hidden = false;
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(x, window.innerWidth - r.width - 6) + 'px';
@@ -5752,6 +5841,14 @@
     e.preventDefault();
     hideCtx();
     if (!doc || busy || drag) return;
+    const thumb = t.closest && t.closest('.thumb');
+    if (thumb && thumb.opThumb && !masterMode) {
+      cancelTool();
+      closeMenus();
+      goTo(thumb.opThumb.index);
+      showPageCtx(e.clientX, e.clientY, thumb.opThumb.index);
+      return;
+    }
     const sheetEl = t.closest && t.closest('.sheet');
     if (!sheetEl || !sheetEl.opSheet) return;
     cancelTool();
@@ -9098,6 +9195,7 @@
     commitEdit();
     pushUndo(null);
     const copy = clone(doc.pages[current]);
+    delete copy.section;
     // master items stay the master's; the page's own items are new shapes
     for (const s of copy.shapes) if (!s.from_master) reseq(s);
     const own = (pg) => pg.shapes.filter((s) => !s.from_master);
@@ -9111,6 +9209,7 @@
     pushUndo(null);
     settleMasters();
     keepMasters([current]);
+    passSection(current);
     doc.pages.splice(current, 1);
     afterPages(Math.min(current, doc.pages.length - 1));
   }
@@ -9118,11 +9217,15 @@
     if (!doc || from === to || to < 0 || to >= doc.pages.length || from < 0 || from >= doc.pages.length) return;
     commitEdit();
     pushUndo(null);
+    passSection(from);
     const [p] = doc.pages.splice(from, 1);
     doc.pages.splice(to, 0, p);
     afterPages(to);
   }
   function renumber() {
+    // (a section the publication now starts with is the publication's own numbering)
+    const s = doc.pages[0] && doc.pages[0].section;
+    if (s) { delete doc.pages[0].section; setSection(0, s.format, s.start); }
     doc.pages.forEach((p, i) => {
       p.number = i + 1;
       p.name = 'Page ' + (i + 1);
@@ -11113,7 +11216,9 @@
   on('pnhere', () => { closeMenus(); insertPageNumber(); });
   on('pnfirst', () => { closeMenus(); setFirstNumber(!!doc.hide_first_number); });
   for (const b of document.querySelectorAll('#pnpop [data-pf]')) b.addEventListener('click', (e) => { e.stopPropagation(); setNumberStyle({ format: b.dataset.pf }); fillPageNumbers(); });
-  onChange('pnstart', (v) => { if (!setNumberStyle({ start: parseFloat(v) })) fillPageNumbers(); });
+  onChange('pnstart', (v) => { const n = parseFloat(v); if (n >= 1) setNumberStyle({ start: n }); fillPageNumbers(); });
+  $('pnsection').addEventListener('click', (e) => { e.stopPropagation(); toggleSection(current); fillPageNumbers(); });
+  $('pncarry').addEventListener('click', (e) => { e.stopPropagation(); setNumberStyle({ start: numbersOf(sectionOf(current)[0]).start ? 0 : 1 }); fillPageNumbers(); });
   $('dtbtn').addEventListener('click', fillDates, true);
   $('colschbtn').addEventListener('click', () => { if ($('colschpop').hidden) fillColours(); }, true);
   $('fontschbtn').addEventListener('click', () => { if ($('fontschpop').hidden) fillFontSchemes(); }, true);

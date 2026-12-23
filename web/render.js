@@ -749,11 +749,23 @@
     return s;
   }
   // ---- page numbers and dates (0.3.74) ----
-  /** A page's number as the publication writes it: doc.number_format ('i', 'I', 'a', 'A'; else
-   * 1, 2, 3), counted on from doc.number_start. */
+  /** How page `number` (the first is 1) is numbered: { f: 'i', 'I', 'a', 'A' or nothing for 1, 2,
+   * 3; n: what it counts to }. The publication's own numbering (doc.number_format, number_start),
+   * and that of each section up to the page (page.section, 0.3.94: core/src/dates.rs the same). */
+  function numbering(doc, number) {
+    const first = (v) => (Number.isInteger(v) && v > 0 ? v : 0), pages = (doc && doc.pages) || [];
+    let f = doc && doc.number_format, n = first(doc && doc.number_start) || 1;
+    if (!(number > 1)) return { f, n: n + number - 1 };
+    for (let i = 1; i < number; i++) {
+      n++;
+      const s = pages[i] && pages[i].section;
+      if (s) { f = s.format; n = first(s.start) || n; }
+    }
+    return { f, n };
+  }
+  /** A page's number as the publication writes it. */
   function pageText(doc, number) {
-    const start = doc && Number.isInteger(doc.number_start) && doc.number_start > 1 ? doc.number_start : 1;
-    const n = number + start - 1, f = doc && doc.number_format;
+    const { f, n } = numbering(doc, number);
     // (letters go on as Word's: z, aa, bb)
     const letter = () => String.fromCharCode(97 + ((n - 1) % 26)).repeat(Math.min(20, Math.floor((n - 1) / 26) + 1));
     const s = !(n > 0) ? String(n) : f === 'i' || f === 'I' ? (n < 5000 ? roman(n) : String(n)) : f === 'a' || f === 'A' ? letter() : String(n);
@@ -3753,5 +3765,5 @@
     return span;
   }
 
-  window.OpenPub = { runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

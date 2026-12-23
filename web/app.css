@@ -61,10 +61,11 @@ body:not(.has-doc) .ribbon { display: none; }
 #dtlist { display: flex; flex-direction: column; }
 #dtpop .popfield { border-top: 1px solid var(--bar-line); margin-top: 3px; cursor: pointer; }
 #bar #dtpop .popfield input { width: auto; height: auto; margin: 0; }
-#bar .pop #pnfirst { justify-content: flex-start; gap: 6px; }
-#bar .pop #pnfirst::before { content: ""; width: 12px; flex: none; }
-#bar .pop #pnfirst[aria-checked=true]::before { content: "\2713"; }
-#pnfirst, #pnpop [data-pn=tl] { border-top: 1px solid var(--bar-line) !important; }
+#bar .pop :is(#pnfirst, #pnsection, #pncarry) { justify-content: flex-start; gap: 6px; }
+#bar .pop :is(#pnfirst, #pnsection, #pncarry)::before { content: ""; width: 12px; flex: none; }
+#bar .pop :is(#pnfirst, #pnsection, #pncarry)[aria-checked=true]::before { content: "\2713"; }
+#pnwhich { padding: 6px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#pnfirst, #pnsection, #pnpop [data-pn=tl] { border-top: 1px solid var(--bar-line) !important; }
 /* a header or footer being typed in shows its box */
 body.master-mode .op-text.editing { outline: 1px dashed var(--master); }
 /* the Styles menu: each style's name in its own look */
@@ -430,6 +431,8 @@ body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vru
 .thumb.current .frame { box-shadow: 0 0 0 2px var(--accent), 0 1px 3px rgba(0,0,0,.25); }
 .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .thumb.dragging { opacity: .45; }
+/* a section of pages with numbers of their own starts here */
+#thumbs .thumb.section::before { content: ""; align-self: stretch; border-top: 2px solid var(--accent); margin: 0 8px 6px; }
 #thumbs .thumb.dropin { background: var(--accent-soft); }
 #thumbs .thumb.dropin .frame { box-shadow: 0 0 0 3px var(--accent); }
 /* what is beside the pages (Publisher's scratch area): over them, only its objects to be clicked */

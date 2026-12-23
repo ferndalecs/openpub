@@ -169,18 +169,9 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         "<w:document xmlns:w=\"{NS_W}\" xmlns:r=\"{NS_R}\" xmlns:wp=\"{NS_WP}\" xmlns:a=\"{NS_A}\" xmlns:pic=\"{NS_PIC}\" xmlns:wps=\"{NS_WPS}\" xmlns:w14=\"{NS_W14}\" xmlns:mc=\"{NS_MC}\" mc:Ignorable=\"w14\"><w:body>"
     );
     document.push_str(&body);
-    let _ = write!(
-        document,
-        "<w:sectPr><w:pgSz w:w=\"{}\" w:h=\"{}\"{}/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>",
-        tw(doc.width),
-        tw(doc.height),
-        if doc.width > doc.height { " w:orient=\"landscape\"" } else { "" }
-    );
-    if ex.page_field {
-        let fmt = match doc.number_format.as_deref() { Some("i") => " w:fmt=\"lowerRoman\"", Some("I") => " w:fmt=\"upperRoman\"", Some("a") => " w:fmt=\"lowerLetter\"", Some("A") => " w:fmt=\"upperLetter\"", _ => "" };
-        let _ = write!(document, "<w:pgNumType{fmt} w:start=\"{}\"/>", doc.pages.first().map(|p| p.number).unwrap_or(1) + doc.number_start.max(1) - 1);
-    }
-    document.push_str("</w:sectPr></w:body></w:document>");
+    let last = (0..doc.pages.len()).rev().find(|&i| i == 0 || doc.pages[i].section.is_some()).unwrap_or(0);
+    document.push_str(&section_props(doc, last, ex.page_field));
+    document.push_str("</w:body></w:document>");
 
     // pictures that are actually used, with their file extension; each no larger than it needs to
     // be for the largest size it is shown at (220 dpi: a booklet of camera photos was 30 MB),
@@ -937,6 +928,30 @@ fn in_group(g: &Shape, c: &Shape) -> Shape {
     c
 }
 
+/// The properties of the Word section that starts with page `first` (from 0): the page's size, and
+/// how its pages are numbered.
+fn section_props(doc: &Document, first: usize, numbered: bool) -> String {
+    let mut out = format!(
+        "<w:sectPr><w:pgSz w:w=\"{}\" w:h=\"{}\"{}/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>",
+        tw(doc.width),
+        tw(doc.height),
+        if doc.width > doc.height { " w:orient=\"landscape\"" } else { "" }
+    );
+    if numbered {
+        let number = doc.pages.get(first).map_or(1, |p| p.number.max(1)) - doc.pages.first().map_or(1, |p| p.number.max(1)) + 1;
+        let (format, n) = crate::dates::numbering(doc, number);
+        let fmt = match format { Some("i") => " w:fmt=\"lowerRoman\"", Some("I") => " w:fmt=\"upperRoman\"", Some("a") => " w:fmt=\"lowerLetter\"", Some("A") => " w:fmt=\"upperLetter\"", _ => "" };
+        // (one that carries on says so by not giving a number)
+        if first > 0 && doc.pages[first].section.as_ref().is_some_and(|s| s.start == 0) {
+            let _ = write!(out, "<w:pgNumType{}/>", if fmt.is_empty() { " w:fmt=\"decimal\"" } else { fmt });
+        } else {
+            let _ = write!(out, "<w:pgNumType{fmt} w:start=\"{n}\"/>");
+        }
+    }
+    out.push_str("</w:sectPr>");
+    out
+}
+
 impl<'a> Exporter<'a> {
     fn id(&mut self) -> u32 {
         let v = self.next_id;
@@ -975,7 +990,13 @@ impl<'a> Exporter<'a> {
             }
         }
         let mut out = String::new();
+        let mut section = 0;
         for (pi, page) in doc.pages.iter().enumerate() {
+            // (a section ends with the last paragraph of its last page, and the next starts a page)
+            let ends = self.page_field && doc.pages.get(pi + 1).is_some_and(|p| p.section.is_some());
+            if self.page_field && pi > 0 && page.section.is_some() {
+                section = pi;
+            }
             let mut drawings = Vec::new();
             for s in &page.shapes {
                 self.shape(s, page.number, &mut drawings);
@@ -986,10 +1007,14 @@ impl<'a> Exporter<'a> {
             // one (1pt high) anchor paragraph per shape, so shapes can be deleted separately
             for (i, d) in drawings.iter().enumerate() {
                 out.push_str("<w:p><w:pPr>");
-                if i == 0 && pi > 0 {
+                if i == 0 && pi > 0 && section != pi {
                     out.push_str("<w:pageBreakBefore/>");
                 }
-                out.push_str("<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"20\" w:lineRule=\"exact\"/><w:rPr><w:sz w:val=\"2\"/><w:szCs w:val=\"2\"/></w:rPr></w:pPr>");
+                out.push_str("<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"20\" w:lineRule=\"exact\"/><w:rPr><w:sz w:val=\"2\"/><w:szCs w:val=\"2\"/></w:rPr>");
+                if ends && i + 1 == drawings.len() {
+                    out.push_str(&section_props(doc, section, true));
+                }
+                out.push_str("</w:pPr>");
                 if !d.is_empty() {
                     out.push_str("<w:r><w:rPr><w:noProof/><w:sz w:val=\"2\"/><w:szCs w:val=\"2\"/></w:rPr>");
                     out.push_str(d);

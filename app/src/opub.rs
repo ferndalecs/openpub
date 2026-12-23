@@ -87,7 +87,9 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
         }
     }
     // (format 7) no page number on the first page
-    let needed = if doc.get("scratch").and_then(|s| s.as_array()).is_some_and(|s| !s.is_empty()) {
+    let needed = if doc.get("pages").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|p| p.get("section").is_some_and(|s| s.is_object()))) {
+        13
+    } else if doc.get("scratch").and_then(|s| s.as_array()).is_some_and(|s| !s.is_empty()) {
         12
     } else if recolored(doc) {
         11
@@ -271,6 +273,20 @@ mod tests {
         let back = read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!((back.format, back.newer.is_none(), back.scratch.len(), back.scratch[0].x, back.pages[0].shapes.len()), (12, true, 1, -120.0, 1));
+    }
+
+    /// Sections with page numbers of their own are kept, in a format older versions warn about.
+    #[test]
+    fn keeps_sections() {
+        let mut doc = doc_with_wordart(136);
+        doc.pages.push(Page { number: 2, section: Some(openpub_core::model::Section { format: Some("i".into()), start: 4 }), ..Default::default() });
+        doc.pages.push(Page { number: 3, section: Some(Default::default()), ..Default::default() });
+        let path = std::env::temp_dir().join(format!("openpub-test-sections-{}.opub", std::process::id()));
+        write(&doc, &path).unwrap();
+        let back = read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((back.format, back.newer.is_none()), (13, true));
+        assert_eq!(back.pages.iter().map(|p| p.section.clone()).collect::<Vec<_>>(), doc.pages.iter().map(|p| p.section.clone()).collect::<Vec<_>>());
     }
 
     fn doc_with_wordart(shape_type: u16) -> Document {

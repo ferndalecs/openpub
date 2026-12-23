@@ -162,8 +162,11 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     on first page* can be unticked (`hide_first_number`, format 7); *Insert in current text
     box* puts it where the cursor is. A header or footer from a Publisher file is found by its
     place. The same menu has the style (1, i, I, a, A) and the first page's number (0.3.74,
-    `number_format`, `number_start`; format 9), both read from Publisher files too: a
-    publication here has one style for all its pages, a Publisher file's first section's.
+    `number_format`, `number_start`; format 9), both read from Publisher files too.
+    **Sections** (0.3.94, `Page::section`, format 13) are numbered on their own, as Publisher's:
+    *Start a new section on this page* there, or a right-click in the page list; each has its
+    style, and carries on from the page before or starts at a number. They become Word's own
+    sections in the Word exports.
   * **Master pages** (0.3.79): every page says which master page it uses, or none, as in
     Publisher. Page > *Master pages* chooses one for the page, makes a new one, uses one for
     every page, or gives page 1 a master page of its own (*Different first page*: another

@@ -189,6 +189,10 @@ struct ContentsInfo {
     /// page numbers: the first section's style (0 1, 1 I, 2 i, 3 A, 4 a) and first number
     number_format: u32,
     number_start: u32,
+    /// the other sections: the page each starts with (its place in the list of all pages, master
+    /// pages too, until that list is known; then its seq), its first number (0: it carries on
+    /// from the page before) and its style
+    sections: Vec<(u32, u32, u32)>,
     tables: HashMap<u32, TableInfo>,
     cells: HashMap<u32, Vec<CellInfo>>,
     /// inline object number -> shape chunk seq
@@ -237,13 +241,21 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                 }
                 info.default_tab = int(&bs, 0x15).map(emu).filter(|v| *v > 1.0);
             }
-            // sections: the page numbers of each (measured with tools/makeprobe13.ps1); a
-            // publication here has one style for all its pages, the first section's
+            // sections: the page numbers of each (tools/makeprobe13.ps1, makeprobe26.vbs). (4 and 5
+            // are there when the header isn't to show on a section's first page, but Publisher
+            // prints it all the same.)
             0x75 => {
                 let bs = chunk_blocks(d, *off);
                 if let Some(BVal::List(sec)) = list(&bs, 2).and_then(|l| l.first()).map(|b| &b.val) {
                     info.number_start = int(sec, 2).unwrap_or(0);
                     info.number_format = int(sec, 3).unwrap_or(0);
+                }
+                for e in list(&bs, 2).unwrap_or(&[]).iter().skip(1) {
+                    if let BVal::List(sec) = &e.val {
+                        if let Some(at) = int(sec, 1) {
+                            info.sections.push((at, int(sec, 2).unwrap_or(0), int(sec, 3).unwrap_or(0)));
+                        }
+                    }
                 }
             }
             0x5c => {
@@ -390,6 +402,7 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
     // in use, and came up as an empty page at the end. (An empty page somebody added stands before
     // them.) One with something on it is kept, to be safe.
     let own = built_in_pages(&page_order).to_vec();
+    info.sections = info.sections.iter().filter_map(|&(at, start, f)| page_order.get(at as usize).map(|&seq| (seq, start, f))).collect();
     for seq in page_order {
         // (the first of them is the scratch area, the grey beside the pages: tools/makeprobe25.vbs)
         if own.first() == Some(&seq) {
@@ -1624,7 +1637,8 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     let page_w = info.width.unwrap_or(612.0).clamp(36.0, 14400.0);
     let page_h = info.height.unwrap_or(792.0).clamp(36.0, 14400.0);
     let mut doc = Document { width: page_w, height: page_h, default_tab: info.default_tab.unwrap_or(36.0), ..Default::default() };
-    doc.number_format = match info.number_format { 1 => Some("I"), 2 => Some("i"), 3 => Some("A"), 4 => Some("a"), _ => None }.map(str::to_string);
+    let number_format = |f: u32| match f { 1 => Some("I"), 2 => Some("i"), 3 => Some("A"), 4 => Some("a"), _ => None }.map(str::to_string);
+    doc.number_format = number_format(info.number_format);
     doc.number_start = if (2..100_000).contains(&info.number_start) { info.number_start } else { 0 };
 
     let mut by_seq: HashMap<u32, &EShape> = HashMap::new();
@@ -1657,9 +1671,24 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     }
     let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), border_tiles: HashMap::new(), keyed: HashMap::new(), losses: Default::default(), counted: Default::default() };
     let masters: HashMap<u32, &PageInfo> = info.pages.iter().filter(|p| p.is_master).map(|p| (p.seq, p)).collect();
-    for p in info.pages.iter().filter(|p| !p.is_master && p.visible) {
+    let mut section = None;
+    for p in info.pages.iter().filter(|p| !p.is_master) {
+        // (a section whose first page isn't shown starts with the next one)
+        if let Some(&(_, start, f)) = info.sections.iter().find(|s| s.0 == p.seq) {
+            section = Some(Section { format: number_format(f), start: if start < 100_000 { start } else { 0 } });
+        }
+        if !p.visible {
+            continue;
+        }
         let number = doc.pages.len() as u32 + 1;
         let mut page = Page { name: format!("Page {number}"), number, id: p.seq, shapes: Vec::new(), ..Default::default() };
+        match section.take() {
+            Some(s) if number == 1 => {
+                doc.number_format = s.format;
+                doc.number_start = if s.start > 1 { s.start } else { 0 };
+            }
+            s => page.section = s,
+        }
         // the page's own background, or else its master page's
         let used = p.master.and_then(|m| masters.get(&m));
         // ("Ignore master page": nothing of it on this page)

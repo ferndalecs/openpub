@@ -74,6 +74,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'realpages', 150),
   @('samples\Worksheet_8.pub', 'realpark', 150),
   @('samples\probe\probe-scratch.pub', 'parktest', 60),
+  @('samples\probe\probe-sections.pub', 'sectiontest', 150),
   @('samples\probe\probe-frames.pub', 'framestest2', 60),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
@@ -90,6 +91,7 @@ foreach ($t in $tests) {
     python tools\make-newer-opub.py app\fixtures\0.3.47.opub out\newer.opub | Out-Null
   }
   if ($t[1] -eq 'pdftest') { Remove-Item out\pdf-y7.pdf, out\pdfbook-y7.pdf -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'sectiontest') { Remove-Item out\sections.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'parktest') { Remove-Item out\park.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'splittest') { Remove-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
@@ -162,6 +164,8 @@ foreach ($t in $tests) {
   }
   # (the page numbers' style and start, in the Word document numdatetest wrote)
   if ($t[1] -eq 'numdatetest') { python tools\docx-inside.py numbers out\numdate.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
+  # (sections in the Word document sectiontest wrote)
+  if ($t[1] -eq 'sectiontest') { python tools\docx-inside.py sections out\sections.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   # (the poster's sheets put together, against the page)
   if ($t[1] -eq 'postertest') { python tools\posterpdf.py out\poster.pdf out\poster-page.pdf 2 2 --save out\poster-glued.png | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[posterpdf] ' + $_.Line } }
   # (the QR code on the page qrtest made, read as a phone would)

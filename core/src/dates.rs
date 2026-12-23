@@ -85,10 +85,25 @@ pub fn text(pattern: &str, lcid: u32, t: Moment) -> String {
     out
 }
 
-/// A page's number as the publication shows it: 1, i, I, a or A (`Document::number_format`),
-/// counted on from `Document::number_start`.
+/// How page `number` (the first is 1) is numbered: its style and what it counts to, from the
+/// publication's own (`Document::number_format`, `number_start`) and the sections up to it.
+pub fn numbering(doc: &crate::model::Document, number: u32) -> (Option<&str>, u32) {
+    let (mut format, mut n) = (doc.number_format.as_deref(), doc.number_start.max(1));
+    for i in 1..number {
+        n = n.saturating_add(1);
+        if let Some(s) = doc.pages.get(i as usize).and_then(|p| p.section.as_ref()) {
+            format = s.format.as_deref();
+            if s.start > 0 {
+                n = s.start;
+            }
+        }
+    }
+    (format, n)
+}
+
+/// A page's number as the publication shows it: 1, i, I, a or A.
 pub fn page_number(doc: &crate::model::Document, number: u32) -> String {
-    let n = number + doc.number_start.max(1) - 1;
+    let (format, n) = numbering(doc, number);
     let roman = |mut n: u32| {
         let mut s = String::new();
         for (v, r) in [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")] {
@@ -103,7 +118,7 @@ pub fn page_number(doc: &crate::model::Document, number: u32) -> String {
         let k = ((n.max(1) - 1) / 26 + 1).min(20) as usize;
         String::from((b'a' + ((n.max(1) - 1) % 26) as u8) as char).repeat(k)
     };
-    match doc.number_format.as_deref() {
+    match format {
         Some("i") if n < 5000 => roman(n),
         Some("I") if n < 5000 => roman(n).to_uppercase(),
         Some("a") => letters(n),
@@ -137,5 +152,12 @@ mod tests {
         }
         d.number_format = Some("a".into());
         assert_eq!(page_number(&d, 23), "aa");
+        // sections: i ii, then 1 2 3, one that carries on, then E F (tools/makeprobe26.vbs)
+        let mut d = crate::model::Document { number_format: Some("i".into()), ..Default::default() };
+        d.pages = vec![crate::model::Page::default(); 8];
+        d.pages[2].section = Some(crate::model::Section { format: None, start: 1 });
+        d.pages[5].section = Some(crate::model::Section::default());
+        d.pages[6].section = Some(crate::model::Section { format: Some("A".into()), start: 5 });
+        assert_eq!((1..=8).map(|n| page_number(&d, n)).collect::<Vec<_>>().join(" "), "i ii 1 2 3 4 E F");
     }
 }

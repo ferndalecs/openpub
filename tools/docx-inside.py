@@ -129,6 +129,14 @@ elif what == 'same':
     check('...and so is the shape filled with a pattern (two pictures in the file)', len(pngs) >= 2 and len(re.findall(r'<pic:pic\b', xml)) >= 2, pngs)
     spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
     check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
+elif what == 'sections':
+    # (tools/sectiontest.js) i ii | 1 2 3 | carries on | E F: Word's own sections
+    xml = body(files[0])
+    got = re.findall(r'<w:pgNumType([^>]*)/>', xml)
+    want = [' w:fmt="lowerRoman" w:start="1"', ' w:start="1"', ' w:fmt="decimal"', ' w:fmt="upperLetter" w:start="5"']
+    check('four sections, numbered as in the publication', got == want, got)
+    check('three end in a paragraph, the last with the document', len(re.findall(r'</w:sectPr></w:pPr>', xml)) == 3 and xml.endswith('</w:sectPr></w:body></w:document>'))
+    check('the other pages start with a page break', xml.count('<w:pageBreakBefore/>') == 4, xml.count('<w:pageBreakBefore/>'))
 elif what == 'numbers':
     # (tools/numdatetest.js) page numbers a, b, c from c (3), as Word's own
     xml = body(files[0])
