@@ -52,6 +52,14 @@ if what == 'picshape':
     pics = re.findall(r'<pic:pic\b.*?</pic:pic>', xml, re.S)
     check('the picture is in the document', len(pics) == 1, len(pics))
     check('...cut to an ellipse', bool(pics) and 'prst="ellipse"' in pics[0], re.findall(r'prst="(\w+)"', pics[0]) if pics else '')
+elif what == 'frames':
+    # (tools/framestest.js) pictures in frames and captions: the words go, the offer to add a picture doesn't
+    xml = body(files[0])
+    words = ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', xml)).replace('\u00ad', '')
+    check('a caption is in the document', 'Year 7 at the beach' in words, words[-300:])
+    check('the offer to add a picture is not', 'Click to add' not in xml)
+    pics = re.findall(r'<pic:pic\b.*?</pic:pic>', xml, re.S)
+    check('the pictures are cut to their frames', len(pics) >= 5 and any('<a:srcRect' in p for p in pics), len(pics))
 elif what == 'wrap':
     square, front = body(files[0]), body(files[1])
     a, b = left_indents(square), left_indents(front)

@@ -38,6 +38,7 @@ const APP_JS: &str = include_str!("../../web/app.js");
 const PASTE_JS: &str = include_str!("../../web/paste.js");
 const DESIGNS_JS: &str = include_str!("../../web/designs.js");
 const PARTS_JS: &str = include_str!("../../web/parts.js");
+const CAPTIONS_JS: &str = include_str!("../../web/captions.js");
 const SCHEMES_JS: &str = include_str!("../../web/schemes.js");
 const MERGE_JS: &str = include_str!("../../web/merge.js");
 const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
@@ -301,6 +302,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "paste.js" => respond(js, PASTE_JS.as_bytes().into(), false),
         "designs.js" => respond(js, DESIGNS_JS.as_bytes().into(), false),
         "parts.js" => respond(js, PARTS_JS.as_bytes().into(), false),
+        "captions.js" => respond(js, CAPTIONS_JS.as_bytes().into(), false),
         "schemes.js" => respond(js, SCHEMES_JS.as_bytes().into(), false),
         "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
         "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
@@ -1221,6 +1223,8 @@ fn main() -> wry::Result<()> {
                     println!("[convert] finished {code}: {summary}");
                 }
             }
+            // (a test run never opens a file window on somebody's screen)
+            Event::UserEvent(UserEvent::AddPicture) if testing => println!("[runner] a file window would open here"),
             Event::UserEvent(UserEvent::AddPicture) => {
                 let picked = rfd::FileDialog::new().set_title("Add a picture").add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"]).set_parent(&window).pick_file();
                 let Some(p) = picked else { return };

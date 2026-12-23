@@ -63,6 +63,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'partstest', 120),
   @('samples\Worksheet_8.pub', 'schemetest', 150),
   @('samples\Worksheet_8.pub', 'ownparttest', 120),
+  @('samples\Worksheet_8.pub', 'framestest', 120),
+  @('samples\probe\probe-frames.pub', 'framestest2', 60),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
   @('samples\year7-booklet.pub', 'cliptest2', 240)
@@ -87,6 +89,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'postertest') { Remove-Item out\poster.pdf, out\poster-page.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'qrtest') { Remove-Item out\qr-page.png -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'styletest') { Remove-Item out\style.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'framestest') { Remove-Item out\frames*.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'compattest') { Remove-Item out\compat.docx, out\compat-same.docx, out\compat.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pictest') { Remove-Item out\pic-look.docx, out\pic-pages.docx -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force out\pagepics -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'converttest') {
@@ -132,6 +135,8 @@ foreach ($t in $tests) {
   }
   # (the Word document that looks the same, which sametest wrote: every line a paragraph of its own)
   if ($t[1] -eq 'sametest') { python tools\docx-inside.py same out\same-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
+  # (frames and captions in both kinds of Word document)
+  if ($t[1] -eq 'framestest') { foreach ($f in 'frames', 'frames-same') { python tools\docx-inside.py frames "out\$f.docx" | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } } }
   # (the see-through picture in the Word document, and the pictures of the pages, that pictest wrote)
   if ($t[1] -eq 'pictest') {
     python tools\docx-inside.py piclook out\pic-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }

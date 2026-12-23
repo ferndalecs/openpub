@@ -55,7 +55,7 @@ const words = (c) => c.paras.map((p) => p.runs.map((r) => r.text).join('')).join
         const s = T.insertPart(id);
         await wait(25);
         const got = T.doc().pages[0].shapes;
-        const found = (await T.checkPublication()).filter((f) => f.what !== 'Placeholder text').map((f) => f.what + ': ' + f.detail);
+        const found = (await T.checkPublication()).filter((f) => f.what !== 'Placeholder text' && f.what !== 'Empty picture frame').map((f) => f.what + ': ' + f.detail);
         const seqs = [];
         const walk = (l) => { for (const x of l) { seqs.push(x.seq); walk(x.children || []); } };
         walk(got);

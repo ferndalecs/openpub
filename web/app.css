@@ -28,7 +28,7 @@ body { display: flex; flex-direction: column; font: 13px/1.3 "Segoe UI", system-
 #bar button, #bar select, #bar input[type=text], #bar input[type=number], #bar input:not([type]) { font: inherit; color: inherit; height: 28px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; padding: 0 9px; }
 #bar button { cursor: pointer; min-width: 30px; white-space: nowrap; }
 #bar button:hover:not(:disabled) { background: var(--hover); }
-#bar button:disabled, #bar label.disabled { opacity: .42; cursor: default; }
+#bar button:disabled, #bar label.disabled, #bar select:disabled { opacity: .42; cursor: default; }
 #bar button.primary, button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 #bar button.primary:hover:not(:disabled), button.primary:hover { background: #0c5a4e; }
 #bar button.tog.on, #bar button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
@@ -423,6 +423,13 @@ body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vru
 .sheet .op-text.editing > .op-flow.op-cut { height: auto; overflow: visible; }
 
 /* an outline with nothing in it lets clicks through, but for a strip along its line (app.js openHollow) */
+/* an empty picture frame's offer to take a picture (app.js drawFrames): never printed */
+.op-frame { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.sheet .op-frame { outline: 1px dashed #6b7a88; }
+.op-ask, .op-sign { display: flex; flex-direction: column; align-items: center; gap: 2pt; padding: 3pt 5pt; border-radius: 4pt; color: #3a4753; font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.25; white-space: nowrap; }
+.op-ask { background: rgba(255,255,255,.88); cursor: pointer; }
+.op-ask:hover { background: #fff; color: var(--accent); }
+.op-ask svg, .op-sign svg { fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; }
 .sheet .op-hollow { pointer-events: none; }
 .sheet .op-hollow > .op-hit { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .sheet .op-hollow > .op-hit > * { pointer-events: stroke; }
@@ -654,7 +661,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
   #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #qrask, #partask, #listask, #flowask, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
-  .sheet .op-flow.op-blank::after { display: none !important; }
+  .sheet .op-flow.op-blank::after, .op-frame { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }
   #pages { display: block; padding: 0; }

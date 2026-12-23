@@ -117,6 +117,7 @@
     }
     markOverflow(s, wrap);
     openHollow(wrap);
+    drawFrames(wrap, scale);
     drawGuides(s);
     // page items fade out while the master page is edited
     const pg = wrap.querySelector('.op-page');
@@ -181,6 +182,7 @@
   function drawThumb(t) {
     t.frame.textContent = '';
     const wrap = OpenPub.renderPage(doc, t.index, { scale: thumbScale, imageUrl });
+    drawFrames(wrap, 0);
     t.frame.appendChild(wrap);
     wrap.opFinish();
     t.done = true;
@@ -1151,7 +1153,7 @@
 
   /** A shape with nothing in it: only an outline. */
   function isHollow(s) {
-    if (!s || s.kind !== 'shape' || s.wordart || s.image != null || (s.fill && s.fill.opacity !== 0)) return false;
+    if (!s || s.kind !== 'shape' || s.wordart || s.placeholder || s.image != null || (s.fill && s.fill.opacity !== 0)) return false;
     return !(s.text && s.text.paras.some((p) => p.runs.some((r) => r.object || r.field || (r.text || '').trim())));
   }
   /** Clicks inside an outline go to what is under it, as in Publisher (0.3.82): a border round the
@@ -1203,6 +1205,18 @@
   const single = () => (sel && sel.shapes.length === 1 ? sel.shape : null);
   const selTable = () => { const s = single(); return s && s.kind === 'table' && s.table ? s : null; };
   const selPicture = () => { const s = single(); return s && s.image != null && s.kind !== 'group' ? s : null; };
+  /** The picture (or empty picture frame) a selected thing is, or the only one in a group: a
+   * picture with its caption is a group, and its picture can still be changed. */
+  function picIn(s) {
+    if (!s) return null;
+    const is = (x) => !x.wordart && (x.image != null || !!x.placeholder);
+    if (s.kind !== 'group') return is(s) ? s : null;
+    const l = leaves([s]).filter(is);
+    return l.length === 1 ? l[0] : null;
+  }
+  const selFrame = () => picIn(single());
+  /** The selected picture, also one in a group with its caption. */
+  const selAnyPicture = () => { const p = selFrame(); return p && p.image != null ? p : null; };
   /** Shapes with groups opened up. */
   function leaves(list) {
     const out = [];
@@ -1351,8 +1365,10 @@
 
   function kindName(s) {
     if (s.kind === 'table') return `Table (${s.table.rows.length} × ${s.table.cols.length})`;
+    if (s.kind === 'group' && (s.children || []).some((c) => c.role === 'caption') && picIn(s)) return picIn(s).image != null ? 'Picture with a caption' : 'Picture placeholder with a caption';
     if (s.kind === 'group') return `Group of ${(s.children || []).length}`;
     if (s.wordart) return 'WordArt';
+    if (s.placeholder && s.image == null) return 'Picture placeholder';
     if (s.kind === 'picture' || s.image != null) return 'Picture';
     if (s.kind === 'line') return 'Line';
     if (s.kind === 'text') return 'Text box';
@@ -1368,6 +1384,7 @@
       else if (cropMode) t = kindName(sel.shape) + ' – cropping';
       else if (editing && editing.shape === sel.shape) t = kindName(sel.shape) + ' – typing (Esc when done)';
       else if (typesOnClick(sel.page, sel.shape)) t = kindName(sel.shape) + ' – click in it or start typing';
+      else if (sel.shape.placeholder) t = 'Picture placeholder – press Enter to put a picture in it';
       else t = kindName(sel.shape);
     }
     if (!text && waEdit) t = 'WordArt – type the words, then press Esc or click away';
@@ -1533,6 +1550,7 @@
     }
     if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
     const target = clicked(e, sheetEl), shape = topShape(target, sheetEl);
+    const ask = e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey && !!e.target.closest('.op-ask') ? frameAt(e.target) : null;
     if (current !== page) setCurrent(page, true);
     const ctrl = e.ctrlKey || e.metaKey, add = e.shiftKey || ctrl;
     if (ctrl && !e.shiftKey && shape && shape.link) { e.preventDefault(); send({ cmd: 'openLink', url: shape.link }); return; }
@@ -1560,7 +1578,7 @@
       if (editing) commitEdit();
       collapse = sel.shapes.length > 1;
     } else select(page, shape);
-    drag = { kind: 'move', page, shape, collapse, typeAt, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
+    drag = { kind: 'move', page, shape, collapse, typeAt, ask, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
     capture(e);
   });
 
@@ -1804,7 +1822,8 @@
           fixWraps(page, sh, d.dx, d.dy, false);
         }
         rerender(page);
-      } else if (d.collapse) select(page, d.shape);
+      } else if (d.ask) { if (sel.shapes.length > 1) select(page, d.shape); pickPicture(page, d.ask); }
+      else if (d.collapse) select(page, d.shape);
       else if (d.typeAt && sel && sel.page === page && single() === d.shape) {
         editAt(page, d.shape, d.typeAt.at, { clientX: d.x0, clientY: d.y0 });
         return;
@@ -1873,7 +1892,7 @@
         const g = !editing && gridHit(page, tsh, toLocal(tsh, sheetPoint(live, e.clientX, e.clientY)));
         if (g) cur = g.axis === 'col' ? 'col-resize' : 'row-resize';
       } else if (shape && (typesOnClick(page, shape) || (editing && editing.shape === shape))) cur = 'text';
-      else if (shape) cur = 'move';
+      else if (shape) cur = e.target.closest('.op-ask') ? 'pointer' : 'move';
     }
     if (hoverSheet && hoverSheet !== live) hoverSheet.style.cursor = '';
     hoverSheet = live;
@@ -1895,6 +1914,8 @@
     const page = sheetEl.opSheet.index;
     if (cropMode) { setCropMode(false); return; }
     if (shape.wordart) { editWordArt(page, shape); return; }
+    const frame = frameAt(target);
+    if (frame) { select(page, shape); pickPicture(page, frame); return; }
     const td = target.closest('td');
     const flow = target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
     // already typing in this text: the second click put the cursor there, or the browser has just
@@ -2131,6 +2152,7 @@
    * flowsOf, found again because finishing other typing redraws the page); -1 for its first. A
    * shape or text box with no text yet is given some. */
   function editAt(page, shape, at, ev) {
+    if (shape.placeholder) return false; // (a picture frame holds no words)
     if (!shape.text && (shape.kind === 'shape' || shape.kind === 'text')) {
       pushUndo(page);
       shape.text = newTextBody();
@@ -3953,7 +3975,7 @@
   const WATERMARK = 0.8;
   /** Makes the selected picture a watermark (faint, for putting behind text) - or, if it is one, solid again. */
   function toggleWatermark() {
-    const p = selPicture();
+    const p = selAnyPicture();
     if (p) setPicture({ transparency: p.transparency >= 0.5 ? 0 : WATERMARK });
   }
   /**
@@ -3964,8 +3986,10 @@
   function fitPicture(mode) {
     if (!sel) return 0;
     const jobs = new Map();
-    for (const s of sel.shapes) {
-      if (s.image == null || s.kind === 'group') continue;
+    for (const top of sel.shapes) {
+      // (in a group, a picture keeps its frame: the caption is made to go with it)
+      const s = top.kind === 'group' && mode === 'fill' ? picIn(top) : top;
+      if (!s || s.image == null || s.kind === 'group') continue;
       const el = shapeEl(sel.page, s), img = el && el.querySelector('.op-pic img');
       if (!img || !img.naturalWidth || !img.naturalHeight || !(s.w > 0) || !(s.h > 0)) continue;
       // (a photo taken with the camera on its side is stored turned: render.js)
@@ -3983,8 +4007,7 @@
       const f = s.w / s.h;
       if (mode === 'fill') {
         // the middle of the picture, in the frame's proportions
-        const cut = f > a ? [0, (1 - a / f) / 2, 0, (1 - a / f) / 2] : [(1 - f / a) / 2, 0, (1 - f / a) / 2, 0];
-        if (cut.some((v) => v > 0.0005)) s.crop = cut.map((v) => Math.round(v * 10000) / 10000); else delete s.crop;
+        fillCrop(s, a);
       } else {
         delete s.crop;
         const w = f > a ? s.h * a : s.w, h = f > a ? s.h : s.w / a;
@@ -3993,8 +4016,13 @@
         s.w = w;
         s.h = h;
       }
-    }, true);
+    });
     return jobs.size;
+  }
+  /** Cuts off what sticks out of a picture's frame (`a`: the picture's width over its height), in the middle. */
+  function fillCrop(s, a) {
+    const f = s.w / s.h, cut = f > a ? [0, (1 - a / f) / 2, 0, (1 - a / f) / 2] : [(1 - f / a) / 2, 0, (1 - f / a) / 2, 0];
+    if (cut.some((v) => v > 0.0005)) s.crop = cut.map((v) => Math.round(v * 10000) / 10000); else delete s.crop;
   }
 
   // ---- the language of text ----------------------------------------------------------------------
@@ -4985,6 +5013,7 @@
   /** Starts typing in a selected box (or WordArt's words), at the end of its text. */
   function editTextOf(page, shape) {
     if (shape.wordart) { editWordArt(page, shape); return; }
+    if (shape.placeholder) return;
     if (!shape.text && (shape.kind === 'shape' || shape.kind === 'text')) {
       pushUndo(page);
       shape.text = newTextBody();
@@ -5007,8 +5036,11 @@
       add(ctxItem('Duplicate', '', duplicate));
       add(ctxItem('Delete', 'Del', removeSelected));
       sep();
-      if (one && (shape.wordart || shape.kind === 'text' || shape.kind === 'shape')) add(ctxItem(shape.wordart ? 'Edit the words' : 'Type text in it', 'Enter', () => editTextOf(page, shape)));
-      if (one && shape.image != null && shape.kind === 'picture') add(ctxItem('Change picture…', '', replacePicture));
+      if (one && !shape.placeholder && (shape.wordart || shape.kind === 'text' || shape.kind === 'shape')) add(ctxItem(shape.wordart ? 'Edit the words' : 'Type text in it', 'Enter', () => editTextOf(page, shape)));
+      const pic = one ? picIn(shape) : null;
+      if (pic) add(ctxItem(pic.image == null ? 'Add a picture…' : 'Change picture…', pic === shape && pic.image == null ? 'Enter' : '', () => replacePicture(pic)));
+      if (pic && pic.image != null) add(ctxItem('Take the picture out', '', takeOutPicture));
+      if (pic) add(ctxItem('Caption…', '', () => { showTab('picture'); setTimeout(() => $('capbtn').click(), 0); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
       if (one && linkable(shape)) {
@@ -5216,7 +5248,8 @@
     version++;
     commitEdit();
     cancelTool();
-    let page = current, cx = null, cy = null;
+    let page = current, cx = null, cy = null, frame = null;
+    if (!at) { const f = selFrame(); if (f && f.placeholder) { frame = f; page = sel.page; } }
     if (at) {
       const dpr = window.devicePixelRatio || 1;
       const x = at[0] / dpr, y = at[1] / dpr;
@@ -5227,10 +5260,37 @@
         const p = sheetPoint(sh, x, y);
         cx = p.x;
         cy = p.y;
+        frame = frameAt(t);
+        if (frame && !!frame.from_master !== masterMode) frame = null;
       }
     }
     if (page !== current) setCurrent(page, true);
     pushUndo(page);
+    // into an empty picture frame: the first picture goes in the one it was dropped on (or that
+    // is selected), more of them in the page's other empty ones, from the top down
+    if (frame) {
+      const tops = doc.pages[page].shapes.filter(inMode), empty = leaves(tops).filter((s) => s.placeholder && !s.hidden && s !== frame).sort((a, b) => (Math.abs(a.y - b.y) > 12 ? a.y - b.y : a.x - b.x));
+      let last = null;
+      for (const f of [frame, ...empty]) {
+        const it = list[0];
+        if (!it) break;
+        list = list.slice(1);
+        if (doc.images && !doc.images[it.index]) doc.images[it.index] = { mime: it.mime || 'image/png', orientation: 1 };
+        putInFrame(f, it.index, it.w, it.h);
+        last = tops.find((t) => leaves([t]).includes(f)) || last;
+      }
+      if (!list.length) {
+        sel = last ? { page, shape: last, shapes: [last] } : null;
+        textSel = null;
+        cellSel = null;
+        cropMode = false;
+        rerender(page);
+        showSel();
+        updateButtons();
+        syncToolbar();
+        return;
+      }
+    }
     const most = list.length > 1 ? 0.4 : 0.6;
     const added = list.map((it, n) => {
       if (doc.images && !doc.images[it.index]) doc.images[it.index] = { mime: it.mime || 'image/png', orientation: 1 };
@@ -6282,7 +6342,7 @@
     $('wagrp').hidden = !wa;
     if (wa) { setv('wafont', wa.wordart.font); setv('wastyle', String(wa.shape_type)); }
     // picture adjustments
-    const picSel = selPicture();
+    const picSel = selAnyPicture();
     setv('picbri', picSel ? Math.round(picSel.brightness || 0) : '');
     setv('piccon', picSel ? Math.round(picSel.contrast || 0) : '');
     tog('picgray', picSel && picSel.gray);
@@ -6345,6 +6405,11 @@
     $('bwidth').value = bopt.value;
 
     // picture
+    const frame = selFrame(), empty = !!frame && frame.image == null, group = !!sel && sel.shape.kind === 'group';
+    $('replacelab').textContent = empty ? 'Add a picture…' : 'Change picture…';
+    en(['replacepic', 'capbtn'], !!frame && !busy);
+    en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'picgray', 'picmark', 'picshape', 'picreset'], !!frame && !empty && !busy);
+    en(['picfit'], !!frame && !empty && !group && !busy);
     const pic = selPicture();
     const c = pic ? pic.crop || [0, 0, 0, 0] : null;
     ['crl', 'crt', 'crr', 'crb'].forEach((id, i) => setv(id, c ? Math.round(c[i] * 1000) / 10 : ''));
@@ -6366,7 +6431,7 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
@@ -6403,7 +6468,7 @@
     en(['delrows', 'delcols'], cs);
     en(['merge'], cs && rangeCells(cellSel).length > 1);
     en(['split'], cs && rangeCells(cellSel).some((c) => c.r1 > c.r0 || c.c1 > c.c0));
-    en(['replacepic', 'crop', 'resetcrop', 'crl', 'crt', 'crr', 'crb'], !!selPicture() && !busy);
+    en(['crop', 'resetcrop', 'crl', 'crt', 'crr', 'crb'], !!selPicture() && !busy);
     $('undo').disabled = !undoStack.length;
     $('redo').disabled = !redoStack.length;
     updateTabs();
@@ -6504,7 +6569,7 @@
     $('t-shape').hidden = !sel;
     $('t-textbox').hidden = !lv.some((x) => x.text && x.kind !== 'table');
     $('t-table').hidden = !selTable();
-    $('t-picture').hidden = !selPicture();
+    $('t-picture').hidden = !selFrame();
     if ($('t-' + activeTab).hidden) showTab('home');
   }
   for (const t of TABS) $('t-' + t).addEventListener('click', () => showTab(t));
@@ -7178,9 +7243,196 @@
 
   // ---- pictures ----------------------------------------------------------------------------
 
-  function replacePicture() {
-    const sh = selPicture();
-    if (!sh) return;
+  // Picture frames (0.3.85): Publisher's picture placeholders. An empty one offers to take a
+  // picture; the picture fills it, cut to its shape, so a design keeps its layout.
+  /** Draws the offer in the empty picture frames of a page just drawn: on the screen only, never
+   * in what is printed or exported. `scale` 0: a small picture of the page, with just the sign. */
+  function drawFrames(wrap, scale) {
+    for (const el of wrap.querySelectorAll('.op-shape')) {
+      const s = el.opShape;
+      if (!s || !s.placeholder || s.image != null || !(s.w > 4) || !(s.h > 4)) continue;
+      const live = scale > 0 && !(s.from_master && !masterMode), least = Math.min(s.w, s.h);
+      const f = mk('div', 'op-frame'), ask = mk('div', live ? 'op-ask' : 'op-sign');
+      f.setAttribute('aria-hidden', 'true');
+      if (scale > 0) f.style.outlineWidth = 1 / scale + 'px';
+      // (the words stay readable when the page is shown small, as long as they fit the frame)
+      const size = Math.max(9, 8.5 / Math.max(scale, 0.2)), sign = Math.min(least * 0.5, Math.max(22, size * 2.4));
+      ask.innerHTML = '<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><circle cx="5.5" cy="6" r="1.3"/><path d="M2 12l4-4 3 3 2-2 3.5 3.5"/></svg>';
+      ask.firstChild.style.width = ask.firstChild.style.height = sign + 'pt';
+      if (live && s.w > size * 11.5 && s.h > sign + size * 2.6) {
+        ask.appendChild(mk('span', '', 'Click to add a picture'));
+        ask.style.fontSize = size + 'pt';
+      }
+      f.appendChild(ask);
+      el.appendChild(f);
+    }
+  }
+  /** The empty picture frame a point of the page is in. */
+  function frameAt(node) {
+    const el = node && node.closest && node.closest('.op-frame') && node.closest('.op-shape');
+    const s = el && el.opShape;
+    return s && s.placeholder && !!node.closest('.sheet') ? s : null;
+  }
+  let asked = 0;
+  /** Asks for a picture for a frame (a double-click asks once). */
+  function pickPicture(page, frame) {
+    if (performance.now() - asked < 900) return;
+    asked = performance.now();
+    commitEdit();
+    replaceTarget = { page, shape: frame };
+    if (!quiet) send({ cmd: 'addPicture' });
+  }
+  /** Puts picture `index` (w x h px) in a frame, cut to the frame's shape. */
+  function putInFrame(s, index, w, h) {
+    delete s.placeholder;
+    s.kind = 'picture';
+    if (s.shape_type === 1) s.shape_type = 75;
+    s.image = index;
+    if (w > 0 && h > 0 && s.w > 0 && s.h > 0) fillCrop(s, w / h); else delete s.crop;
+  }
+  function addFrame() {
+    if (!doc) return;
+    const w = Math.min(200, doc.width * 0.5), h = w * 0.75, p = visibleSpot(w, h);
+    addShape({ kind: 'shape', shape_type: 1, x: p.x, y: p.y, w, h, placeholder: true }, false);
+  }
+  /** Takes the picture out of its frame; the frame, its size and its line stay, to take another. */
+  function takeOutPicture() {
+    const s = selAnyPicture();
+    if (!s) return;
+    commitEdit();
+    cropMode = false;
+    pushUndo(sel.page);
+    for (const at of ['image', 'crop', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'gray', 'transparency']) delete s[at];
+    s.kind = 'shape';
+    s.placeholder = true;
+    rerender(sel.page);
+    updateButtons();
+    syncToolbar();
+  }
+
+  // ---- captions (0.3.85): web/captions.js says what each looks like
+  const isCaption = (c) => c.role === 'caption';
+  /** The colours captions are made in: the publication's, or the page parts' choice. */
+  const captionLook = () => { const o = partLook(); return { o, C: o.palette || OpenPubParts.COLORS[o.color] || OpenPubParts.COLORS[0] }; };
+  /** The shapes of a caption for a frame: { back, text }. `paras`: words to keep. */
+  function captionShapes(id, box, paras) {
+    const c = OpenPubCaptions.find(id);
+    if (!c) return null;
+    const { o, C } = captionLook(), z = OpenPubCaptions.sizeFor(box.w), m = c.make(box, C, z);
+    const base = (r) => Object.assign({ role: 'caption', seq: nextSeq++, x: r.x, y: r.y, w: r.w, h: r.h, wrap: 'none' }, r.fill ? { fill: r.fill } : {}, r.line ? { line: r.line } : {});
+    // (a publication that has changed its Caption style has it in its captions)
+    const own = doc && doc.styles && doc.styles.Caption ? styleRunLook(styleLook('Caption')) : {};
+    if (m.text.fill) delete own.color;
+    const look = Object.assign({ size: z, bold: false, italic: false }, m.look, own);
+    const align = look.align;
+    delete look.align;
+    const words = paras && paras.length ? JSON.parse(JSON.stringify(paras)) : [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign(newRun(), { text: OpenPubCaptions.WORDS })] })];
+    for (const p of words) {
+      Object.assign(p, { align, after: 0, before: 0, style: 'Caption' });
+      for (const r of p.runs) { delete r.sc; Object.assign(r, look); }
+    }
+    const text = Object.assign(base(m.text), { kind: 'text', shape_type: 202, text: { margins: m.text.margins, valign: m.text.valign || 'top', columns: 1, column_gap: 0, story: 0, paras: words } });
+    const back = m.back ? Object.assign(base(m.back), { kind: 'shape', shape_type: 1 }) : null;
+    dressPart(back ? [back, text] : [text], o);
+    return { back, text };
+  }
+  /** Gives the selected picture a caption (a style of web/captions.js), changes the one it has,
+   * or takes it off ('none'). The picture stays where it is. Returns what is then selected. */
+  function setCaption(id) {
+    const top = single(), pic = picIn(top);
+    if (!pic || !doc || lockedSel() || (id !== 'none' && !OpenPubCaptions.find(id))) return null;
+    const had = top.kind === 'group' ? (top.children || []).filter(isCaption) : [];
+    if (id === 'none' && !had.length) return top;
+    commitEdit();
+    cropMode = false;
+    const page = sel.page, list = doc.pages[page].shapes, at = list.indexOf(top);
+    if (at < 0) return null;
+    pushUndo(page);
+    let g = top;
+    if (top.kind !== 'group') {
+      // (the group turns, not the picture in it, so that the caption turns with it)
+      g = { seq: nextSeq++, kind: 'group', shape_type: 0, x: pic.x, y: pic.y, w: pic.w, h: pic.h, children: [pic] };
+      if (pic.rotation) { g.rotation = pic.rotation; delete pic.rotation; }
+      for (const k of ['wrap', 'wrap_side', 'wrap_dist', 'from_master']) if (pic[k] != null) g[k] = pic[k];
+    }
+    const old = had.find((c) => c.text);
+    // where the picture is now, on the page
+    const spin = (cx, cy) => { const a = rad(g.rotation || 0), dx = pic.x + pic.w / 2 - cx, dy = pic.y + pic.h / 2 - cy; return { x: cx + dx * Math.cos(a) - dy * Math.sin(a), y: cy + dx * Math.sin(a) + dy * Math.cos(a) }; };
+    const was = spin(g.x + g.w / 2, g.y + g.h / 2);
+    let kids = g.children.filter((c) => !isCaption(c));
+    if (id !== 'none') {
+      const made = captionShapes(id, pic, old && old.text.paras), n = kids.findIndex((c) => leaves([c]).includes(pic));
+      kids = [...kids.slice(0, n), ...(made.back ? [made.back] : []), kids[n], made.text, ...kids.slice(n + 1)];
+      if (g.from_master) for (const c of kids) c.from_master = true;
+    }
+    g.children = kids;
+    const u = union(kids.map(aabb));
+    Object.assign(g, { x: u.x, y: u.y, w: u.w, h: u.h });
+    const now = spin(u.x + u.w / 2, u.y + u.h / 2);
+    shift(g, was.x - now.x, was.y - now.y);
+    let out = g;
+    if (kids.length === 1) {
+      ungroupTransform(g);
+      out = kids[0];
+      for (const k of ['wrap', 'wrap_side', 'wrap_dist', 'from_master']) if (g[k] != null) out[k] = g[k];
+    } else if (id !== 'none') {
+      // a caption that would hang off the page takes the picture up (or along) with it
+      const b = aabb(g);
+      const over = (p, len, room) => (p < 0 && p + len <= room ? -p : p + len > room && len <= room ? room - p - len : 0);
+      shift(g, over(b.x, b.w, doc.width), over(b.y, b.h, doc.height));
+    }
+    list.splice(at, 1, out);
+    sel = { page, shape: out, shapes: [out] };
+    textSel = null;
+    cellSel = null;
+    rerender(page);
+    updateButtons();
+    syncToolbar();
+    return out;
+  }
+  /** Fills the Caption menu: a small picture of each. */
+  function fillCaptions() {
+    const pop = $('cappop'), top = single(), has = !!top && top.kind === 'group' && (top.children || []).some(isCaption);
+    pop.textContent = '';
+    pop.appendChild(mk('h3', '', 'Words that go with the picture'));
+    const cells = mk('div', 'partcells');
+    for (const c of OpenPubCaptions.LIST) {
+      const b = mk('button', 'part'), pic = mk('span', 'partpic');
+      b.dataset.caption = c.id;
+      b.title = 'Caption: ' + c.name;
+      b.append(pic, mk('span', '', c.name));
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenus();
+        const g = setCaption(c.id);
+        // a new caption: its words are selected, so what is typed takes their place
+        if (g && !has) typeCaption(g);
+      });
+      cells.appendChild(b);
+      try {
+        const box = { x: 0, y: 0, w: 130, h: 80 }, made = captionShapes(c.id, box, null);
+        for (const r of made.text.text.paras[0].runs) r.text = 'A caption';
+        const shown = { kind: 'shape', shape_type: 1, ...box, fill: { color: '#cfdbe6', opacity: 1 }, placeholder: true };
+        drawPart(pic, [...(made.back ? [made.back] : []), shown, made.text], false);
+      } catch (e) { /* (its name alone) */ }
+    }
+    pop.appendChild(cells);
+    const none = mk('button', '', 'No caption');
+    none.dataset.caption = 'none';
+    none.disabled = !has;
+    none.title = 'Take the caption off; the picture stays';
+    none.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); setCaption('none'); });
+    pop.appendChild(none);
+  }
+  /** Starts typing in a group's caption, with its words selected. */
+  function typeCaption(g) {
+    const c = (g.children || []).find((x) => isCaption(x) && x.text), el = c && shapeEl(sel.page, c), flow = el && el.querySelector('.op-flow');
+    if (flow && flow.opOwner) startEdit(sel.page, g, flow, null, { a: { p: 0, o: 0 }, b: { p: 1e6, o: 1e9 } });
+  }
+
+  function replacePicture(which) {
+    const sh = which || selFrame();
+    if (!sh || !sel) return;
     replaceTarget = { page: sel.page, shape: sh };
     if (!quiet) send({ cmd: 'addPicture' });
   }
@@ -7189,6 +7441,16 @@
     commitEdit();
     pushUndo(t.page);
     const sh = t.shape;
+    // an empty frame, or a picture that was cut to fill its frame (or has a caption): the frame
+    // stays as it is, as in Publisher
+    if (sh.placeholder || sh.crop || !doc.pages[t.page].shapes.includes(sh)) {
+      putInFrame(sh, index, w, h);
+      cropMode = false;
+      rerender(t.page);
+      updateButtons();
+      syncToolbar();
+      return;
+    }
     const ar = w > 0 && h > 0 ? h / w : sh.h / Math.max(1, sh.w);
     let nw = sh.w, nh = sh.w * ar;
     if (nh > sh.h) { nh = sh.h; nw = sh.h / ar; }
@@ -7576,6 +7838,7 @@
     // (hairlines would vanish at this size)
     for (const s of shapes) if (s.table) for (const c of s.table.cells) for (const b of c.borders) if (b) b.width = Math.max(b.width, 0.6 / z);
     const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes }], images: [], fonts: Object.assign({}, from && from.fonts, doc && doc.fonts), default_tab: 36 }, 0, { scale: z / PX, imageUrl: (from && from.imageUrl) || imageUrl });
+    drawFrames(wrap, 0);
     wrap.setAttribute('aria-hidden', 'true');
     if (!page) for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
     pic.classList.toggle('sheet1', page);
@@ -8217,7 +8480,7 @@
         text(x, y + 30, col, h - 30, body.map((t) => [t, {}]), { size: 11, spacing: 1.15 }),
       ];
       const lorem = ['Replace this text with your own news. Keep each story short: two or three paragraphs is plenty.', 'Say what happened, who was involved and what comes next. A quote from someone who was there brings a story to life.'];
-      const photo = (x, y, w, h) => Object.assign(rect(x, y, w, h, c[1], { color: '#b7c7d6', width: 0.75 }), { text: { margins: [4, 4, 4, 4], valign: 'middle', columns: 1, column_gap: 0, story: 0, paras: [para('Picture', { size: 12, color: '#6d7f90', align: 'center', after: 0 })] } });
+      const photo = (x, y, w, h) => Object.assign(rect(x, y, w, h, c[1], { color: '#b7c7d6', width: 0.75 }), { placeholder: true });
       return [[
         rect(0, 0, W, 130, c[0]),
         text(m, 34, W - 2 * m, 56, 'School Newsletter', { size: 40, bold: true, color: '#ffffff', font: 'Georgia' }),
@@ -8263,7 +8526,7 @@
       const c = TEMPLATES.leaflet.colors;
       const P = W / 3, g = 22;
       const box = (x, y, w, h, fill, lines) => Object.assign(rect(x, y, w, h, fill, null, 2), { text: { margins: [10, 8, 10, 8], valign: 'middle', columns: 1, column_gap: 0, story: 0, paras: lines } });
-      const pic = (x, y, w, h) => box(x, y, w, h, c[1], [para('Picture', { size: 12, color: '#6d7f90', align: 'center', after: 0 })]);
+      const pic = (x, y, w, h) => Object.assign(rect(x, y, w, h, c[1], null, 2), { placeholder: true });
       const panel = (i, head, body) => [
         text(i * P + g, 40, P - 2 * g, 34, head, { size: 18, bold: true, color: c[0], font: 'Georgia' }),
         text(i * P + g, 80, P - 2 * g, H - 130, body.map((t) => [t, typeof t === 'string' && t.startsWith('•') ? {} : {}]), { size: 11, spacing: 1.15 }),
@@ -8302,7 +8565,7 @@
     }
     if (id === 'cover') {
       const c = TEMPLATES.cover.colors;
-      const pic = Object.assign(rect(m + 30, 300, W - 2 * m - 30, 230, c[1], { color: '#b7c7d6', width: 0.75 }), { text: { margins: [4, 4, 4, 4], valign: 'middle', columns: 1, column_gap: 0, story: 0, paras: [para('Picture', { size: 14, color: '#6d7f90', align: 'center', after: 0 })] } });
+      const pic = Object.assign(rect(m + 30, 300, W - 2 * m - 30, 230, c[1], { color: '#b7c7d6', width: 0.75 }), { placeholder: true });
       const line = (y, label) => [text(m + 30, y, 110, 26, label, { size: 14, bold: true, color: c[0] }), rule(m + 140, y + 22, W - 2 * m - 140, '#8a867d', 0.75)];
       return [[
         rect(0, 0, 26, H, c[0]),
@@ -8353,6 +8616,7 @@
         later.push(() => {
           const pages = [{ name: '', number: 1, shapes: templatePages(id, t.w, t.h)[0] }];
           const wrap = OpenPub.renderPage({ width: t.w, height: t.h, pages, images: [], fonts: (doc && doc.fonts) || {}, default_tab: 36 }, 0, { scale: z / PX, imageUrl });
+          drawFrames(wrap, 0);
           wrap.setAttribute('aria-hidden', 'true');
           mini.appendChild(wrap);
           wrap.opFinish();
@@ -8543,7 +8807,7 @@
   /** The ready-made designs' own words (and new WordArt's), which mean a placeholder left in. */
   function placeholders() {
     if (placeholderTexts) return placeholderTexts;
-    placeholderTexts = new Set(['Your text']);
+    placeholderTexts = new Set(['Your text', 'Picture', OpenPubCaptions.WORDS]); // ("Picture": the picture boxes of designs before 0.3.85)
     const walk = (list) => {
       for (const s of list) {
         for (const p of (s.text && s.text.paras) || []) {
@@ -8615,6 +8879,7 @@
           // empty text boxes added here and never typed in (a publication's own empty boxes are
           // usually spaces left to write in; the later boxes of linked text fill as text flows)
           if (sh.kind === 'text' && !sh.wordart && sh.text && sh.seq >= 1000000 && !chains.has(sh.text.story) && !textOfShape(sh).trim()) add(page, sh, 'Empty text box', 'Type in it or delete it');
+          if (sh.placeholder && sh.image == null) add(page, sh, 'Empty picture frame', 'Click it to add a picture, or delete it');
           // placeholder words left in
           const words = sh.wordart ? [String(sh.wordart.text || '').trim()] : sh.text ? sh.text.paras.map((p) => p.runs.map((r) => r.text || '').join('').trim()) : [];
           const left = words.find((w) => w && ph.has(w));
@@ -8662,7 +8927,7 @@
       else if (f.what === 'Off the page' || f.what === 'Partly off the page') {
         const b = aabb(sh);
         if (b.w <= doc.width + 0.5 && b.h <= doc.height + 0.5) f.fix = { label: 'Move onto the page', title: 'Move it just inside the edge of the page', kind: 'onpage' };
-      } else if (f.what === 'Empty text box') f.fix = { label: 'Delete it', title: 'Take the empty box off the page', kind: 'delete' };
+      } else if (f.what === 'Empty text box' || f.what === 'Empty picture frame') f.fix = { label: 'Delete it', title: f.what === 'Empty text box' ? 'Take the empty box off the page' : 'Take the empty frame off the page', kind: 'delete' };
     }
     return found;
   }
@@ -9933,6 +10198,7 @@
     grid.addEventListener('mouseleave', () => mark(-1, -1));
   })();
   on('addpic', insertPicture);
+  on('addframe', addFrame);
   on('addrect', () => armTool('shape', 1, 'a rectangle'));
   on('addellipse', () => armTool('shape', 3, 'an ellipse'));
   on('addline', () => armTool('line', 20));
@@ -10021,7 +10287,9 @@
   onChange('bcolor', (v) => setPen({ color: v }));
   onChange('bwidth', (v) => setPen({ width: parseFloat(v) }));
   // Picture
-  on('replacepic', replacePicture);
+  on('replacepic', () => replacePicture());
+  on('takepic', takeOutPicture);
+  $('capbtn').addEventListener('click', () => { if ($('cappop').hidden) fillCaptions(); }, true);
   on('crop', () => setCropMode(!cropMode));
   on('resetcrop', () => cropTo([0, 0, 0, 0]));
   ['crl', 'crt', 'crr', 'crb'].forEach((id, i) => onChange(id, (v) => setCropSide(i, parseFloat(String(v).replace(',', '.')) / 100)));
@@ -10095,7 +10363,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -10265,6 +10533,7 @@
         document.execCommand('insertText', false, e.key);
       }
     }
+    else if (sel && e.key === 'Enter' && single() && sel.shape.placeholder) { e.preventDefault(); pickPicture(sel.page, sel.shape); }
     else if (sel && e.key === 'Enter' && single()) {
       const target = cellSel ? rangeCells(cellSel)[0] : null;
       const el = shapeEl(sel.page, sel.shape);
@@ -10329,8 +10598,11 @@
       if (replaceTarget) {
         const t = replaceTarget;
         replaceTarget = null;
-        if (doc.pages[t.page] && doc.pages[t.page].shapes.includes(t.shape)) { finishReplace(t, index, w, h); return; }
+        if (doc.pages[t.page] && leaves(doc.pages[t.page].shapes).includes(t.shape)) { finishReplace(t, index, w, h); return; }
       }
+      // (Insert > Picture with an empty frame selected: it goes in the frame)
+      const empty = selFrame();
+      if (empty && empty.placeholder) { finishReplace({ page: sel.page, shape: empty }, index, w, h); return; }
       let pw = w * 0.75, ph = h * 0.75;
       const f = Math.min(1, (doc.width * 0.6) / pw, (doc.height * 0.6) / ph);
       pw *= f;
@@ -10376,7 +10648,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, addFrame, takeOutPicture, setCaption, picIn, pickPicture, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

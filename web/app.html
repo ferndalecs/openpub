@@ -82,6 +82,8 @@
     <symbol id="i-bout" viewBox="0 0 16 16"><path d="M8 1.5v13M1.5 8h13" stroke-dasharray="1.4 1.4" opacity=".5"/><rect x="1.5" y="1.5" width="13" height="13"/></symbol>
     <symbol id="i-bin" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.4 1.4" opacity=".5"/><path d="M8 1.5v13M1.5 8h13"/></symbol>
     <symbol id="i-bnone" viewBox="0 0 16 16"><g stroke-dasharray="1.4 1.4" opacity=".5"><rect x="1.5" y="1.5" width="13" height="13"/><path d="M8 1.5v13M1.5 8h13"/></g></symbol>
+    <symbol id="i-frame" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1" stroke-dasharray="2.2 1.6"/><path d="M8 5.5v5M5.5 8h5"/></symbol>
+    <symbol id="i-caption" viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="8" rx="1"/><path d="M2.5 12h11M4.5 14.5h7"/></symbol>
     <symbol id="i-swap" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="9" height="8" rx="1"/><path d="M13.5 6v7.5H6M11.8 11.7l1.7 1.8 1.6-1.8"/></symbol>
     <symbol id="i-wa" viewBox="0 0 16 16"><path d="M2 13L5.5 3h1L10 13M3.4 9.5h5.2" stroke-width="1.6"/><path d="M11 13c2-1.5 2.5-6 1.2-8.5" stroke-dasharray="1.5 1.3"/></symbol>
     <symbol id="i-shadow" viewBox="0 0 16 16"><rect x="5" y="5" width="9" height="9" fill="currentColor" opacity=".35" stroke="none"/><rect x="2" y="2" width="9" height="9" fill="#fff"/></symbol>
@@ -325,6 +327,7 @@
             </div>
             <div class="r">
               <button id="addline" class="ib" title="Draw a line: drag on the page from one end to the other"><svg class="i"><use href="#i-line"/></svg>Line</button>
+              <button id="addframe" class="ib" title="Picture placeholder: an empty frame to put a picture in later" aria-label="Picture placeholder"><svg class="i"><use href="#i-frame"/></svg>Placeholder</button>
             </div>
           </div>
         </div>
@@ -904,7 +907,13 @@
     <!-- Picture (contextual) -->
     <div class="panel" role="tabpanel" id="p-picture" aria-labelledby="t-picture" hidden>
       <div class="grp" role="group" aria-label="Picture">
-        <div class="gb"><button id="replacepic" class="big" title="Replace this picture with another file, keeping its place"><svg class="i"><use href="#i-swap"/></svg>Change picture…</button></div>
+        <div class="gb"><button id="replacepic" class="big" title="Replace this picture with another file, keeping its place"><svg class="i"><use href="#i-swap"/></svg><span id="replacelab">Change picture…</span></button>
+          <div class="col">
+            <div class="r"><button id="takepic" class="ib" title="Take the picture out and leave its empty frame, to put another picture in">Take out</button></div>
+            <div class="r"><div class="menu"><button id="capbtn" class="ib" title="Caption: words that go with the picture" aria-haspopup="true" aria-expanded="false" aria-controls="cappop"><svg class="i"><use href="#i-caption"/></svg>Caption ▾</button>
+              <div class="pop parts" id="cappop" hidden role="group" aria-label="Caption"></div>
+            </div></div>
+          </div></div>
         <div class="gl">Picture</div>
       </div>
       <div class="grp" role="group" aria-label="Crop">
@@ -1166,6 +1175,8 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Fill the picture frames of a design, or add your own</h3><p>Click <b>Click to add a picture</b> in a frame and choose one, or drop a picture on it. The picture fills the frame and its edges are cut off to fit. Drop several pictures on a frame and they fill the empty frames on that page. <b>Insert</b> &gt; <b>Placeholder</b> adds a frame of your own. An empty frame's words are never printed. <b>Picture</b> &gt; <b>Take out</b> empties a frame again.</p></div>
+        <div><h3>Put a caption with a picture</h3><p>Select the picture, then <b>Picture</b> &gt; <b>Caption</b>: choose where the words go and type them. The picture and its caption move together. To crop the picture afterwards, right-click it and choose <b>Ungroup</b> first.</p></div>
         <div><h3>Keep a logo or an address to use again</h3><p>Select it, right-click and choose <b>Save as a page part</b>. It is then at the top of <b>Insert</b> &gt; <b>Page parts</b> in every publication. The <b>×</b> beside its name deletes it from the list.</p></div>
         <div><h3>Change all the colours or fonts together</h3><p><b>Page</b> &gt; <b>Colours</b>: choose a set of colours and the whole publication changes to match. <b>Your own colours</b> takes four, such as your school's. <b>Page</b> &gt; <b>Fonts</b>: one font for headings and one for the rest. Black, white, greys and pictures stay as they are, and Undo puts everything back.</p></div>
         <div><h3>Headings, calendars, borders and coupons, ready made</h3><p><b>Insert</b> &gt; <b>Page parts</b>, <b>Calendar</b>, <b>Borders</b> or <b>Adverts</b>: choose a colour, then click a picture to put that part on the page. Click the words to change them. For a calendar, choose the month, the year, the first day of the week, and English or Welsh first; it comes as a table, so you can type in its days.</p></div>
@@ -1316,6 +1327,7 @@
 <script src="paste.js"></script>
 <script src="designs.js"></script>
 <script src="parts.js"></script>
+<script src="captions.js"></script>
 <script src="schemes.js"></script>
 <script src="merge.js"></script>
 <script src="wordfile.js"></script>

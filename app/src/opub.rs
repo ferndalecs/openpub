@@ -379,6 +379,13 @@ mod tests {
         write(&cover, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.hide_first_number), (7, true));
+        // an empty picture frame needs no number (an older OpenPub shows its fill and line)
+        let mut frame = doc_with_wordart(136);
+        frame.pages[0].shapes[0].placeholder = true;
+        frame.pages[0].shapes[0].role = Some("caption".into());
+        write(&frame, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].placeholder, back.pages[0].shapes[0].role.as_deref()), (1, true, Some("caption")));
         // a hidden object is format 8; a locked one needs no number (older ones just don't lock it)
         let mut away = doc_with_wordart(136);
         away.pages[0].shapes[0].locked = true;

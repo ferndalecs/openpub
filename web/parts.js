@@ -95,7 +95,7 @@
       ['Lists and boxes', [
         { id: 'c-dots', name: 'In this issue', make: (k, C) => [k.rect(0, 0, 230, 34, C.d), k.text(8, 3, 214, 28, 'In this issue', { size: 16, bold: true, color: '#ffffff', valign: 'middle' }), k.text(4, 40, 222, 104, ['Name of the first story\t1', 'Name of the second story\t2', 'Name of the third story\t3', 'Dates for your diary\t4'], { size: 13, after: 5, tabs: [{ pos: 202, align: 'right', leader: '.' }] })] },
         { id: 'c-three', name: 'Three boxes', make: (k, C, o) => k.each(3, (i) => { const g = 14, w = (o.cw - 2 * g) / 3, x = i * (w + g), c = [C.d, C.m, C.d][i]; return [k.rect(x, 0, w, 136, C.p), k.rect(x, 0, w, 6, c), k.text(x + 6, 12, w - 12, 28, ['First', 'Second', 'Third'][i] + ' point', { size: 17, bold: true, color: C.d }), k.text(x + 6, 40, w - 12, 90, 'Say what it is and why it matters, in a sentence or two.', { size: 13 })]; }) },
-        { id: 'c-pic', name: 'Picture and caption', make: (k, C) => [k.rect(0, 0, 240, 200, '#ffffff', { color: C.m, width: 1.5 }), k.picture(9, 9, 222, 146, C.p), k.text(9, 160, 222, 34, 'Say what the picture shows', { size: 13, italic: true, align: 'center', valign: 'middle' })] },
+        { id: 'c-pic', name: 'Picture and caption', make: (k, C) => [Object.assign(k.rect(0, 0, 240, 200, '#ffffff', { color: C.m, width: 1.5 }), { role: 'caption' }), k.picture(9, 9, 222, 146, C.p), Object.assign(k.text(9, 160, 222, 34, 'Say what the picture shows', { size: 13, italic: true, align: 'center', valign: 'middle' }), { role: 'caption' })] },
       ]],
     ] },
     calendar: { title: 'Calendar', dates: true, groups: [

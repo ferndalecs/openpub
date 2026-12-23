@@ -211,6 +211,12 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Picture placeholders and captions** (0.3.85), as in Publisher: Insert > *Placeholder* puts an
+    empty picture frame on the page, and the designs have them where a picture goes. A click on one
+    chooses a picture (or drop or paste one), which fills the frame, cut to its shape; several dropped
+    together fill the page's empty frames in turn. The offer to add a picture is never printed.
+    Publisher's own empty frames are read from the file (`tools/makeprobe22.vbs`). Picture > *Caption*
+    gives a picture words in one of six looks, grouped with it; *Take out* leaves the empty frame.
   * **Page parts of your own** (0.3.84), like Publisher's *Save as Building Block*: right-click what is
     selected (a logo, an address block) > *Save as a page part*, and it is at the top of Insert >
     *Page parts* in every publication. They are kept in `%APPDATA%\OpenPub\Page parts`. Staff who may write to the

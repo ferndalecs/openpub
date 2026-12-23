@@ -808,6 +808,11 @@ impl<'a> Conv<'a> {
         resolve_color(c, &self.info.palette).map(hex_color)
     }
 
+    /// Whether a shape's picture is the nothing Publisher keeps in an empty picture frame.
+    fn empty_frame(&self, pib: u32) -> bool {
+        pib != 0 && self.esc.blips.get(pib as usize - 1).and_then(|b| b.as_ref()).is_some_and(|(_, label)| label.as_deref() == Some(crate::pubfile::EMPTY_FRAME))
+    }
+
     fn image(&mut self, pib: u32) -> Option<usize> {
         if pib == 0 {
             return None;
@@ -1435,6 +1440,8 @@ impl<'a> Conv<'a> {
             "shape"
         }
         .into();
+        // an empty picture frame: Publisher offers to put a picture in it, and so does OpenPub
+        sh.placeholder = sh.kind == "shape" && sh.wordart.is_none() && s.props.get(&0x104).is_some_and(|pib| self.empty_frame(*pib));
         if is_text_box && sh.text.is_none() && sh.fill.is_none() && sh.line.is_none() {
             return; // an empty, invisible frame
         }
@@ -1465,7 +1472,7 @@ impl<'a> Conv<'a> {
     fn count_losses(&mut self, s: &EShape, sh: &Shape) {
         let on = |id: u16, bit: u32| s.props.get(&id).is_some_and(|v| v & (1 << bit) != 0 && v & (1 << (bit + 16)) != 0);
         let mut lost = Vec::new();
-        if s.props.get(&0x104).is_some_and(|pib| *pib != 0) && sh.image.is_none() {
+        if s.props.get(&0x104).is_some_and(|pib| *pib != 0 && !self.empty_frame(*pib)) && sh.image.is_none() {
             lost.push("picture");
         }
         if sh.wordart.is_some() {

@@ -245,6 +245,30 @@ fn parse_bse(d: &[u8], start: usize, end: usize, delay: &[u8]) -> Option<(Vec<u8
     None
 }
 
+/// What `parse_blip` calls the picture of an empty picture frame.
+pub const EMPTY_FRAME: &str = "empty picture frame";
+
+/// Publisher gives an empty picture frame (Insert > Picture placeholder) a metafile that draws
+/// nothing: its header record and its end record, and no more (tools/makeprobe22.vbs).
+fn emf_draws_nothing(d: &[u8]) -> bool {
+    u32_at(d, 0) == Some(1) && u32_at(d, 4).is_some_and(|n| n >= 88 && u32_at(d, n as usize) == Some(14))
+}
+
+#[cfg(test)]
+#[test]
+fn an_empty_frame_is_told_from_a_drawing() {
+    let mut emf = vec![0u8; 108];
+    emf[0] = 1;
+    emf[4] = 108;
+    let end = [14u8, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0];
+    let empty = [emf.clone(), end.to_vec()].concat();
+    assert!(emf_draws_nothing(&empty));
+    // (a record between the two: something is drawn; and cut short: not known)
+    let drawn = [emf.clone(), vec![43, 0, 0, 0, 8, 0, 0, 0], end.to_vec()].concat();
+    assert!(!emf_draws_nothing(&drawn));
+    assert!(!emf_draws_nothing(&emf) && !emf_draws_nothing(&[]));
+}
+
 fn parse_blip(d: &[u8], o: usize) -> Option<(Vec<u8>, Option<String>)> {
     let (_, inst, ty, len) = rec_header(d, o)?;
     let body = o + 8;
@@ -287,6 +311,9 @@ fn parse_blip(d: &[u8], o: usize) -> Option<(Vec<u8>, Option<String>)> {
             let stored = d.get(h + 34..(h + 34 + saved).min(end))?;
             let data = if compression == 0 { inflate(stored, raw_size) } else { Some(stored.to_vec()) };
             let Some(data) = data else { return placeholder };
+            if ty == 0xF01A && emf_draws_nothing(&data) {
+                return Some((Vec::new(), Some(EMPTY_FRAME.to_string())));
+            }
             // draw at 150 dots per inch from the picture's own size
             let (mut w, mut hh) = ((ex.max(0) as f64 / 914_400.0 * 150.0) as u32, (ey.max(0) as f64 / 914_400.0 * 150.0) as u32);
             if w < 8 || hh < 8 {

@@ -24,7 +24,7 @@
     const box = (type, x, y, w, h, fill, line, lines, o) => shape(type, x, y, w, h, fill, line, { text: body(lines, { valign: 'middle', align: 'center', margins: [8, 6, 8, 6], ...o }) });
     const rule = (x, y, w, color, width, dash) => ({ seq: seq++, kind: 'line', shape_type: 20, x, y, w, h: 0, line: { color, width: width || 1, ...(dash ? { dash } : {}) }, wrap: 'none' });
     const down = (x, y, h, color, width, dash) => ({ seq: seq++, kind: 'line', shape_type: 20, x, y, w: 0, h, line: { color, width: width || 1, ...(dash ? { dash } : {}) }, wrap: 'none' });
-    const picture = (x, y, w, h, c, type) => box(type || 1, x, y, w, h, c || '#e8edf2', { color: '#b7c7d6', width: 0.75 }, 'Picture', { size: 12, color: '#5d6f80' });
+    const picture = (x, y, w, h, c, type) => shape(type || 1, x, y, w, h, c || '#e8edf2', { color: '#b7c7d6', width: 0.75 }, { placeholder: true });
     // a table: rows of words, `cols` widths, `look(r, c)` gives a cell's fill and text look
     const table = (x, y, cols, rowH, rows, line, look) => ({
       seq: seq++, kind: 'table', shape_type: 201, x, y, w: cols.reduce((a, b) => a + b, 0), h: rowH.reduce((a, b) => a + b, 0), wrap: 'none',

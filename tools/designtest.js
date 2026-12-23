@@ -31,7 +31,7 @@ const check = (name, cond, detail) => {
       T.tryDesign(id);
       await wait(60);
       const doc = T.doc(), t = T.TEMPLATES[id], found = await T.checkPublication();
-      const bad = found.filter((f) => f.what !== 'Placeholder text').map((f) => f.what + ': ' + f.detail);
+      const bad = found.filter((f) => f.what !== 'Placeholder text' && f.what !== 'Empty picture frame').map((f) => f.what + ': ' + f.detail);
       const n = doc.pages.reduce((a, p) => a + p.shapes.length, 0);
       const seqs = doc.pages.flatMap((p) => p.shapes.map((s) => s.seq));
       const fonts = [...new Set(doc.pages.flatMap((p) => p.shapes).flatMap((s) => (s.text ? s.text.paras : []).flatMap((p) => p.runs.map((r) => r.font))))].filter((f) => !T.commonFont(f));

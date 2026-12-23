@@ -272,8 +272,12 @@ pub struct Shape {
     /// Locked in place (0.3.72): the editor won't move, size, turn or delete it.
     #[serde(skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// An empty picture frame (0.3.85; Publisher's "picture placeholder"): the editor offers to
+    /// put a picture in it. What prints is its own fill and line, as in Publisher.
+    #[serde(skip_serializing_if = "is_false")]
+    pub placeholder: bool,
     /// "header" or "footer" (0.3.68): the master-page box Insert > Header, Footer and Page
-    /// number work on.
+    /// number work on. "caption" (0.3.85): what Picture > Caption put beside a picture, in its group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// Web or e-mail address the object links to (set in OpenPub, or read from the Publisher file).
