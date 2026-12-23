@@ -211,6 +211,10 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Drag objects to another page** (0.3.91): the page most of the object is over takes it, as in
+    Publisher. The pages scroll while it is held at the edge of the view, a page in the page list
+    takes it too, Ctrl leaves the original and takes a copy, and one Undo puts it back. Let go
+    where there is no page, it goes back where it was.
   * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
     in black and white, sepia, one of the publication's scheme colours or any other colour, as
     Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes

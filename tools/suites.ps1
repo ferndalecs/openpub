@@ -71,6 +71,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'realtext', 150),
   @('samples\Worksheet_8.pub', 'realobj', 150),
   @('samples\Worksheet_8.pub', 'realui', 150),
+  @('samples\Worksheet_8.pub', 'realpages', 150),
   @('samples\probe\probe-frames.pub', 'framestest2', 60),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),

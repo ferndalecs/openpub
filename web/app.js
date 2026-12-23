@@ -312,8 +312,12 @@
     setCurrent(i, true);
   }
 
+  let droppedAt = null; // where the view was when something was dropped on another page
   function onScroll() {
     if (!doc) return;
+    // (the last of the scrolling of that drag, told only now: the page it went to stays current)
+    if (droppedAt != null && view.scrollTop === droppedAt) return;
+    droppedAt = null;
     const vr = view.getBoundingClientRect();
     const mid = vr.top + vr.height * 0.35;
     let best = current, bd = Infinity;
@@ -722,6 +726,8 @@
   }
 
   function snapshot(page) {
+    // (two pages at once: something went from one to the other)
+    if (Array.isArray(page)) return Object.assign(snapshot(page[0]), { more: snapshot(page[1]) });
     // (with every page go the publication's text styles: changing a style changes pages and style)
     return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), masters: JSON.stringify(doc.masters || []), layout: JSON.stringify(doc.layout || null), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0, schemes: JSON.stringify([doc.scheme || null, doc.font_scheme || null]) } : { page, json: JSON.stringify(doc.pages[page]) };
   }
@@ -745,7 +751,7 @@
     commitEdit();
     const e = from.pop();
     if (!e) { if (here) resumeEdit(here); return; }
-    const now = snapshot(e.all ? null : e.page);
+    const now = snapshot(e.all ? null : e.more ? [e.page, e.more.page] : e.page);
     if (here && !e.all && here.page === e.page) now.edit = here;
     to.push(now);
     // (what was selected stays selected, if it is still there: its tab doesn't go from the ribbon)
@@ -774,8 +780,14 @@
       relayout(true);
     } else {
       doc.pages[e.page] = JSON.parse(e.json);
-      rerender(e.page);
-      goToIfHidden(e.page);
+      if (e.more) doc.pages[e.more.page] = JSON.parse(e.more.json);
+      // (what was selected may be on the other page now: that is the page to show)
+      if (e.more && kept) {
+        const on = [e.page, e.more.page].find((p) => kept.seqs.every((q) => doc.pages[p].shapes.some((s) => s.seq === q)));
+        if (on != null) kept.page = on;
+      }
+      for (const p of e.more ? [e.page, e.more.page] : [e.page]) rerender(p);
+      goToIfHidden(e.more && kept ? kept.page : e.page);
     }
     hideSel();
     const again = kept && kept.seqs[0] != null && doc.pages[kept.page] ? doc.pages[kept.page].shapes.filter((s) => kept.seqs.includes(s.seq) && inMode(s)) : [];
@@ -1653,6 +1665,161 @@
     capture(e);
   }
 
+  // ---- dragging objects, also onto another page (0.3.91) -------------------------------------
+  // As in Publisher an object can be dragged from any page to any other: the page most of it is
+  // over takes it. The view scrolls while the pointer is held at its edge, and a page of the page
+  // list takes an object too (at the same place on that page). Nothing can be dropped where no
+  // page is: it would be out of sight, so it goes back where it was.
+  const DRAG_EDGE = 24; // px from the edge of the view where it starts to scroll
+  /** The page of the page list under the pointer (or null). */
+  function thumbAt(e) {
+    const r = thumbsEl.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) return null;
+    for (const t of thumbs) {
+      const b = t.el.getBoundingClientRect();
+      if (e.clientX >= b.left && e.clientX < b.right && e.clientY >= b.top && e.clientY < b.bottom) return t;
+    }
+    return null;
+  }
+  /** How far page `i` is from the page the drag began on, in points. */
+  function pageOffset(d, i) {
+    const a = sheets[d.page].el.getBoundingClientRect(), b = sheets[i].el.getBoundingClientRect();
+    return { x: (b.left - a.left) / k(), y: (b.top - a.top) / k() };
+  }
+  /** The page most of a box is over (`u`: in points, on the page the drag began on), or null. */
+  function pageUnder(d, u) {
+    let best = null, most = 0;
+    const w = Math.max(u.w, 1), h = Math.max(u.h, 1); // (a line has no height or width)
+    const over = (i) => {
+      const o = pageOffset(d, i);
+      return Math.max(0, Math.min(u.x + w, o.x + doc.width) - Math.max(u.x, o.x)) * Math.max(0, Math.min(u.y + h, o.y + doc.height) - Math.max(u.y, o.y));
+    };
+    // (the page it is on first, so that it stays there when the two are even; a master-page item
+    // is on every page already)
+    for (const i of masterMode ? [d.page] : [d.page, ...sheets.keys()]) {
+      if (!sheets[i]) continue;
+      const a = over(i);
+      if (a > most + 0.01) { most = a; best = i; }
+    }
+    return best;
+  }
+  /** Takes what is dragged out of its page, which would cut it off at the edge, and lays it over
+   * all of them (`on` false: puts it back). */
+  function liftDragged(d, on) {
+    if (on === !!d.lifted) return;
+    if (!on) {
+      for (const [el, parent, next] of d.lifted.from.reverse()) parent.insertBefore(el, next);
+      d.lifted.layer.remove();
+      d.lifted = null;
+      return;
+    }
+    const wrap = sheets[d.page].clip.querySelector('.op-page-wrap'), pg = wrap && wrap.querySelector('.op-page');
+    if (!pg) return;
+    const layer = wrap.cloneNode(false), inner = pg.cloneNode(false), from = [];
+    layer.classList.add('dragged');
+    layer.appendChild(inner);
+    for (const el of d.els) if (el) { from.push([el, el.parentNode, el.nextSibling]); inner.appendChild(el); }
+    sheets[d.page].el.appendChild(layer);
+    d.lifted = { layer, from };
+  }
+  function markDropPage(i) {
+    for (const t of thumbs) t.el.classList.toggle('dropin', t.index === i);
+  }
+  /** What is dragged follows the pointer (`e`: where it is, and Ctrl and Alt). */
+  function dragObjects(d, e) {
+    if (!sel || !sheets[d.page]) return;
+    if (!d.scroll0) d.scroll0 = [view.scrollLeft, view.scrollTop];
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
+    if (lockedSel(d.told)) { d.told = true; return; }
+    d.moved = true;
+    d.last = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
+    document.body.classList.toggle('copying', e.ctrlKey || e.metaKey);
+    if (!d.u0) { d.u0 = union(sel.shapes.map(aabb)); d.targets = new Map(); }
+    const u = d.u0, thumb = masterMode ? null : thumbAt(e);
+    // (what was scrolled meanwhile counts as well)
+    let mx = (e.clientX - d.x0 + view.scrollLeft - d.scroll0[0]) / k(), my = (e.clientY - d.y0 + view.scrollTop - d.scroll0[1]) / k(), gx = null, gy = null;
+    d.to = thumb ? thumb.index : pageUnder(d, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
+    const o = d.to == null ? null : pageOffset(d, d.to);
+    if (!thumb && o && !e.altKey) {
+      if (!d.targets.has(d.to)) d.targets.set(d.to, snapTargets(d.to, sel.shapes));
+      const t = d.targets.get(d.to), tol = snapTol(), x = u.x + mx - o.x, y = u.y + my - o.y;
+      const sx = snap1([x, x + u.w / 2, x + u.w], t.xs, tol), sy = snap1([y, y + u.h / 2, y + u.h], t.ys, tol);
+      if (sx) { mx += sx.d; gx = sx.at; }
+      if (sy) { my += sy.d; gy = sy.at; }
+    }
+    clearGuides();
+    if (o && !thumb) showGuides(sheets[d.to].el, gx, gy);
+    d.dx = mx;
+    d.dy = my;
+    // where it lands on that page, from where it was on its own (in the page list: the same place)
+    d.on = !o ? null : thumb ? [0, 0] : [mx - o.x, my - o.y];
+    liftDragged(d, d.to !== d.page);
+    markDropPage(thumb ? thumb.index : -1);
+    for (const el of d.els) if (el) el.style.translate = `${mx}pt ${my}pt`;
+    for (const b of selBoxes) b.style.translate = `${mx * k()}px ${my * k()}px`;
+    updateSelInfo(d.to == null ? 'Not on a page' : d.to !== d.page ? 'To page ' + (d.to + 1) : '');
+    if (!d.scrolling) { d.scrolling = true; d.tick = performance.now(); requestAnimationFrame(() => scrollForDrag(d)); }
+  }
+  /** Scrolls the pages while something is held at the edge of the view (or beyond it). */
+  function scrollForDrag(d) {
+    if (drag !== d) return;
+    const r = view.getBoundingClientRect(), e = d.last, now = performance.now(), dt = Math.min(0.05, (now - d.tick) / 1000);
+    d.tick = now;
+    const past = (p, lo, hi) => (p < lo + DRAG_EDGE ? p - lo - DRAG_EDGE : p > hi - DRAG_EDGE ? p - hi + DRAG_EDGE : 0);
+    const x = past(e.clientX, r.left, r.left + view.clientWidth), y = past(e.clientY, r.top, r.top + view.clientHeight);
+    // (picked up close to the edge: nothing scrolls until the pointer has been away from it)
+    if (!x && !y) d.free = true;
+    const go = (v) => Math.sign(v) * Math.min(1500, 160 + Math.abs(v) * 18) * dt;
+    if (!thumbAt(e) && (d.free || Math.max(Math.abs(x), Math.abs(y)) > DRAG_EDGE)) {
+      const left = view.scrollLeft, top = view.scrollTop;
+      d.rest = [(d.rest ? d.rest[0] : 0) + (x ? go(x) : 0), (d.rest ? d.rest[1] : 0) + (y ? go(y) : 0)];
+      const whole = d.rest.map(Math.trunc);
+      d.rest = d.rest.map((v, i) => v - whole[i]);
+      if (whole[0]) view.scrollLeft += whole[0];
+      if (whole[1]) view.scrollTop += whole[1];
+      if (view.scrollLeft !== left || view.scrollTop !== top) dragObjects(d, d.last);
+    }
+    requestAnimationFrame(() => scrollForDrag(d));
+  }
+  // (the wheel turned in the middle of a drag: what is dragged stays under the pointer)
+  view.addEventListener('scroll', () => { if (drag && drag.kind === 'move' && drag.moved && drag.last) dragObjects(drag, drag.last); }, { passive: true });
+  /** Puts the selected objects (or copies of them) on another page, `on` points away from where
+   * they are on their own. One step to undo. */
+  function carryToPage(to, on, copy) {
+    commitEdit();
+    const from = sel.page, origs = selOrdered();
+    pushUndo(copy ? to : [from, to]);
+    let list = origs;
+    if (copy) {
+      list = origs.map((s) => { const c = clone(s); reseq(c); return c; });
+      unlinkCopies(origs, list, from);
+    } else {
+      for (const s of origs) fixWraps(from, s, 0, 0, true);
+      doc.pages[from].shapes = doc.pages[from].shapes.filter((s) => !origs.includes(s));
+    }
+    const apart = (s) => { // (what the text went round stays on the old page)
+      if (s.text) { delete s.text.wrap; delete s.text.wrap_seq; }
+      (s.children || []).forEach(apart);
+    };
+    for (const s of list) { apart(s); shift(s, on[0], on[1]); }
+    insertShapes(to, list);
+    sel = { page: to, shape: list[list.length - 1], shapes: list };
+    textSel = null;
+    cellSel = null;
+    cropMode = false;
+    // (linked boxes: their text may run on differently on the other pages as well)
+    const redraw = new Set([from, to]);
+    const linked = (s) => { for (const f of chainOf(s) || []) redraw.add(f.page); (s.children || []).forEach(linked); };
+    list.forEach(linked);
+    for (const p of redraw) rerender(p);
+    setCurrent(to, true);
+    goToIfHidden(to);
+    droppedAt = view.scrollTop;
+    showSel();
+    updateButtons();
+    announce((copy ? 'Copied to page ' : 'Moved to page ') + (to + 1));
+  }
+
   pagesEl.addEventListener('pointermove', (e) => {
     rulerPtr = { x: e.clientX, y: e.clientY };
     drawRulers();
@@ -1660,24 +1827,7 @@
     if (!d) { hover(e); return; }
     const dx = (e.clientX - d.x0) / k(), dy = (e.clientY - d.y0) / k();
     if (d.kind === 'move') {
-      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
-      if (lockedSel(d.told)) { d.told = true; return; }
-      d.moved = true;
-      document.body.classList.toggle('copying', e.ctrlKey || e.metaKey);
-      let mx = dx, my = dy, gx = null, gy = null;
-      if (!e.altKey && sel) {
-        if (!d.u0) { d.u0 = union(sel.shapes.map(aabb)); d.targets = snapTargets(d.page, sel.shapes); }
-        const u = d.u0, tol = snapTol();
-        const sx = snap1([u.x + dx, u.x + dx + u.w / 2, u.x + dx + u.w], d.targets.xs, tol);
-        const sy = snap1([u.y + dy, u.y + dy + u.h / 2, u.y + dy + u.h], d.targets.ys, tol);
-        if (sx) { mx += sx.d; gx = sx.at; }
-        if (sy) { my += sy.d; gy = sy.at; }
-      }
-      if (sheets[d.page]) showGuides(sheets[d.page].el, gx, gy);
-      d.dx = mx;
-      d.dy = my;
-      for (const el of d.els) if (el) el.style.translate = `${mx}pt ${my}pt`;
-      for (const b of selBoxes) b.style.translate = `${mx * k()}px ${my * k()}px`;
+      dragObjects(d, e);
     } else if (d.kind === 'size' || d.kind === 'crop') {
       if (!sel) return;
       const sh = sel.shape, o = d.o, h = d.h, rot = sh.rotation || 0, a = rad(rot);
@@ -1811,6 +1961,8 @@
     drag = null;
     clearGuides();
     document.body.classList.remove('copying');
+    if (d.lifted) d.lifted.layer.remove(); // (its page is drawn again)
+    markDropPage(-1);
     for (const x of [d.box, d.guide]) if (x && x.remove) x.remove();
     if (d.kind === 'draw') cancelTool();
     else if (d.kind !== 'band') { rerender(d.page != null ? d.page : sel ? sel.page : current); showSel(); }
@@ -1823,6 +1975,8 @@
     if (!d) return;
     clearGuides();
     document.body.classList.remove('copying');
+    if (d.lifted) d.lifted.layer.remove(); // (its page is drawn again)
+    markDropPage(-1);
     if (d.kind === 'draw') {
       if (d.box) d.box.remove();
       if (!tool) return;
@@ -1860,15 +2014,22 @@
       if (editCell(page, d.shape, d.click, { clientX: d.x0, clientY: d.y0 })) return;
     }
     if (d.kind === 'move') {
-      if (d.moved && e && e.type === 'pointerup' && (e.ctrlKey || e.metaKey) && !d.nocopy) {
+      const copy = e && e.type === 'pointerup' && (e.ctrlKey || e.metaKey) && !d.nocopy;
+      if (d.moved && !d.on) {
+        rerender(page);
+        showNotes(['That was not on a page, so it is back where it was. Let go of it over a page.'], 6000);
+      } else if (d.moved && d.to !== page) {
+        if (copy) rerender(page);
+        carryToPage(d.to, d.on, copy);
+      } else if (d.moved && copy) {
         // Ctrl held when the button comes up: a copy goes there, as in Publisher
         rerender(page);
-        duplicate([d.dx, d.dy]);
+        duplicate(d.on);
       } else if (d.moved) {
         pushUndo(page);
         for (const sh of sel.shapes) {
-          shift(sh, d.dx, d.dy);
-          fixWraps(page, sh, d.dx, d.dy, false);
+          shift(sh, d.on[0], d.on[1]);
+          fixWraps(page, sh, d.on[0], d.on[1], false);
         }
         rerender(page);
       } else if (d.ask) { if (sel.shapes.length > 1) select(page, d.shape); pickPicture(page, d.ask); }
@@ -4940,7 +5101,7 @@
   const fitSig = (sh) => sh.text.fit + '|' + Math.round(sh.w * 100) + '|' + (sh.text.fit === 'grow' ? '' : Math.round(sh.h * 100)) + '|' + JSON.stringify([sh.text.paras, sh.text.margins, sh.text.columns, sh.text.column_gap, sh.text.rotate]);
   function noteFits(page) {
     fitWas = new Map();
-    for (const p of page == null ? doc.pages : [doc.pages[page]]) for (const sh of p.shapes) if (sh.text && sh.text.fit) fitWas.set(sh.seq, fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
+    for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of p.shapes) if (sh.text && sh.text.fit) fitWas.set(sh.seq, fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
   }
   function keepFits(i) {
     if (!fitWas || fitting || editing || masterMode) return;

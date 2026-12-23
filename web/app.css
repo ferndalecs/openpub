@@ -430,6 +430,11 @@ body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vru
 .thumb.current .frame { box-shadow: 0 0 0 2px var(--accent), 0 1px 3px rgba(0,0,0,.25); }
 .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .thumb.dragging { opacity: .45; }
+#thumbs .thumb.dropin { background: var(--accent-soft); }
+#thumbs .thumb.dropin .frame { box-shadow: 0 0 0 3px var(--accent); }
+/* objects on their way to another page: over all of them, not cut off at the edge of their own */
+.sheet .op-page-wrap.dragged { overflow: visible !important; z-index: 4; pointer-events: none; }
+.sheet .op-page-wrap.dragged > .op-page { overflow: visible; background: none !important; }
 #thumbs .dropline { position: absolute; left: 14px; right: 14px; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 
 /* ---- pages and selection -------------------------------------------------------------------- */
