@@ -116,6 +116,7 @@
       return;
     }
     markOverflow(s, wrap);
+    openHollow(wrap);
     drawGuides(s);
     // page items fade out while the master page is edited
     const pg = wrap.querySelector('.op-page');
@@ -1143,6 +1144,49 @@
   /** Master-page items can only be picked in master-page mode, page items only outside it. */
   const inMode = (s) => !!s.from_master === masterMode && !s.hidden;
 
+  /** A shape with nothing in it: only an outline. */
+  function isHollow(s) {
+    if (!s || s.kind !== 'shape' || s.wordart || s.image != null || (s.fill && s.fill.opacity !== 0)) return false;
+    return !(s.text && s.text.paras.some((p) => p.runs.some((r) => r.object || r.field || (r.text || '').trim())));
+  }
+  /** Clicks inside an outline go to what is under it, as in Publisher (0.3.82): a border round the
+   * page would otherwise take every click on the page. Only a strip along its line takes them. */
+  function openHollow(wrap) {
+    const NS = 'http://www.w3.org/2000/svg';
+    for (const el of wrap.querySelectorAll('.op-shape')) {
+      const s = el.opShape;
+      if (!isHollow(s)) continue;
+      const W = Math.max(s.w, 1), H = Math.max(s.h, 1), svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('class', 'op-hit');
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      const drawn = s.border_art ? [] : [...el.querySelectorAll(':scope > .op-svg path, :scope > .op-svg rect, :scope > .op-svg ellipse')].filter((p) => !p.closest('defs, clipPath, mask, pattern'));
+      if (!drawn.length) { const r = document.createElementNS(NS, 'rect'); r.setAttribute('width', W); r.setAttribute('height', H); drawn.push(r); }
+      else if (s.flip_h || s.flip_v) svg.style.transform = `scale(${s.flip_h ? -1 : 1}, ${s.flip_v ? -1 : 1})`;
+      const wide = s.border_art ? 2 * (s.border_art.width || 12) * k() : s.line ? s.line.width * k() : 0;
+      for (const p of drawn) {
+        const c = p.cloneNode(false);
+        for (const at of ['style', 'filter', 'mask', 'clip-path', 'stroke-dasharray', 'marker-start', 'marker-end']) c.removeAttribute(at);
+        for (const [at, v] of [['fill', 'none'], ['stroke', 'transparent'], ['stroke-width', Math.max(10, wide + 4)], ['vector-effect', 'non-scaling-stroke']]) c.setAttribute(at, v);
+        svg.appendChild(c);
+      }
+      el.appendChild(svg);
+      el.classList.add('op-hollow');
+    }
+  }
+  /** What was clicked. A click inside an outline with nothing under it still finds the outline
+   * (to move it, or to type in it) - but not a border round most of the page. */
+  function clicked(e, sheetEl) {
+    const t = e.target;
+    if (topShape(t, sheetEl) || !t.closest || t.closest('.selbox, .guideline')) return t;
+    const all = [...sheetEl.querySelectorAll('.op-hollow')].reverse();
+    for (const el of all) {
+      const s = el.opShape, r = el.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom || s.w * s.h > doc.width * doc.height * 0.6 || !topShape(el, sheetEl)) continue;
+      return el.querySelector('.op-flow') || el;
+    }
+    return t;
+  }
+
   /** The top-level shape of a page under a DOM node (null if it can't be picked now). */
   function topShape(node, sheetEl) {
     let top = null;
@@ -1483,7 +1527,7 @@
       return;
     }
     if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
-    const shape = topShape(e.target, sheetEl);
+    const target = clicked(e, sheetEl), shape = topShape(target, sheetEl);
     if (current !== page) setCurrent(page, true);
     const ctrl = e.ctrlKey || e.metaKey, add = e.shiftKey || ctrl;
     if (ctrl && !e.shiftKey && shape && shape.link) { e.preventDefault(); send({ cmd: 'openLink', url: shape.link }); return; }
@@ -1505,7 +1549,7 @@
     } else if (sel && sel.page === page && sel.shapes.includes(shape)) {
       // a click (not a drag) on a text box that is already selected types in it, where clicked
       if (typesOnClick(page, shape)) {
-        const f = e.target.closest('.op-flow');
+        const f = target.closest('.op-flow');
         typeAt = { at: f ? flowsOf(page, shape).indexOf(f) : -1 };
       }
       if (editing) commitEdit();
@@ -1817,7 +1861,7 @@
     let cur = '';
     let outline = null;
     if (live && !tool) {
-      const page = live.opSheet.index, shape = topShape(e.target, live);
+      const page = live.opSheet.index, shape = topShape(clicked(e, live), live);
       if (shape && !(sel && sel.page === page && sel.shapes.includes(shape)) && !(editing && editing.shape === shape)) outline = shape;
       const tsh = selTable();
       if (shape && shape === tsh && sel.page === page) {
@@ -1841,13 +1885,13 @@
     if (!doc || busy) return;
     const sheetEl = e.target.closest('.sheet');
     if (!sheetEl || !sheetEl.opSheet) return;
-    const shape = topShape(e.target, sheetEl);
+    const target = clicked(e, sheetEl), shape = topShape(target, sheetEl);
     if (!shape) return;
     const page = sheetEl.opSheet.index;
     if (cropMode) { setCropMode(false); return; }
     if (shape.wordart) { editWordArt(page, shape); return; }
-    const td = e.target.closest('td');
-    const flow = e.target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
+    const td = target.closest('td');
+    const flow = target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
     // already typing in this text: the second click put the cursor there, or the browser has just
     // selected the word that was double-clicked (as in Word). Starting again would finish the
     // typing, redraw the page and leave the cursor in text that is no longer on it.
@@ -5009,7 +5053,7 @@
     cancelTool();
     closeMenus();
     const page = sheetEl.opSheet.index;
-    const shape = topShape(t, sheetEl);
+    const shape = topShape(clicked(e, sheetEl), sheetEl);
     if (current !== page) setCurrent(page, true);
     if (shape && !(sel && sel.page === page && sel.shapes.includes(shape))) select(page, shape);
     if (!shape) select(page, null);
@@ -6163,7 +6207,7 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
@@ -7075,6 +7119,115 @@
     if (!line) s.fill = { color: '#ffffff', opacity: 1 };
     addShape(s, false);
   }
+  // ---- ready-made parts (parts.js) ----------------------------------------------------------------
+
+  /** The choices in the menus, kept until OpenPub is closed. */
+  const partOpts = { color: 0, month: null, year: null, sunday: false, cy: false };
+  const partDate = () => { const t = new Date(); return { month: partOpts.month == null ? t.getMonth() : partOpts.month, year: partOpts.year == null ? t.getFullYear() : partOpts.year }; };
+  /** Puts a ready-made part on the page: one group (or one shape), where the user is looking. */
+  function insertPart(id) {
+    if (!doc) return null;
+    commitEdit();
+    const L = layoutOf(current);
+    const made = OpenPubParts.build(id, { W: doc.width, H: doc.height, left: L.left, top: L.top, right: L.right, bottom: L.bottom }, Object.assign({}, partOpts, partDate()));
+    if (!made) return null;
+    for (const s of made.shapes) s.seq = nextSeq++;
+    const u = union(made.shapes.map(aabb));
+    const part = made.shapes.length === 1 ? made.shapes[0] : { kind: 'group', shape_type: 0, x: u.x, y: u.y, w: u.w, h: u.h, children: made.shapes };
+    if (made.wrap) part.wrap = made.wrap; else delete part.wrap; // (text makes way for it, as in Publisher)
+    if (!made.page) {
+      const p = visibleSpot(u.w, u.h), room = doc.width - L.left - L.right;
+      // (a wide one goes between the margins; a tall one not over the foot of the page)
+      if (u.w > room * 0.95) p.x = L.left + (room - u.w) / 2;
+      if (made.foot) p.y = doc.height; // (its place is worked out below)
+      p.y = Math.max(Math.min(L.top, doc.height - u.h), Math.min(p.y, doc.height - L.bottom - u.h));
+      shift(part, p.x - u.x, p.y - u.y);
+    }
+    addShape(part, false);
+    const fonts = new Set(), page = current;
+    for (const s of leaves([part])) for (const o of owners(s)) for (const pa of o.paras) for (const r of pa.runs) fonts.add(r.font);
+    meetFonts([...fonts]).then((met) => { if (met && doc.pages[page] && !editing) rerender(page); });
+    return part;
+  }
+  /** Fills the menu under one of the four buttons: the colours, a calendar's month, and a
+   * picture of each part in those colours. */
+  function fillParts(kind) {
+    const pop = $('partpop'), P = OpenPubParts, M = P.MENUS[kind], when = partDate(), T = partOpts.cy ? P.CY : P.EN;
+    pop.textContent = '';
+    pop.dataset.kind = kind;
+    pop.setAttribute('aria-label', M.title);
+    const again = (focus) => { const y = pop.scrollTop; fillParts(kind); pop.scrollTop = y; const f = focus && pop.querySelector(focus); if (f) f.focus({ preventScroll: true }); };
+    const colors = mk('div', 'partcolors');
+    colors.setAttribute('role', 'radiogroup');
+    colors.setAttribute('aria-label', 'Colour');
+    P.COLORS.forEach((c, i) => {
+      const b = mk('button', '');
+      b.title = c.name;
+      b.dataset.color = i;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-label', c.name);
+      b.setAttribute('aria-checked', String(i === partOpts.color));
+      b.style.background = `linear-gradient(135deg, ${c.d} 50%, ${c.m} 50%)`;
+      b.addEventListener('click', (e) => { e.stopPropagation(); partOpts.color = i; again(`[data-color="${i}"]`); });
+      colors.appendChild(b);
+    });
+    pop.appendChild(colors);
+    if (M.dates) {
+      const row = mk('div', 'partwhen');
+      const list = (id, label, items, value, set) => {
+        const l = mk('label', '', label + ' '), s = mk('select', '');
+        s.id = id;
+        items.forEach((t, i) => { const o = mk('option', '', t); o.value = String(i); s.appendChild(o); });
+        s.value = String(value);
+        s.addEventListener('change', () => { set(+s.value); again('#' + id); });
+        l.appendChild(s);
+        row.appendChild(l);
+      };
+      list('calmonth', 'Month', T.months, when.month, (v) => { partOpts.month = v; });
+      const l = mk('label', '', 'Year '), y = mk('input', '');
+      Object.assign(y, { id: 'calyear', type: 'number', min: '1900', max: '2200', value: String(when.year) });
+      y.addEventListener('change', () => { const v = Math.round(+y.value); partOpts.year = v >= 1900 && v <= 2200 ? v : when.year; again('#calyear'); });
+      y.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); y.dispatchEvent(new Event('change')); } });
+      l.appendChild(y);
+      row.appendChild(l);
+      list('calstart', 'Week starts', ['Monday', 'Sunday'], partOpts.sunday ? 1 : 0, (v) => { partOpts.sunday = v === 1; });
+      list('callang', 'In', ['English', 'Welsh'], partOpts.cy ? 1 : 0, (v) => { partOpts.cy = v === 1; });
+      pop.appendChild(row);
+    }
+    for (const [title, parts] of M.groups) {
+      pop.appendChild(mk('h3', '', title));
+      const cells = mk('div', 'partcells');
+      for (const part of parts) {
+        const b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.part = part.id;
+        b.title = 'Put this on the page: ' + part.name;
+        b.append(pic, mk('span', '', part.name));
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); insertPart(part.id); });
+        cells.appendChild(b);
+        try { partPicture(pic, part, kind, Object.assign({}, partOpts, when)); } catch (e) { /* (its name alone) */ }
+      }
+      pop.appendChild(cells);
+    }
+  }
+  /** A small picture of a part, as it would come on an A4 page. */
+  function partPicture(pic, part, kind, opts) {
+    // (bars and headings as on a narrow page, or they would be too thin to make out)
+    const side = kind === 'page' || (kind === 'border' && part.on !== 'page') ? 150 : 36, W = 595, H = 842;
+    const { shapes, page } = OpenPubParts.build(part.id, { W, H, left: side, right: side, top: 36, bottom: 36 }, opts);
+    shapes.forEach((s, i) => { s.seq = 1000000 + i; });
+    const u = page ? { x: 0, y: 0, w: W, h: H } : union(shapes.map(aabb)), pad = page ? 0 : 3;
+    for (const s of shapes) shift(s, pad - u.x, pad - u.y);
+    const w = u.w + 2 * pad, h = u.h + 2 * pad, z = Math.min(112 / w, 78 / h);
+    // (hairlines would vanish at this size)
+    for (const s of shapes) if (s.table) for (const c of s.table.cells) for (const b of c.borders) if (b) b.width = Math.max(b.width, 0.6 / z);
+    const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes }], images: [], fonts: (doc && doc.fonts) || {}, default_tab: 36 }, 0, { scale: z / PX, imageUrl });
+    wrap.setAttribute('aria-hidden', 'true');
+    if (!page) for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
+    pic.classList.toggle('sheet1', page);
+    pic.appendChild(wrap);
+    wrap.opFinish();
+  }
+
   function insertPicture() {
     replaceTarget = null;
     if (!quiet) send({ cmd: 'addPicture' });
@@ -8039,11 +8192,16 @@
       for (const s of list) {
         for (const p of (s.text && s.text.paras) || []) {
           const t = p.runs.map((r) => r.text || '').join('').trim();
-          if (t.length >= 4 && !OpenPubDesigns.fixed.has(t)) placeholderTexts.add(t);
+          if (t.length >= 4 && !OpenPubDesigns.fixed.has(t) && !OpenPubParts.fixed.has(t)) placeholderTexts.add(t);
         }
         if (s.children) walk(s.children);
       }
     };
+    // (the ready-made parts' words too, but a calendar's months and days are its own)
+    OpenPubParts.each((p, m) => {
+      if (m.dates) return;
+      for (const s of OpenPubParts.build(p.id, { W: 595, H: 842, left: 36, top: 36, right: 36, bottom: 36 }, { color: 0 }).shapes) walk([s]);
+    });
     for (const id of Object.keys(TEMPLATES)) {
       try { for (const pg of templatePages(id, TEMPLATES[id].w, TEMPLATES[id].h)) walk(pg); } catch (e) { /* (a design that can't be laid out adds nothing) */ }
     }
@@ -9301,6 +9459,10 @@
   for (const b of document.querySelectorAll('#pnpop [data-pf]')) b.addEventListener('click', (e) => { e.stopPropagation(); setNumberStyle({ format: b.dataset.pf }); fillPageNumbers(); });
   onChange('pnstart', (v) => { if (!setNumberStyle({ start: parseFloat(v) })) fillPageNumbers(); });
   $('dtbtn').addEventListener('click', fillDates, true);
+  for (const [id, kind] of [['partsbtn', 'page'], ['calbtn', 'calendar'], ['borderbtn', 'border'], ['advbtn', 'advert']]) {
+    // (the one menu opens under whichever button was clicked)
+    $(id).addEventListener('click', () => { if ($('partpop').hidden || $('partpop').dataset.kind !== kind) fillParts(kind); }, true);
+  }
   onChange('dtauto', () => { dateUpdates = $('dtauto').checked; });
   on('mdate', () => insertDate(DATE_FORMATS[0], true));
   on('pnoff', () => { closeMenus(); setPageNumber(null); });
@@ -9571,7 +9733,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -9850,7 +10012,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, insertFile, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

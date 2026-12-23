@@ -194,6 +194,20 @@ kbd { font: inherit; color: var(--muted); }
 
 /* ---- shapes gallery --------------------------------------------------------------------------- */
 #bar .pop.gallery { width: 318px; max-height: 70vh; overflow-y: auto; padding: 8px; display: block; }
+/* the ready-made parts: colours, a calendar's month, and pictures of the parts */
+#bar .pop.parts { width: 416px; max-width: calc(100vw - 16px); max-height: 74vh; overflow-y: auto; padding: 8px 10px 10px; }
+.pop.parts h3 { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 8px 2px 4px; }
+.partcolors { display: flex; gap: 5px; padding: 2px; }
+#bar .pop.parts .partcolors button { width: 24px; height: 24px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.3); }
+#bar .pop.parts .partcolors button[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.partwhen { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 6px 16px; margin: 9px 2px 2px; }
+.partwhen label { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
+#bar .partwhen select, #bar .partwhen input { width: 104px; height: 26px; }
+.partcells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+#bar .pop.parts button.part { height: auto; min-width: 0; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; padding: 6px 3px 4px; border: 1px solid transparent; font-size: 12px; white-space: nowrap; }
+#bar .pop.parts button.part:hover, #bar .pop.parts button.part:focus-visible { background: var(--accent-soft); border-color: var(--accent); }
+.partpic { position: relative; display: flex; align-items: center; justify-content: center; min-height: 32px; pointer-events: none; }
+.partpic.sheet1 .op-page { box-shadow: 0 0 0 1px #c9c4ba; }
 .pop.gallery h3 { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 6px 2px 4px; text-transform: none; }
 .pop.gallery h3:first-child { margin-top: 0; }
 .pop.gallery .cells { display: grid; grid-template-columns: repeat(8, 34px); gap: 3px; }
@@ -389,6 +403,11 @@ body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vru
 /* (while typing, the lines a box can't show aren't cut off: render.js cutLines) */
 .sheet .op-text.editing > .op-flow.op-cut { height: auto; overflow: visible; }
 
+/* an outline with nothing in it lets clicks through, but for a strip along its line (app.js openHollow) */
+.sheet .op-hollow { pointer-events: none; }
+.sheet .op-hollow > .op-hit { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.sheet .op-hollow > .op-hit > * { pointer-events: stroke; }
+.sheet .op-hollow .op-flow[contenteditable="true"] { pointer-events: auto; }
 .selbox { position: absolute; border: 1.5px solid var(--sel); pointer-events: none; z-index: 5; }
 .selbox.editing { border-style: dashed; }
 /* a locked object: no handles to drag, and a padlock */

@@ -13,7 +13,7 @@
     const INK = '#23211d', GREY = '#6d685f';
     const run = (t, o) => ({ text: t, font: o.font || 'Calibri', size: o.size || 12, color: o.color || INK, ...(o.bold ? { bold: true } : {}), ...(o.italic ? { italic: true } : {}), ...(o.lang ? { lang: o.lang } : {}) });
     // a paragraph: words (or a list of [words, look] pieces) and its look
-    const para = (t, o) => ({ ...PARA, align: o.align || 'left', after: o.after == null ? 0 : o.after, spacing: o.spacing || 1.1, ...(o.bullet ? { bullet: { text: '•' }, left: 16, first: -16 } : {}), ...(o.tabs ? { tabs: o.tabs } : {}), runs: (Array.isArray(t) ? t : [[t, {}]]).map(([x, st]) => run(x, { ...o, ...st })) });
+    const para = (t, o) => ({ ...PARA, align: o.align || 'left', after: o.after == null ? 0 : o.after, spacing: o.spacing || 1.1, ...(o.bullet ? { bullet: { text: '•' }, left: 16, first: -16 } : {}), ...(o.tabs ? { tabs: o.tabs.map((t) => ({ ...t })) } : {}), runs: (Array.isArray(t) ? t : [[t, {}]]).map(([x, st]) => run(x, { ...o, ...st })) });
     const body = (lines, o) => ({ margins: o.margins || [4, 4, 4, 4], valign: o.valign || 'top', columns: 1, column_gap: 0, story: 0, paras: (Array.isArray(lines) ? lines : [lines]).map((l) => (Array.isArray(l) ? para(l[0], { ...o, ...l[1] }) : para(l, o))) });
     const text = (x, y, w, h, lines, o) => ({ seq: seq++, kind: 'text', shape_type: 202, x, y, w, h, wrap: 'none', text: body(lines, o || {}) });
     const fillOf = (f) => (typeof f === 'string' ? { color: f, opacity: 1 } : f);
@@ -305,6 +305,7 @@
   window.OpenPubDesigns = {
     LIST, POSTER, SCHOOL, CUT,
     pages: (id, w, h) => LIST[id].pages(kit(w, h)),
+    kit, // (the builders: parts.js makes its page parts with them too)
     /** Words that belong to a design: not taken for placeholder text. */
     fixed: new Set(Object.values(LIST).flatMap((t) => t.fixed || [])),
   };

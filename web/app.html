@@ -50,6 +50,8 @@
     <symbol id="i-crop" viewBox="0 0 16 16"><path d="M4 1v11h11M1 4h11v11"/></symbol>
     <symbol id="i-nocrop" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="1" stroke-dasharray="2 1.6"/><path d="M5 5l6 6M11 5l-6 6"/></symbol>
     <symbol id="i-pic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><circle cx="5.5" cy="6" r="1.3"/><path d="M2 12l4-4 3 3 2-2 3.5 3.5"/></symbol>
+    <symbol id="i-parts" viewBox="0 0 16 16"><path d="M2 2.5h12v3H2zM2 8h5v5.5H2zM9.5 8.5H14M9.5 11H14M9.5 13.5H14"/></symbol>
+    <symbol id="i-burst" viewBox="0 0 16 16"><path d="M8 1.5l1.6 2.6 2.9-1-.4 3 2.7 1.4-2.4 1.9 1 2.9-3-.2L8 14.5l-1.7-2.4-3 .2 1-2.9L1.9 7.5l2.7-1.4-.4-3 2.9 1z"/></symbol>
     <symbol id="i-doc" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M5.5 7.5h5M5.5 9.75h5M5.5 12h3"/></symbol>
     <symbol id="i-text" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="1"/><path d="M5 5h6M8 5v6.5"/></symbol>
     <symbol id="i-table" viewBox="0 0 16 16"><rect x="1.5" y="2" width="13" height="12" rx="1"/><path d="M1.5 6h13M1.5 10h13M6 2v12M10 2v12"/></symbol>
@@ -325,6 +327,21 @@
           </div>
         </div>
         <div class="gl">Illustrations</div>
+      </div>
+      <div class="grp" role="group" aria-label="Ready-made parts">
+        <div class="gb col">
+          <div class="r">
+            <div class="menu"><button id="partsbtn" class="ib" title="Ready-made headings, quotations, sidebars and lists" aria-haspopup="true" aria-expanded="false" aria-controls="partpop"><svg class="i"><use href="#i-parts"/></svg>Page parts ▾</button>
+              <div class="pop parts" id="partpop" hidden role="group" aria-label="Ready-made parts"></div>
+            </div>
+            <div class="menu"><button id="calbtn" class="ib" title="A calendar of any month, or of twelve months" aria-haspopup="true" aria-expanded="false" aria-controls="partpop"><svg class="i"><use href="#i-date"/></svg>Calendar ▾</button></div>
+          </div>
+          <div class="r">
+            <div class="menu"><button id="borderbtn" class="ib" title="Borders round the page, bars and decorations" aria-haspopup="true" aria-expanded="false" aria-controls="partpop"><svg class="i"><use href="#i-border"/></svg>Borders ▾</button></div>
+            <div class="menu"><button id="advbtn" class="ib" title="Starbursts, coupons, tear-off strips and reply slips" aria-haspopup="true" aria-expanded="false" aria-controls="partpop"><svg class="i"><use href="#i-burst"/></svg>Adverts ▾</button></div>
+          </div>
+        </div>
+        <div class="gl">Ready made</div>
       </div>
       <div class="grp" role="group" aria-label="Text">
         <div class="gb">
@@ -1135,6 +1152,7 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Headings, calendars, borders and coupons, ready made</h3><p><b>Insert</b> &gt; <b>Page parts</b>, <b>Calendar</b>, <b>Borders</b> or <b>Adverts</b>: choose a colour, then click a picture to put that part on the page. Click the words to change them. For a calendar, choose the month, the year, the first day of the week, and English or Welsh first; it comes as a table, so you can type in its days.</p></div>
         <div><h3>Use the text of a Word document</h3><p><b>Insert</b> &gt; <b>Word file</b>, then choose the document. The text goes where the cursor is, into the selected text box, or into a new one, with its fonts, colours, headings and lists. If there is more than fits, OpenPub offers to add pages. Pictures don't come with it: copy them in Word and paste them on the page.</p></div>
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
@@ -1268,6 +1286,7 @@
 <script src="render.js"></script>
 <script src="paste.js"></script>
 <script src="designs.js"></script>
+<script src="parts.js"></script>
 <script src="merge.js"></script>
 <script src="wordfile.js"></script>
 <script src="keytips.js"></script>

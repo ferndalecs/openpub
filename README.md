@@ -211,6 +211,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Ready-made parts** (0.3.82), like Publisher's Building Blocks: Insert > *Page parts* (headings,
+    quotations, sidebars, lists), *Calendar*, *Borders* (round the page, bars, accents) and *Adverts*
+    (starbursts, coupons, tear-off strips, reply slips), each shown as a picture, in eight colours.
+    A part is one group of ordinary shapes and text; on a small card or a large poster it is made
+    smaller or bigger. A calendar is a table: any month, or twelve months from a chosen one, the week
+    starting on Monday or Sunday, in English or Welsh (`web/parts.js`).
+  * **Clicks go through an empty outline** (0.3.82), as in Publisher: with a border round the page, what
+    is inside it can still be clicked. The outline itself is picked up by its line.
   * **Text from a Word file** (0.3.81): Insert > *Word file*, as Publisher's Insert File. The text of
     a `.docx` (or a `.txt`) goes where the cursor is, at the end of the selected text box or into
     a new box, as one step for Undo. Kept: fonts, sizes, colours, highlighting, headings, lists
