@@ -716,3 +716,8 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #bookmap .bhalf.blank { forced-color-adjust: none; color: #000; }
   #bar button.tog.on, #bar button[aria-pressed=true], [role=tab][aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+/* the Recolour menu (0.3.90): all of it in sight, four small pictures to a row */
+#recpop .partcells { grid-template-columns: repeat(4, 1fr); }
+#recpop .partpic { height: 58px; }
+#bar #recpop button.part { padding: 3px 2px 2px; gap: 2px; }
+#bar #recpop button.part[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); }

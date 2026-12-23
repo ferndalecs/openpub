@@ -5338,6 +5338,7 @@
         add(ctxItem(y ? 'Next year' : 'Next month', '', () => changeCalendar({ step: 1 })));
         add(ctxItem(y ? 'Another year…' : 'Another month…', '', calAsk));
       }
+      if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { showTab('picture'); setTimeout(() => $('recbtn').click(), 0); }));
       if (pic) add(ctxItem('Caption…', '', () => { showTab('picture'); setTimeout(() => $('capbtn').click(), 0); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
@@ -5481,7 +5482,8 @@
     group('In this publication', docColours());
     group('Recently used', recentColours);
     const more = mk('button', 'more', 'More colours…');
-    more.addEventListener('click', () => {
+    more.addEventListener('click', (e) => {
+      e.stopPropagation(); // a menu the box is in stays open while Windows' picker is up
       hideSwatches();
       input.opNative = true;
       try { input.showPicker(); } catch (_) { input.click(); }
@@ -5497,9 +5499,9 @@
     $('swatchpop').hidden = true;
     swatchFor = null;
   }
-  for (const id of COLOUR_INPUTS) {
-    const input = $(id);
-    if (!input) continue;
+  // A click on a colour box opens OpenPub's own colours, not Windows' picker. The box may be one
+  // that a menu makes as it opens (Picture > Recolour): the menu then stays open behind the colours.
+  function wireColourBox(input) {
     input.addEventListener('click', (e) => {
       if (input.opNative) { input.opNative = false; return; } // "More colours…": Windows' picker
       e.preventDefault();
@@ -5510,6 +5512,7 @@
     });
     input.addEventListener('change', () => addRecentColour(input.value));
   }
+  for (const id of COLOUR_INPUTS) if ($(id)) wireColourBox($(id));
   document.addEventListener('pointerdown', (e) => {
     if ($('swatchpop').hidden || $('swatchpop').contains(e.target)) return;
     if (swatchFor && (e.target === swatchFor || (swatchFor.closest('label') && swatchFor.closest('label').contains(e.target)))) return;
@@ -6881,7 +6884,6 @@
     const picSel = selAnyPicture();
     setv('picbri', picSel ? Math.round(picSel.brightness || 0) : '');
     setv('piccon', picSel ? Math.round(picSel.contrast || 0) : '');
-    tog('picgray', picSel && picSel.gray);
     setv('pictransp', picSel ? Math.round((picSel.transparency || 0) * 100) : '');
     tog('picmark', picSel && picSel.transparency >= 0.5);
     syncTextLang(st, !!editing || !!textSel || (!!sel && targetOwners().length > 0));
@@ -6944,7 +6946,7 @@
     const frame = selFrame(), empty = !!frame && frame.image == null, group = !!sel && sel.shape.kind === 'group';
     $('replacelab').textContent = empty ? 'Add a picture…' : 'Change picture…';
     en(['replacepic', 'capbtn'], !!frame && !busy);
-    en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'picgray', 'picmark', 'picshape', 'picreset'], !!frame && !empty && !busy);
+    en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape', 'picreset'], !!frame && !empty && !busy);
     en(['picfit'], !!frame && !empty && !group && !busy);
     const pic = selPicture();
     const c = pic ? pic.crop || [0, 0, 0, 0] : null;
@@ -7973,6 +7975,66 @@
     none.title = 'Take the caption off; the picture stays';
     none.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); setCaption('none'); });
     pop.appendChild(none);
+  }
+  // ---- recolouring a picture (0.3.90; Publisher's Recolor) -----------------------------------------
+  const SEPIA = '#704214';
+  const RECOLOURS = [['Red', '#b3202c'], ['Orange', '#c8640a'], ['Green', '#2d6b32'], ['Blue', '#1f5f9e'], ['Purple', '#5b3a8c'], ['Pink', '#b8336f']];
+  /** Draws the selected pictures in shades of `c`, in greys ('gray') or in their own colours (null). */
+  function recolourPicture(c) {
+    const hex = isHex(c) ? c.toLowerCase() : null;
+    setPicture({ gray: c === 'gray', recolor: hex ? { color: hex } : null });
+  }
+  /** Fills the Recolour menu: the selected picture itself in each colour. */
+  function fillRecolour() {
+    const pop = $('recpop'), p = selAnyPicture();
+    pop.textContent = '';
+    if (!p) return;
+    const now = p.gray ? 'gray' : p.recolor && isHex(p.recolor.color) ? p.recolor.color.toLowerCase() : 'none';
+    // (as it stands on the page, cropped and all, but upright and without its border)
+    // (points: 84 by 56 px at most)
+    const z = Math.min(63 / Math.max(1, p.w), 42 / Math.max(1, p.h)), w = Math.max(12, p.w * z), h = Math.max(8, p.h * z);
+    const group = (title, list) => {
+      pop.appendChild(mk('h3', '', title));
+      const cells = mk('div', 'partcells');
+      cells.setAttribute('role', 'radiogroup');
+      cells.setAttribute('aria-label', title);
+      for (const [name, key] of list) {
+        const b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.rec = key;
+        b.title = name;
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', String(key === now));
+        b.append(pic, mk('span', '', name));
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); recolourPicture(key === 'none' ? null : key); });
+        cells.appendChild(b);
+        const s = JSON.parse(JSON.stringify(p));
+        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency']) delete s[k];
+        Object.assign(s, { x: 0, y: 0, w, h, seq: 1, rotation: 0, line: null, gray: key === 'gray', recolor: isHex(key) ? { color: key } : undefined });
+        const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
+        wrap.setAttribute('aria-hidden', 'true');
+        for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
+        pic.appendChild(wrap);
+        wrap.opFinish();
+      }
+      pop.appendChild(cells);
+    };
+    group('Recolour', [['No recolour', 'none'], ['Black and white', 'gray'], ['Sepia', SEPIA]]);
+    const colors = doc.scheme && doc.scheme.colors, own = [];
+    if (colors && colors.length >= 8 && colors.every(isHex)) {
+      for (const i of OpenPubSchemes.ACCENTS) { const c = colors[i].toLowerCase(); if (c !== '#ffffff' && c !== '#000000' && !own.some((x) => x[1] === c)) own.push(['Scheme colour ' + i, c]); }
+    }
+    if (own.length) group("This publication's colours", own);
+    group('Shades of', RECOLOURS);
+    const l = mk('label', 'popfield', 'Another colour '), c = mk('input', '');
+    c.type = 'color';
+    c.id = 'reccolor';
+    wireColourBox(c);
+    c.value = isHex(now) ? now : '#1f5f9e';
+    c.title = "Any colour, for example your school's";
+    c.setAttribute('aria-label', 'Another colour for the picture');
+    c.addEventListener('change', () => { closeMenus(); recolourPicture(c.value); });
+    l.appendChild(c);
+    pop.appendChild(l);
   }
   /** Starts typing in a group's caption, with its words selected. */
   function typeCaption(g) {
@@ -10588,7 +10650,7 @@
   on('tblplain', () => setTableStyle({ plain: true }));
   onChange('picbri', (v) => setPicture({ brightness: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
-  on('picgray', () => setPicture({ gray: !$('picgray').classList.contains('on') }));
+  $('recbtn').addEventListener('click', () => { if ($('recpop').hidden) fillRecolour(); }, true);
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
   on('addqr', qrCommand);
   on('objbtn', () => showObjects(!objOpen()));
@@ -10964,7 +11026,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['recbtn', 'recpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -10986,8 +11048,9 @@
   }
   /** Closes the drop-down menus and folded ribbon groups (but not the folded group holding `keep`). */
   function closeMenus(keep) {
-    for (const m of document.querySelectorAll('.pop')) m.hidden = true;
-    for (const b of document.querySelectorAll('[aria-haspopup]:not(.gfold)')) b.setAttribute('aria-expanded', 'false');
+    const inside = keep && keep.closest('.pop'); // a colour box in a menu: that menu stays
+    for (const m of document.querySelectorAll('.pop')) if (m !== inside) m.hidden = true;
+    for (const b of document.querySelectorAll('[aria-haspopup]:not(.gfold)')) if (!inside || !inside.parentElement.contains(b)) b.setAttribute('aria-expanded', 'false');
     closeFolds(keep);
   }
   document.addEventListener('click', (e) => {

@@ -139,7 +139,16 @@ suite([
     await tap('crop'); await drag(handle('e'), by(handle('e'), -40, 0)); p = live(p);
     check('Crop, then a handle dragged in, cuts the picture', p.crop && p.crop[2] > 0.02, p.crop);
     await press('Escape'); check('Esc ends cropping', !S().cropMode); await tap('resetcrop');
-    p = live(p); await tap('picgray'); check('Black and white', !!JSON.stringify(live(p)).match(/gray|grey/i), Object.keys(live(p)));
+    p = live(p); await tap('recbtn'); await wait(150); await click(mid(document.querySelector('#recpop [data-rec="gray"]'))); await wait(150);
+    check('Recolour: black and white', live(p).gray === true, Object.keys(live(p)));
+    await tap('recbtn'); await wait(150); await click(mid(document.querySelector('#recpop [data-rec="#704214"]'))); await wait(150);
+    check('Recolour: sepia instead', !live(p).gray && live(p).recolor && live(p).recolor.color === '#704214', live(p).recolor);
+    await press('z', CTRL); check('Undo goes back to black and white', live(p).gray === true && !live(p).recolor);
+    await tap('recbtn'); await wait(150); await click(mid(document.getElementById('reccolor'))); await wait(200);
+    const sw = [...document.querySelectorAll('#swatchpop .sw button')].find((b) => /^Colour #|\(#/.test(b.getAttribute('aria-label') + b.title) || b.title);
+    check('Another colour opens the colours', !document.getElementById('swatchpop').hidden && !!sw);
+    const want = sw && (/#[0-9a-f]{6}/i.exec(sw.title) || [''])[0].toLowerCase(); await click(mid(sw)); await wait(200);
+    check('...and the one clicked is the picture\'s', !!live(p).recolor && live(p).recolor.color === want && document.getElementById('recpop').hidden, [want, live(p).recolor]);
     await tap('capbtn'); await wait(120);
     const c = [...document.querySelectorAll('#cappop button')][0]; await click(mid(c)); await wait(200);
     if (S().editing) { await press('a', CTRL); await type('My photo'); await press('Escape'); }

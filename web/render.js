@@ -2437,13 +2437,14 @@
       // colour value, which CSS's own brightness() isn't - an SVG filter, in the picture's own
       // colour space
       // a picture in shades of one colour (0.3.89; Publisher's Recolor Picture): each point is as
-      // far from that colour to white as it is light
+      // far from that colour to white as it is light (how light red, green and blue are: measured
+      // on tools/makeprobe24.vbs's colour chart, 0.3.90)
       let recolour = '';
       if (shape.recolor && /^#[0-9a-f]{6}$/i.test(shape.recolor.color || '')) {
         const id = 'opl' + (++gradId);
         const defs = svgEl('svg', { class: 'op-svg', width: 0, height: 0 });
         const f = svgEl('filter', { id, 'color-interpolation-filters': 'sRGB', x: 0, y: 0, width: 1, height: 1 });
-        const row = (i) => { const c = parseInt(shape.recolor.color.slice(i, i + 2), 16) / 255; return [0.299, 0.587, 0.114].map((k) => (k * (1 - c)).toFixed(4)).join(' ') + ' 0 ' + c.toFixed(4); };
+        const row = (i) => { const c = parseInt(shape.recolor.color.slice(i, i + 2), 16) / 255; return [0.2126, 0.7152, 0.0722].map((k) => (k * (1 - c)).toFixed(4)).join(' ') + ' 0 ' + c.toFixed(4); };
         f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: `${row(1)} ${row(3)} ${row(5)} 0 0 0 1 0` }));
         defs.appendChild(f);
         d.appendChild(defs);

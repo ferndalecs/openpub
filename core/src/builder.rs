@@ -1425,7 +1425,9 @@ impl<'a> Conv<'a> {
                 sh.lum_bright = b.unwrap_or(0.0);
             }
         }
-        // a picture redrawn in shades of one colour (0.3.89)
+        // a picture redrawn in shades of one colour (0.3.89). ("Leave black parts black", 0x40 of
+        // 0x13f, makes no difference on Publisher's screen. In its PDFs some of those pictures come
+        // out in greys, on some pages and not on others: not followed. tools/makeprobe24.vbs)
         if sh.image.is_some() {
             if let Some(v) = s.props.get(&0x11a).copied().filter(|v| *v != 0xffff_ffff) {
                 sh.recolor = self.color(v).map(|color| Recolor { color, sc: scheme_slot(v) });

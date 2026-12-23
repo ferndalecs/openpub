@@ -142,9 +142,30 @@ const check = (name, cond, detail) => { if (cond) okN++; else failN++; log((cond
       check('Reset takes the colour off', !now(pict).recolor && !tinted());
       T.undo(); await wait(200);
       check('and Undo puts it back', !!now(pict).recolor && tinted());
+
+      // ---- the Recolour menu (0.3.90)
+      const menu = async (key) => { T.select(0, now(pict)); T.showTab('picture'); $('recbtn').click(); await wait(200); if (!key) return; document.querySelector(`#recpop [data-rec="${key}"]`).click(); await wait(250); };
+      const tint = () => [...T.shapeEl(0, now(pict)).querySelectorAll('feColorMatrix')].map((e) => e.getAttribute('values')).join();
+      await menu('');
+      const all = [...document.querySelectorAll('#recpop [data-rec]')];
+      check('the menu shows the picture in each colour', all.length >= 9 && all.every((b) => b.querySelector('img')), all.length);
+      check('...and fits in the window', (() => { const r = $('recpop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })());
+      document.querySelector('#recpop [data-rec="gray"]').click(); await wait(250);
+      check('black and white takes the place of a colour', now(pict).gray === true && !now(pict).recolor && !tinted());
+      await menu('#704214');
+      check('sepia takes the place of black and white', !now(pict).gray && now(pict).recolor.color === '#704214' && tinted());
+      const v = tint().split(' ').map(Number);
+      // black becomes the colour, white stays white, red counts for a fifth of how light a point is
+      check('black turns into the colour and white stays white', Math.abs(v[4] - 0x70 / 255) < 0.001 && Math.abs(v[0] + v[1] + v[2] + v[4] - 1) < 0.001 && Math.abs(v[0] / (1 - v[4]) - 0.2126) < 0.001, v.slice(0, 5));
+      await menu('');
+      check('the menu marks the colour it has', document.querySelector('#recpop [aria-checked="true"]').dataset.rec === '#704214');
+      const other = $('reccolor'); other.value = '#8a1c22'; other.dispatchEvent(new Event('change', { bubbles: true })); await wait(250);
+      check('any other colour', now(pict).recolor.color === '#8a1c22' && $('recpop').hidden);
+      await menu('none');
+      check('No recolour gives its own colours back', !now(pict).recolor && !now(pict).gray && !tinted());
     } else check('the sample has a picture to colour', false);
   } catch (e) { failN++; log('FAIL threw: ' + (e && e.stack)); }
-  log(`SUMMARY ok=${okN} fail=${failN}`);
+  log(`SUMMARY ${okN} OK, ${failN} FAIL`);
   window.ipc.postMessage(JSON.stringify({ cmd: 'dirty', value: false }));
   window.ipc.postMessage(JSON.stringify({ cmd: 'quit' }));
 })();

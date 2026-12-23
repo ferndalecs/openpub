@@ -108,7 +108,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     each other or the page, flip; a link to a web or e-mail address (Ctrl+click opens it, after
     asking); add pictures with Insert > Picture, by dropping picture files on the page or by
     pasting (a screenshot, a picture copied from a web page); replace a picture, crop it with handles or by percentages, brightness, contrast,
-    grayscale, show it inside a shape.
+    recolour, show it inside a shape.
   * Tables: insert (point at the size on a grid, or type it); add/delete rows and columns, merge/split cells, cell fill, vertical
     alignment and borders; header-row and banded-row colours.
   * Pages: add, duplicate, delete, reorder (buttons or drag in the page list); page size (A2, A6, DL, business card, A4,
@@ -211,6 +211,10 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
+    in black and white, sepia, one of the publication's scheme colours or any other colour, as
+    Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes
+    with the scheme. *Word document* exports keep it, as Word's own recolouring.
   * **Closer to Publisher's own designs** (0.3.89): compared with some 90 pages of newsletters,
     flyers, brochures and cards made by Publisher itself. Small text (under 14 pt) is no longer
     kerned, as in Publisher; long words are split where Publisher splits them, and only when at
@@ -666,8 +670,9 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   being among the account's preferred languages in Windows with its typing features installed;
   that has not been tried on a school PC. The Language list has five languages; text in
   another language read from a `.pub` keeps its mark and shows as "Another language".
-* Pictures can be made black and white, lighter, darker, see-through or a watermark. One
-  recoloured in Publisher keeps its colour (0.3.89), but OpenPub can't recolour one itself. Pages are saved as pictures at 150 dots per inch.
+* Pictures can be made black and white, lighter, darker, see-through or a watermark. They
+  can be recoloured (0.3.90) in one colour from dark to white; Publisher's light variations and
+  two-level "black and white" aren't there. Pages are saved as pictures at 150 dots per inch.
 * Copying between windows is checked with stand-ins for the clipboard (the tests must not
   change what the person at the computer has copied): `tools/cliptest.js` and
   `tools/cliptest2.js` run the program's side for real, in two windows, but not Windows'
