@@ -147,6 +147,15 @@
             <input id="size" class="picker" type="text" inputmode="decimal" title="Font size in points - click for the list, or type a size" aria-label="Font size" autocomplete="off" role="combobox" aria-expanded="false">
             <button id="grow" title="Larger text (Ctrl+Shift+>)" aria-label="Larger text"><span class="fa">A</span><span class="fs">▲</span></button>
             <button id="shrink" title="Smaller text (Ctrl+Shift+<)" aria-label="Smaller text"><span class="fa small">A</span><span class="fs">▼</span></button>
+            <div class="menu"><button id="casebtn" title="Change case: capitals or small letters (Shift+F3)" aria-label="Change case" aria-haspopup="true" aria-expanded="false" aria-controls="casepop"><span class="fa">Aa</span></button>
+              <div class="pop" id="casepop" hidden>
+                <button data-case="sentence" title="A capital at the start of each sentence">Sentence case.</button>
+                <button data-case="lower" title="All small letters">lowercase</button>
+                <button data-case="upper" title="All capitals">UPPERCASE</button>
+                <button data-case="title" title="A capital at the start of each word">Capitalise Each Word</button>
+                <button data-case="toggle" title="Swap capitals and small letters">tOGGLE cASE</button>
+              </div>
+            </div>
           </div>
           <div class="r">
             <button id="bold" class="tog" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
@@ -824,6 +833,18 @@
 
     <!-- Table (contextual) -->
     <div class="panel" role="tabpanel" id="p-table" aria-labelledby="t-table" hidden>
+      <div class="grp" id="calgrp" role="group" aria-label="Calendar" hidden>
+        <div class="gb col">
+          <div class="r">
+            <button id="calprev" class="ib" title="Make this calendar the month before">‹ Month before</button>
+            <button id="calnext" class="ib" title="Make this calendar the next month">Next month ›</button>
+          </div>
+          <div class="r">
+            <button id="calmore" class="ib" title="Choose the month, the year, the first day of the week and the language"><svg class="i"><use href="#i-date"/></svg>Another month…</button>
+          </div>
+        </div>
+        <div class="gl">Calendar</div>
+      </div>
       <div class="grp" role="group" aria-label="Rows and columns">
         <div class="gb col">
           <div class="r">
@@ -902,7 +923,7 @@
         <div class="gl">Borders</div>
       </div>
       <div class="grp hint" role="note">
-        <p>Click a cell to select it; drag or Shift+click for more. Double-click to type. Drag grid lines to resize; drag ✥ to move the table.</p>
+        <p>Click a cell to type in it; drag over cells, or Shift+click, to select them. Drag grid lines to resize; drag ✥ to move the table.</p>
       </div>
     </div>
 
@@ -1193,6 +1214,8 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Change a calendar to another month</h3><p>Click the calendar, then <b>Table</b> &gt; <b>Next month</b>, <b>Month before</b> or <b>Another month…</b>, or right-click it. It keeps its colours, fonts and size. Words typed in the days are taken out with the month; <b>Undo</b> brings them back. Calendars from Publisher files can be changed too.</p></div>
+        <div><h3>Capitals and small letters</h3><p>Select the words, then <b>Home</b> &gt; <b>Aa</b> and choose capitals, small letters or a capital for each word. Or press <kbd>Shift+F3</kbd> again and again to go through them.</p></div>
         <div><h3>Check the spelling</h3><p><b>Home</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language in the bar at the bottom.</p></div>
         <div><h3>Fill the picture frames of a design, or add your own</h3><p>Click <b>Click to add a picture</b> in a frame and choose one, or drop a picture on it. The picture fills the frame and its edges are cut off to fit. Drop several pictures on a frame and they fill the empty frames on that page. <b>Insert</b> &gt; <b>Placeholder</b> adds a frame of your own. An empty frame's words are never printed. <b>Picture</b> &gt; <b>Take out</b> empties a frame again.</p></div>
         <div><h3>Put a caption with a picture</h3><p>Select the picture, then <b>Picture</b> &gt; <b>Caption</b>: choose where the words go and type them. The picture and its caption move together. To crop the picture afterwards, right-click it and choose <b>Ungroup</b> first.</p></div>
@@ -1235,7 +1258,7 @@
         <tr><th>New</th><td><kbd>Ctrl+N</kbd></td><th>Select everything on the page</th><td><kbd>Ctrl+A</kbd></td></tr>
         <tr><th>Print</th><td><kbd>Ctrl+P</kbd></td><th>Group / Ungroup</th><td><kbd>Ctrl+G</kbd> / <kbd>Ctrl+Shift+G</kbd></td></tr>
         <tr><th>Find / Replace</th><td><kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd></td><th>Delete what's selected</th><td><kbd>Delete</kbd></td></tr>
-        <tr><th>Check spelling</th><td><kbd>F7</kbd></td><th></th><td></td></tr>
+        <tr><th>Check spelling</th><td><kbd>F7</kbd></td><th>Capitals / small letters</th><td><kbd>Shift+F3</kbd></td></tr>
         <tr><th>Bold / Italic / Underline</th><td><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd> / <kbd>Ctrl+U</kbd></td><th>Move a little / more / very little</th><td>arrow keys / with <kbd>Shift</kbd> / with <kbd>Alt</kbd></td></tr>
         <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box</th><td><kbd>F2</kbd> or <kbd>Enter</kbd> (or just type)</td></tr>
         <tr><th>Bigger / smaller text</th><td><kbd>Ctrl+Shift+&gt;</kbd> / <kbd>Ctrl+Shift+&lt;</kbd></td><th>Stop typing, or put a tool down</th><td><kbd>Esc</kbd></td></tr>
@@ -1280,6 +1303,23 @@
     </div>
   </div>
 </div>
+<div id="calask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="calq" aria-describedby="cald">
+    <h2 id="calq">Change the month</h2>
+    <p id="cald">The calendar keeps its colours, fonts and size. Words typed in its days are taken out with them.</p>
+    <div class="calfields">
+      <label>Month <select id="cam"></select></label>
+      <label>Year <input id="cay" type="number" min="1900" max="2200"></label>
+      <label>Week starts <select id="cas"><option value="0">Monday</option><option value="1">Sunday</option></select></label>
+      <label>In <select id="cal"><option value="0">English</option><option value="1">Welsh</option></select></label>
+    </div>
+    <div class="askbtns">
+      <button id="caok" class="primary" title="Change the calendar (Enter)">Change</button>
+      <button id="cacancel" title="Leave it as it is (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div id="qrask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="qrq" aria-describedby="qrd">
     <h2 id="qrq">QR code</h2>
@@ -1353,6 +1393,8 @@
 <script src="wordfile.js"></script>
 <script src="keytips.js"></script>
 <script src="spelling.js"></script>
+<script src="calendar.js"></script>
+<script src="textcase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

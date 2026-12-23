@@ -1305,7 +1305,15 @@ impl<'a> Conv<'a> {
         let emu_rect = match (group, s.child_anchor, s.anchor) {
             (Some(g), Some(c), _) => g.map(c),
             (_, _, Some(a)) => [a[0] as f64, a[1] as f64, a[2] as f64, a[3] as f64],
-            _ => return,
+            _ => {
+                // (said, not dropped in silence)
+                if let Some(seq) = s.seq.filter(|seq| self.counted.insert(*seq)) {
+                    if self.info.tables.contains_key(&seq) || s.text_id.is_some() || s.props.contains_key(&0x104) || s.flags & 0x8 == 0 {
+                        *self.losses.entry("place".into()).or_default() += 1;
+                    }
+                }
+                return;
+            }
         };
         if !s.children.is_empty() || s.flags & 0x1 != 0 {
             let from = s.group_rect.map(|r| [r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64]).unwrap_or(emu_rect);
@@ -1394,7 +1402,7 @@ impl<'a> Conv<'a> {
                     }
                 }
                 if let Some(&(on, from)) = self.info.notices.get(&seq) {
-                    let mut notice = |story: Option<u32>| {
+                    let notice = |story: Option<u32>| {
                         let (_, a, b) = *self.stories.get(&story?)?;
                         self.text.as_ref()?.paras(a, b).into_iter().next().map(Box::new)
                     };
@@ -1472,6 +1480,10 @@ impl<'a> Conv<'a> {
     fn count_losses(&mut self, s: &EShape, sh: &Shape) {
         let on = |id: u16, bit: u32| s.props.get(&id).is_some_and(|v| v & (1 << bit) != 0 && v & (1 << (bit + 16)) != 0);
         let mut lost = Vec::new();
+        // (its words are named but aren't in the file's text)
+        if s.text_id.is_some_and(|id| id != 0 && !self.stories.contains_key(&id)) {
+            lost.push("text");
+        }
         if s.props.get(&0x104).is_some_and(|pib| *pib != 0 && !self.empty_frame(*pib)) && sh.image.is_none() {
             lost.push("picture");
         }
@@ -1493,6 +1505,10 @@ impl<'a> Conv<'a> {
         // (soft edges 0x83f and a reflection 0x8bf, each with its "use" bit)
         if [0x83f, 0x8bf].iter().any(|id| s.props.get(id).is_some_and(|v| v & 0x10001 == 0x10001)) {
             lost.push("effect");
+        }
+        // (a picture redrawn in shades of one colour: shown in its own colours)
+        if sh.image.is_some() && s.props.contains_key(&0x11a) {
+            lost.push("recolour");
         }
         if s.flags & 0x10 != 0 {
             lost.push("object");
@@ -1716,7 +1732,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     // links on words to another page: kept where the page is one of the publication's
     {
         fn walk(s: &mut Shape, ids: &HashSet<u32>, lost: &mut u32) {
-            let mut paras = |ps: &mut [Para], lost: &mut u32| {
+            let paras = |ps: &mut [Para], lost: &mut u32| {
                 for r in ps.iter_mut().flat_map(|p| p.runs.iter_mut()) {
                     if let Some(id) = r.link.as_deref().and_then(|l| l.strip_prefix("page:")) {
                         if !id.parse::<u32>().is_ok_and(|id| ids.contains(&id)) {

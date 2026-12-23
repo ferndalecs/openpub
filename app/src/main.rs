@@ -45,6 +45,8 @@ const MERGE_JS: &str = include_str!("../../web/merge.js");
 const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
 const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
 const SPELLING_JS: &str = include_str!("../../web/spelling.js");
+const CALENDAR_JS: &str = include_str!("../../web/calendar.js");
+const TEXTCASE_JS: &str = include_str!("../../web/textcase.js");
 /// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
 /// under File > Options: they ask to be passed on with the program.
 const LICENCES: &str = include_str!("../../THIRD-PARTY-LICENSES.txt");
@@ -314,6 +316,8 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
         "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),
         "spelling.js" => respond(js, SPELLING_JS.as_bytes().into(), false),
+        "calendar.js" => respond(js, CALENDAR_JS.as_bytes().into(), false),
+        "textcase.js" => respond(js, TEXTCASE_JS.as_bytes().into(), false),
         "render.js" => respond(js, openpub_core::export::RENDER_JS.as_bytes().into(), false),
         "hyphen.js" => respond(js, openpub_core::export::HYPHEN_JS.as_bytes().into(), false),
         // what the start screen should offer

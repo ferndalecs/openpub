@@ -156,7 +156,7 @@ pub fn metrics(family: &str) -> Option<FontMetrics> {
 /// The names of every font the document uses.
 pub fn used(doc: &crate::model::Document) -> std::collections::BTreeSet<String> {
     fn walk(s: &crate::model::Shape, out: &mut std::collections::BTreeSet<String>) {
-        let mut paras = |ps: &[crate::model::Para], out: &mut std::collections::BTreeSet<String>| {
+        let paras = |ps: &[crate::model::Para], out: &mut std::collections::BTreeSet<String>| {
             for p in ps {
                 for r in &p.runs {
                     out.insert(r.font.clone());

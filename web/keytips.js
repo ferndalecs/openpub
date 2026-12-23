@@ -14,7 +14,7 @@
   const TOP = { filebtn: 'F', 't-home': 'H', 't-insert': 'N', 't-page': 'P', 't-mail': 'M', 't-shape': 'JD', 't-textbox': 'JT', 't-table': 'JL', 't-picture': 'JP', save: '1', undo: '2', redo: '3', helpbtn: 'Y' };
   const FIXED = {
     paste: 'V', cut: 'X', copy: 'C', bold: '1', italic: '2', underline: '3', strike: '4', sub: '5', super: '6',
-    painter: 'FP', font: 'FF', size: 'FS', grow: 'FG', shrink: 'FK', color: 'FC', hilite: 'I',
+    painter: 'FP', font: 'FF', size: 'FS', grow: 'FG', shrink: 'FK', color: 'FC', hilite: 'I', casebtn: '7',
     al: 'AL', ac: 'AC', ar: 'AR', aj: 'AJ', bul: 'U', num: 'N', indl: 'AO', indr: 'AI', spbtn: 'K', dropbtn: 'RC', stylebtn: 'L', findbtn: 'FD', spellbtn: 'S',
     objbtn: 'AP', group: 'GG', ungroup: 'GU', front: 'BF', back: 'BB', fwd: 'BR', bwd: 'BW',
   };

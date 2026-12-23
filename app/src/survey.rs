@@ -77,12 +77,16 @@ pub struct Row {
 }
 
 /// The kinds of `Document::losses`, in the order of the report's columns, with their headings.
-const LOSSES: [(&str, &str, &str); 7] = [
+const LOSSES: [(&str, &str, &str); 11] = [
+    ("text", "text not read", "Text boxes whose words couldn't be read"),
+    ("place", "objects not placed", "Objects left out: their place on the page couldn't be read"),
     ("picture", "pictures not drawn", "Pictures of a kind OpenPub can't draw"),
     ("wordart_plain", "WordArt drawn straight", "WordArt in a shape OpenPub draws straight"),
     ("wordart_near", "WordArt in a similar shape", "WordArt drawn in a similar shape"),
     ("shape_3d", "3-D shapes", "3-D effects on shapes"),
     ("shadow_kind", "soft or slanted shadows", "Soft or slanted shadows"),
+    ("effect", "soft edges or reflections", "Soft edges or reflections"),
+    ("recolour", "recoloured pictures", "Pictures recoloured in Publisher (shown in their own colours)"),
     ("object", "objects from other programs", "Objects from other programs (shown as pictures)"),
     ("link", "links to a page or file", "Links to another page or to a file (web and e-mail links are kept)"),
 ];

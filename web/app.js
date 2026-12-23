@@ -2630,6 +2630,9 @@
     } else if (ctrl && 'biu'.includes(key) && key.length === 1) {
       e.preventDefault();
       format({ [{ b: 'bold', i: 'italic', u: 'underline' }[key]]: 'toggle' });
+    } else if (e.key === 'F3' && e.shiftKey) {
+      e.preventDefault();
+      cycleCase();
     } else if (e.key === 'F7') {
       e.preventDefault();
       showSpelling();
@@ -3227,7 +3230,12 @@
     }
     if (looks && editing) {
       captureSelection();
-      if (textSel && noRange(textSel)) {
+      if (change.recase && textSel && noRange(textSel)) {
+        // (the word the cursor is in or beside; its sentence for Sentence case)
+        const para = readFlow(editing.flow, editing.owner.paras)[textSel.a.p];
+        word = para ? OpenPubCase.around(paraText(para), textSel.a.o, change.recase) : null;
+        if (!word) { showNotes(['Click in a word, or select some words, and then choose the capitals.'], 6000); return; }
+      } else if (textSel && noRange(textSel)) {
         // only a cursor, nothing selected: as in Publisher, the word it is in takes the look, or
         // else what is typed next does (0.3.87; before, the whole box did)
         const para = readFlow(editing.flow, editing.owner.paras)[textSel.a.p], t = para ? paraText(para) : '', o = textSel.a.o;
@@ -3252,7 +3260,7 @@
     if (!target) return;
     const paraFn = change.para || ('align' in change ? (p) => { p.align = change.align; } : null);
     const whole = !!change.wholeParas;
-    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas');
+    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas' && key !== 'recase');
     const many = storyPagesOf(textSel ? [textSel.shape] : sel.shapes);
     if (many) pushUndo(); else pushUndo(target.page);
     const touched = [];
@@ -3268,6 +3276,7 @@
       for (let p = textSel.a.p; p <= last; p++) {
         if (paraFn) paraFn(ps[p], p, ps, p === textSel.a.p);
         if (runKeys.length) applyRuns(ps[p], whole || p !== textSel.a.p ? 0 : textSel.a.o, whole || p !== textSel.b.p ? 1e9 : textSel.b.o, apply);
+        if (change.recase) recase(ps[p], p !== textSel.a.p ? 0 : textSel.a.o, p !== textSel.b.p ? 1e9 : textSel.b.o, change.recase);
       }
     } else {
       const list = textSel ? [textSel.owner] : targetOwners();
@@ -3275,7 +3284,9 @@
       list.forEach((o, n) => o.paras.forEach((p, i) => {
         if (paraFn) paraFn(p, i, o.paras, n === 0 && i === 0);
         if (runKeys.length) applyRuns(p, 0, 1e9, apply);
+        if (change.recase) recase(p, 0, 1e9, change.recase);
       }));
+      if (change.recase && !textSel && !cellSel) for (const s of leaves(sel.shapes)) if (s.wordart) s.wordart.text = OpenPubCase.change(String(s.wordart.text || ''), 0, 1e9, change.recase);
     }
     commitViews(touched);
     if (many) many.forEach(rerender); else rerender(target.page);
@@ -3284,6 +3295,108 @@
       if (flow) startEdit(resume.page, resume.shape, flow, null, resume.sel);
     }
     syncToolbar();
+  }
+
+  /** Capitals or small letters for the text of a paragraph from character a to b. */
+  function recase(p, a, b, kind) {
+    const raw = p.runs.map((r) => (r.object || r.field ? '\uFFFC' : r.text));
+    const flat = raw.join(''), out = OpenPubCase.change(flat, textIndex(flat, a), b >= 1e9 ? flat.length : textIndex(flat, b), kind);
+    let at = 0;
+    p.runs.forEach((r, i) => {
+      if (!r.object && !r.field) r.text = out.substr(at, raw[i].length);
+      at += raw[i].length;
+    });
+    // (text shown in capitals by its look would stay in capitals)
+    if (kind !== 'upper') applyRuns(p, a, b, (r) => { if (r.caps === 2) delete r.caps; });
+  }
+  function changeCase(kind) {
+    if (doc && !busy && (sel || textSel)) format({ recase: kind });
+  }
+  /** Shift+F3: small letters, Each Word, CAPITALS and round again, going by the first words. */
+  function cycleCase() {
+    if (!doc || busy || (!sel && !textSel)) return;
+    let t = '';
+    if (editing) {
+      captureSelection();
+      const ps = readFlow(editing.flow, editing.owner.paras), s = textSel;
+      if (!s || !ps[s.a.p]) return;
+      const line = paraText(ps[s.a.p]), w = noRange(s) ? OpenPubCase.around(line, s.a.o, 'word') : [s.a.o, s.a.p === s.b.p ? s.b.o : line.length];
+      t = w ? line.slice(w[0], w[1]) : '';
+    } else t = targetOwners().map((o) => o.paras.map(paraText).join(' ')).concat(sel ? leaves(sel.shapes).map((s) => (s.wordart ? String(s.wordart.text || '') : '')) : []).join(' ');
+    changeCase(OpenPubCase.next(t));
+  }
+
+  // ---- another month for a calendar on the page (0.3.88) -------------------------------------------
+  // web/calendar.js knows a calendar by what it says: OpenPub's own and Publisher's.
+  function calendarHere(shape, page) {
+    const s = shape || single(), at = page == null ? sel && sel.page : page;
+    if (!s || at == null || !doc.pages[at] || !inMode(s) || s.locked) return null;
+    return OpenPubCalendar.read(doc.pages[at].shapes.filter((x) => inMode(x) && !x.hidden), s);
+  }
+  /** The calendar to change: the selected one, or else the first on this page. */
+  function anyCalendar() {
+    const c = sel && calendarHere();
+    if (c) return { page: sel.page, shape: sel.shape };
+    for (const s of doc.pages[current].shapes) if (inMode(s) && !s.hidden && (s.kind === 'table' || s.kind === 'group' || s.kind === 'text') && calendarHere(s, current)) return { page: current, shape: s };
+    return null;
+  }
+  function changeCalendar(o) {
+    commitEdit();
+    const { page, shape } = sel || {}, cal = calendarHere();
+    if (!cal) return false;
+    const n = o.step ? cal.year * 12 + cal.month + o.step * (cal.yearOnly ? 12 : 1) : 0;
+    const want = o.step ? { year: Math.floor(n / 12), month: n % 12 } : o;
+    if (n && (want.year < 1900 || want.year > 2200)) return false;
+    pushUndo(page);
+    const { notes } = OpenPubCalendar.change(cal, want);
+    for (const b of cal.blocks) if (b.kind === 'table') fitTable(b.shape);
+    cellSel = null;
+    textSel = null;
+    rerender(page);
+    select(page, shape);
+    const now = calendarHere(), T = now && now.cy ? OpenPubParts.CY : OpenPubParts.EN;
+    if (now) announce(now.yearOnly ? String(now.year) : T.months[now.month] + ' ' + now.year);
+    if (notes.length) showNotes([`What was typed in the days went with them (${notes.length} ${notes.length > 1 ? 'days' : 'day'}). Undo (Ctrl+Z) brings it back.`], 9000);
+    else if (!cal.named) showNotes(['The days are changed. The month\u2019s name wasn\u2019t found on this page: please change it by hand.'], 9000);
+    return true;
+  }
+  const calAskOpen = () => !$('calask').hidden;
+  function calAsk() {
+    if (!doc || busy) return;
+    commitEdit();
+    const at = anyCalendar();
+    if (!at) return;
+    select(at.page, at.shape);
+    const cal = calendarHere();
+    const names = () => { const v = $('cam').value; $('cam').textContent = ''; (+$('cal').value ? OpenPubParts.CY : OpenPubParts.EN).months.forEach((m, i) => { const o = mk('option', '', m); o.value = String(i); $('cam').appendChild(o); }); $('cam').value = v || '0'; };
+    $('cal').value = cal.cy ? '1' : '0';
+    names();
+    $('cal').onchange = names;
+    $('cam').value = String(cal.month);
+    $('cam').disabled = cal.yearOnly;
+    $('cay').value = String(cal.year);
+    $('cas').value = cal.sunday ? '1' : '0';
+    $('calq').textContent = cal.yearOnly ? 'Change the year' : cal.count > 1 ? 'Change the first month' : 'Change the month';
+    $('calask').hidden = false;
+    (cal.yearOnly ? $('cay') : $('cam')).focus();
+  }
+  function answerCal(ok) {
+    const y = Math.round(+$('cay').value);
+    if (ok && !(y >= 1900 && y <= 2200)) { $('cay').focus(); $('cay').select(); return; }
+    $('calask').hidden = true;
+    if (ok) changeCalendar({ year: y, month: +$('cam').value, sunday: $('cas').value === '1', cy: $('cal').value === '1' });
+    view.focus({ preventScroll: true });
+  }
+  function calKey(e) {
+    if (!listEl.hidden) return; // (a list is open: its own keys)
+    const stops = ['cam', 'cay', 'cas', 'cal', 'caok', 'cacancel'].map($).filter((x) => !x.disabled);
+    if (e.key === 'Escape') { e.preventDefault(); answerCal(false); }
+    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerCal(true); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
   }
 
   const noRange = (t) => t.a.p === t.b.p && t.a.o === t.b.o;
@@ -5202,6 +5315,11 @@
       const pic = one ? picIn(shape) : null;
       if (pic) add(ctxItem(pic.image == null ? 'Add a picture…' : 'Change picture…', pic === shape && pic.image == null ? 'Enter' : '', () => replacePicture(pic)));
       if (pic && pic.image != null) add(ctxItem('Take the picture out', '', takeOutPicture));
+      if (one && calendarHere()) {
+        const y = calendarHere().yearOnly;
+        add(ctxItem(y ? 'Next year' : 'Next month', '', () => changeCalendar({ step: 1 })));
+        add(ctxItem(y ? 'Another year…' : 'Another month…', '', calAsk));
+      }
       if (pic) add(ctxItem('Caption…', '', () => { showTab('picture'); setTimeout(() => $('capbtn').click(), 0); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
@@ -6839,7 +6957,7 @@
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
     const text = s || !!textSel;
-    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
+    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
     en(['shadowbtn', 'shadowcolor', 'linkbtn', 'wrapbtn'], s);
@@ -6864,6 +6982,14 @@
     en(['waedit'], s && n === 1 && !!sel.shape.wordart);
     const ts = selTable();
     const cs = !!ts && !!cellSel && cellSel.shape === ts;
+    const cal = ts && !busy ? calendarHere() : null, hid = $('calgrp').hidden;
+    $('calgrp').hidden = !cal;
+    if (cal) {
+      const y = cal.yearOnly;
+      $('calprev').textContent = y ? '\u2039 Year before' : '\u2039 Month before';
+      $('calnext').textContent = y ? 'Next year \u203a' : 'Next month \u203a';
+    }
+    if (hid !== $('calgrp').hidden) fitRibbon();
     en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bin', 'bnone', 'bcolor', 'bwidth'], !!ts && !busy);
     en(['delrows', 'delcols'], cs);
     en(['merge'], cs && rangeCells(cellSel).length > 1);
@@ -8207,6 +8333,13 @@
       list('calstart', 'Week starts', ['Monday', 'Sunday'], partOpts.sunday ? 1 : 0, (v) => { partOpts.sunday = v === 1; });
       list('callang', 'In', ['English', 'Welsh'], partOpts.cy ? 1 : 0, (v) => { partOpts.cy = v === 1; });
       pop.appendChild(row);
+      if (anyCalendar()) {
+        const b = mk('button', 'calthis', 'Change the calendar already on this page…');
+        b.id = 'calthis';
+        b.title = 'Another month or year for it, in its own colours';
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); calAsk(); });
+        pop.insertBefore(b, pop.firstChild);
+      }
     }
     for (const [title, parts] of M.groups) {
       pop.appendChild(mk('h3', '', title));
@@ -8540,6 +8673,8 @@
   /** What a Publisher file holds that OpenPub doesn't draw as Publisher does (doc.losses, counted
    * when the file was read), in words. */
   const LOSSES = {
+    text: (n) => `The words of ${n} text box${n > 1 ? 'es' : ''} couldn't be read. Please keep the Publisher file.`,
+    place: (n) => `${n} object${n > 1 ? 's' : ''} couldn't be placed on the page, and ${n > 1 ? 'are' : 'is'} missing. Please keep the Publisher file.`,
     picture: (n) => `${n} picture${n > 1 ? 's are' : ' is'} of a kind OpenPub can't draw, and ${n > 1 ? 'are' : 'is'} missing.`,
     picture_look: (n) => `${n} picture${n > 1 ? 's were' : ' was'} made lighter, darker or stronger in Publisher: ${n > 1 ? 'they are' : 'it is'} shown as the original picture.`,
     text_turned: (n) => `Text turned on its side in ${n} box${n > 1 ? 'es' : ''} is shown the right way up.`,
@@ -8548,6 +8683,7 @@
     shape_3d: (n) => `The 3-D effect on ${n} shape${n > 1 ? 's' : ''} isn't drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? "s aren't" : " isn't"} drawn.`,
+    recolour: (n) => `${n} picture${n > 1 ? 's were' : ' was'} recoloured in Publisher: ${n > 1 ? 'they are' : 'it is'} shown in ${n > 1 ? 'their' : 'its'} own colours.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
     link: (n) => `${n} link${n > 1 ? 's' : ''} to another page or to a file ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses are).`,
   };
@@ -10444,6 +10580,12 @@
       if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   });
+  on('caok', () => answerCal(true));
+  on('cacancel', () => answerCal(false));
+  on('calprev', () => changeCalendar({ step: -1 }));
+  on('calnext', () => changeCalendar({ step: 1 }));
+  on('calmore', calAsk);
+  for (const b of document.querySelectorAll('#casepop [data-case]')) b.addEventListener('click', () => { closeMenus(); changeCase(b.dataset.case); });
   on('qrok', () => answerQr('add'));
   on('partok', () => answerPart('save'));
   on('partcancel', () => answerPart('cancel'));
@@ -10794,7 +10936,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -10854,12 +10996,14 @@
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
+    if (calAskOpen()) { calKey(e); return; }
     if (partAskOpen()) { partKey(e); return; }
     if (listAskOpen()) { listKey(e); return; }
     if (fileAskOpen()) { flowKey(e); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (e.key === 'F1') { e.preventDefault(); showFile('help'); return; }
+    if (e.key === 'F3' && e.shiftKey) { e.preventDefault(); if (doc && !fileOpen() && !editing) cycleCase(); return; }
     if (e.key === 'F7') { e.preventDefault(); if (doc && !fileOpen() && !busy) showSpelling(); return; }
     if (e.key === 'Escape' && document.querySelector('.pop:not([hidden])')) { closeMenus(); return; }
     if (ctrl && key === 'o') { e.preventDefault(); send({ cmd: 'open' }); return; }
@@ -10996,7 +11140,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     drag: (v) => {

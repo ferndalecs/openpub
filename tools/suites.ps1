@@ -66,6 +66,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'framestest', 120),
   @('samples\Worksheet_8.pub', 'tabletest', 120),
   @('samples\Worksheet_8.pub', 'spelltest', 120),
+  @('samples\Worksheet_8.pub', 'caltest', 120),
   @('samples\Worksheet_8.pub', 'realtext', 150),
   @('samples\Worksheet_8.pub', 'realobj', 150),
   @('samples\Worksheet_8.pub', 'realui', 150),

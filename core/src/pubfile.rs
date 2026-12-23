@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 
-const EMU_PER_INCH: f64 = 914400.0;
 const EMU_PER_PT: f64 = 12700.0;
 
 fn u16_at(d: &[u8], o: usize) -> Option<u16> {
@@ -462,8 +461,12 @@ fn parse_sp(d: &[u8], start: usize, end: usize) -> EShape {
             0xF010 => {
                 let bs = client_blocks(d, b, b + len);
                 sh.anchor_dbg = blocks_inline(&bs);
-                if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (int(&bs, 1), int(&bs, 2), int(&bs, 3), int(&bs, 4)) {
-                    sh.anchor = Some([x1 as i32, y1 as i32, x2 as i32, y2 as i32]);
+                // (measured from the middle of the page, and a 0 is left out: a box with an edge on the
+                // page's centre line has three numbers, or two - it was dropped before 0.3.88)
+                let table = bs.iter().any(|x| x.id == 2 && x.ty == 0x68);
+                if !table && (1..=4).filter(|id| int(&bs, *id).is_some()).count() >= 2 {
+                    let at = |id: u8| int(&bs, id).unwrap_or(0) as i32;
+                    sh.anchor = Some([at(1), at(2), at(3), at(4)]);
                 } else if let Some(t) = bs.iter().find(|x| x.id == 2 && x.ty == 0x68).and_then(|x| if let BVal::Int(v) = x.val { Some(v) } else { None }) {
                     let g = |id: u8| int(&bs, id).unwrap_or(0);
                     match int(&bs, 1) {
@@ -1031,7 +1034,9 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
         ids = (0..n).filter_map(|i| u32_at(d, r.offset + 8 + i * 4)).collect();
     }
     let mut lengths: Vec<usize> = Vec::new();
-    if let Some(r) = refs.iter().find(|r| r.name == "STRS" || (r.name == "TCD " && r.id == 2)) {
+    // (the list named STRS first: a "TCD " numbered 2 is the cells of a table when the third text
+    // of the publication is one, and taken for the lengths it lost every word - found in 0.3.88)
+    if let Some(r) = refs.iter().find(|r| r.name == "STRS").or_else(|| refs.iter().find(|r| r.name == "TCD " && r.id == 2)) {
         let n = u32_at(d, r.offset).unwrap_or(0).min(10000) as usize;
         let skip = u32_at(d, r.offset + 4).unwrap_or(8) as usize;
         let at = r.offset + 4 + skip;
@@ -1640,3 +1645,65 @@ mod link_tests {
 }
 
 include!("builder.rs");
+
+#[cfg(test)]
+mod lost_tests {
+    use super::*;
+
+    fn le(v: u32) -> Vec<u8> {
+        v.to_le_bytes().to_vec()
+    }
+    /// A shape's place as Publisher stores it: a record 0xF010 with its size and tagged numbers.
+    fn place(items: &[(u8, u8, i32)]) -> EShape {
+        let mut b = le(4 + items.len() as u32 * 6);
+        for (id, ty, v) in items {
+            b.extend([*id, *ty]);
+            b.extend(v.to_le_bytes());
+        }
+        let mut d = vec![0, 0, 0x10, 0xf0];
+        d.extend(le(b.len() as u32));
+        d.extend(b);
+        let n = d.len();
+        parse_sp(&d, 0, n)
+    }
+
+    /// 0.3.88: a coordinate that is 0 (an edge on the page's centre line) is left out.
+    #[test]
+    fn an_edge_on_the_centre_line() {
+        assert_eq!(place(&[(1, 0x20, -9), (2, 0x20, -8), (3, 0x20, 7), (4, 0x20, 6)]).anchor, Some([-9, -8, 7, 6]));
+        assert_eq!(place(&[(2, 0x20, -8), (3, 0x20, 7), (4, 0x20, 6)]).anchor, Some([0, -8, 7, 6]));
+        assert_eq!(place(&[(1, 0x20, -9), (2, 0x20, -8)]).anchor, Some([-9, -8, 0, 0]));
+        // (a table's cell names its table and has no place of its own)
+        let cell = place(&[(1, 0x20, 1), (2, 0x68, 310), (4, 0x20, 1), (6, 0x20, 1), (7, 0x20, 1)]);
+        assert_eq!((cell.anchor, cell.border_ref.is_some()), (None, true));
+        assert_eq!(place(&[(2, 0x68, 310), (3, 0x20, 5)]).cell_ref, Some((310, 5)));
+    }
+
+    /// 0.3.88: with a table as the third text of a publication, its list of cells ("TCD " 2) comes
+    /// before the lengths of the texts ("STRS") and was taken for them: no word was read.
+    #[test]
+    fn a_table_as_the_third_text() {
+        let text: Vec<u8> = "One\rTwo\rab\r".encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+        let syid: Vec<u8> = [4u32, 3, 7, 8, 9].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let cells: Vec<u8> = [2u32, 0, 0xff00, 1, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let lens: Vec<u8> = [3u32, 8, 255, 4, 4, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let parts: [(&[u8; 4], u16, &Vec<u8>); 4] = [(b"TEXT", 0, &text), (b"SYID", 0, &syid), (b"TCD ", 2, &cells), (b"STRS", 0, &lens)];
+        let mut d = vec![0u8; 0x18];
+        d.extend([0, 0, parts.len() as u8, 0]);
+        d.extend(le(0xffff_ffff));
+        let mut at = d.len() + parts.len() * 24;
+        for (name, id, b) in &parts {
+            d.extend([24, 0]);
+            d.extend(name.iter());
+            d.extend(id.to_le_bytes());
+            d.extend([0u8; 8]);
+            d.extend(le(at as u32));
+            d.extend(le(b.len() as u32));
+            at += b.len();
+        }
+        for (_, _, b) in &parts {
+            d.extend(b.iter());
+        }
+        assert_eq!(parse_quill(&d).unwrap().stories, vec![(7, 0, 4), (8, 4, 8), (9, 8, 11)]);
+    }
+}

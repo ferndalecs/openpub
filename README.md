@@ -211,6 +211,15 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     boxes, keeping the page number right; Text Box > *Turn text* turns the words on their side.
     All three are read from Publisher files. *Word document (to edit)* leaves out the large
     letter's size and the notices, as Word has neither inside a text box.
+  * **Another month for a calendar** (0.3.88): *Table* > *Month before* / *Next month* / *Another
+    month...*, a right-click, or Insert > *Calendar*. It works on OpenPub's calendars and on the ones
+    in Publisher files (the month's name in a box of its own, or twelve months round a year), and keeps
+    their colours, fonts and size (`web/calendar.js`, checked by `tools/calcheck.js` and `caltest.js`).
+  * **Change case** (0.3.88): the *Aa* button on Home, or Shift+F3 as in Word (`web/textcase.js`).
+  * **Two faults in reading Publisher files put right** (0.3.88), found by opening Publisher's own
+    designs: every word was lost when a table was the third text of the publication, and an object
+    with an edge exactly on the middle line of the page was left out. Should a box's words or an
+    object's place ever not be read, File > *Info* now says so.
   * **Working by hand as in Publisher** (0.3.87): Ctrl and drag copies an object; a photo's corner
     keeps its shape without Shift; Esc stops a drag halfway; with only a cursor in the text, bold, a
     colour or a size goes on the word it is in, or on what is typed next; and after choosing a font,
