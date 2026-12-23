@@ -118,10 +118,12 @@
     markOverflow(s, wrap);
     openHollow(wrap);
     drawFrames(wrap, scale);
-    drawGuides(s);
+    if (!isPark(s.index)) drawGuides(s);
     // page items fade out while the master page is edited
     const pg = wrap.querySelector('.op-page');
     if (pg) for (const e of pg.children) if (e.opShape && !e.opShape.from_master) e.classList.add('op-own');
+    // (words with nothing behind them can't be read on the grey beside the pages)
+    if (pg && isPark(s.index)) for (const e of pg.children) { const o = e.opShape; if (o && !o.fill && (o.text || o.wordart || o.kind === 'table')) e.classList.add('op-onwhite'); }
     s.rendered = scale;
     if (sel && sel.page === s.index) showSel();
   }
@@ -176,6 +178,139 @@
     } else {
       for (let i = 0; i < n; i++) pagesEl.appendChild(mk(i));
     }
+    // what is beside the pages (always drawn: it goes along from page to page)
+    if (!doc.pages[PARK_L]) setParks([]);
+    for (const i of PARKS) {
+      const el = document.createElement('div'), clip = document.createElement('div');
+      el.className = 'sheet park';
+      el.style.width = w + 'px';
+      el.style.height = h + 'px';
+      clip.className = 'clip';
+      el.appendChild(clip);
+      sheets[i] = el.opSheet = { el, clip, index: i, rendered: 0, visible: true };
+      pagesEl.prepend(el); // (before the pages: the last page has to be the last thing printed)
+      renderSheet(sheets[i], true);
+    }
+    placeParks();
+  }
+
+  // ---- beside the pages (0.3.92): Publisher's scratch area ----------------------------------
+  // The grey beside the pages holds objects too. As in Publisher there is one such area for the
+  // whole publication: what is parked there stays beside whichever page is being worked on, and is
+  // never printed or exported. It is kept as two more "pages" that no list of pages shows - what
+  // is to the left, and what is to the right, so that both stay clear of two pages side by side -
+  // under numbers no page has, so whatever works on `doc.pages[i]` and `sheets[i]` works on them.
+  // `doc.scratch` is how they are saved (one list).
+  const PARK_L = -100, PARK_R = -101, PARKS = [PARK_L, PARK_R], PARK_GAP = 14;
+  const isPark = (i) => i === PARK_L || i === PARK_R;
+  const parkOf = (s) => { const b = aabb(s); return b.x + b.w / 2 < doc.width / 2 ? PARK_L : PARK_R; };
+  /** The pages, and what is beside them. */
+  const everyPage = () => doc.pages.concat(PARKS.map((i) => doc.pages[i]).filter(Boolean));
+  const redrawParks = () => { for (const i of PARKS) if (sheets[i]) renderSheet(sheets[i], true); };
+  function setParks(lists) {
+    PARKS.forEach((i, n) => { doc.pages[i] = { number: 0, shapes: lists[n] || [] }; });
+    const d = doc;
+    d.scratch = { toJSON: () => PARKS.flatMap((i) => (d.pages[i] ? d.pages[i].shapes : [])) };
+  }
+  /** Clear of the page, to the left or right of it: how far across a box has to go for that (0:
+   * it is). `others`: what is there already, not to be covered. */
+  function clearOfPage(b, others) {
+    const W = doc.width, left = b.x + b.w / 2 < W / 2;
+    let x = b.x;
+    if (left && x + b.w > 0) x = -PARK_GAP - b.w;
+    if (!left && x < W) x = W + PARK_GAP;
+    for (let n = 0; others && n < 200; n++) {
+      const hit = others.find((o) => x < o.x + o.w && x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y);
+      if (!hit) break;
+      x = left ? hit.x - 6 - b.w : hit.x + hit.w + 6;
+    }
+    return x - b.x;
+  }
+  /** After opening: what the file has beside its pages, with anything that lies wholly off its own
+   * page (it could not be seen or reached there; Publisher keeps such things beside the pages). */
+  function openParks() {
+    const list = Array.isArray(doc.scratch) ? doc.scratch : [], lists = [[], []];
+    for (const pg of doc.pages) {
+      const off = pg.shapes.filter((s) => {
+        if (s.from_master || s.hidden) return false;
+        const b = aabb(s);
+        return [b.x, b.y, b.w, b.h].every(isFinite) && (b.x + b.w < -0.5 || b.y + b.h < -0.5 || b.x > doc.width + 0.5 || b.y > doc.height + 0.5);
+      });
+      if (!off.length) continue;
+      pg.shapes = pg.shapes.filter((s) => !off.includes(s));
+      list.push(...off);
+    }
+    const taken = list.filter((s) => !clearOfPage(aabb(s))).map(aabb);
+    for (const s of list) {
+      const b = aabb(s);
+      if (clearOfPage(b)) {
+        // (above or below the page: here that is where the next page is, so it goes to the side)
+        const y = Math.max(0, Math.min(b.y, Math.max(0, doc.height - b.h)));
+        shift(s, clearOfPage({ x: b.x, y, w: b.w, h: b.h }, taken), y - b.y);
+        taken.push(aabb(s));
+      }
+      lists[PARKS.indexOf(parkOf(s))].push(s);
+    }
+    setParks(lists);
+  }
+  /** The pages in the same row as page i, from left to right. */
+  function rowOf(i) {
+    const row = sheets[i].el.parentNode;
+    return row.classList.contains('row') ? [...row.children].filter((e) => e.opSheet).map((e) => e.opSheet.index) : [i];
+  }
+  /** Puts what is parked beside the page being worked on, and leaves room to scroll to it.
+   * (Not in the middle of a drag: what is dragged may be one of them.) */
+  function placeParks() {
+    if (!doc || drag || !sheets[current] || !sheets[PARK_L] || !doc.pages[PARK_L]) return;
+    const row = rowOf(current), base = pagesEl.getBoundingClientRect();
+    let need = 0;
+    PARKS.forEach((p, n) => {
+      const s = sheets[p], r = sheets[n ? row[row.length - 1] : row[0]].el.getBoundingClientRect();
+      s.el.style.left = r.left - base.left + 'px';
+      s.el.style.top = r.top - base.top + 'px';
+      for (const x of doc.pages[p].shapes) if (!x.hidden) need = Math.max(need, 16 - (r.left - base.left) - aabb(x).x * k());
+    });
+    leaveRoom(masterMode ? 0 : Math.ceil(need), 0);
+  }
+  /** Room for things beside the pages: `left` px more than the pages take at that side, and at
+   * the right (what lies there already makes its own). What is in view stays where it is. */
+  let roomLeft = 0;
+  function leaveRoom(left, right) {
+    if (left !== roomLeft) {
+      const by = left - roomLeft, at = view.scrollLeft;
+      roomLeft = left;
+      pagesEl.style.marginLeft = left ? left + 'px' : '';
+      pagesEl.style.width = left ? '100%' : '';
+      view.scrollLeft = at + by;
+    }
+    let r = pagesEl.querySelector('.parkroom');
+    if (right && !r) { r = document.createElement('div'); r.className = 'parkroom'; pagesEl.appendChild(r); }
+    if (r && !right) r.remove(); else if (r) r.style.width = right + 'px';
+  }
+  /** Moves what is selected to the grey area to the right of the page (right-click). */
+  function parkSelected() {
+    if (!sel || masterMode || isPark(sel.page) || lockedSel()) return;
+    const page = sel.page, u = union(sel.shapes.map(aabb)), row = rowOf(page);
+    const y = Math.max(0, Math.min(u.y, Math.max(0, doc.height - u.h)));
+    const dx = clearOfPage({ x: doc.width, y, w: u.w, h: u.h }, doc.pages[PARK_R].shapes.map(aabb));
+    carryToPage(PARK_R, [doc.width + dx - u.x, y - u.y], false, row[row.length - 1]);
+    revealSel();
+  }
+  /** Brings what is selected beside the page onto the page being worked on. */
+  function unparkSelected() {
+    if (!sel || !isPark(sel.page) || lockedSel()) return;
+    const u = union(sel.shapes.map(aabb));
+    carryToPage(current, ontoPage(u), false);
+    revealSel();
+  }
+  /** How far a box has to go to lie on the page. */
+  const ontoPage = (u) => { const f = (lo, size, room) => Math.max(0, Math.min(lo, room - size)) - lo; return [f(u.x, u.w, doc.width), f(u.y, u.h, doc.height)]; };
+  function revealSel() {
+    const b = selBoxes[selBoxes.length - 1];
+    if (!b) return;
+    const r = b.getBoundingClientRect(), v = view.getBoundingClientRect(), right = v.left + view.clientWidth;
+    if (r.right > right - 8) view.scrollLeft += Math.min(r.right - right + 24, r.left - v.left - 8);
+    else if (r.left < v.left + 8) view.scrollLeft -= v.left - r.left + 24;
   }
 
   let thumbScale = 1;
@@ -286,7 +421,7 @@
   thumbsEl.addEventListener('pointercancel', endThumbDrag);
 
   function setCurrent(i, fromScroll) {
-    if (!doc) return;
+    if (!doc || isPark(i)) return;
     current = Math.max(0, Math.min(doc.pages.length - 1, i));
     $('pageno').value = String(current + 1);
     $('prev').disabled = current <= 0;
@@ -297,12 +432,14 @@
     const t = thumbs[current];
     if (t && fromScroll) t.el.scrollIntoView({ block: 'nearest' });
     if (masterMode) updateMasterBar();
+    placeParks();
     drawRulers();
     drawObjects();
   }
 
   function goTo(i) {
     if (!doc) return;
+    if (isPark(i)) i = current;
     i = Math.max(0, Math.min(doc.pages.length - 1, i));
     const s = sheets[i];
     if (s) {
@@ -729,7 +866,7 @@
     // (two pages at once: something went from one to the other)
     if (Array.isArray(page)) return Object.assign(snapshot(page[0]), { more: snapshot(page[1]) });
     // (with every page go the publication's text styles: changing a style changes pages and style)
-    return page == null ? { all: JSON.stringify(doc.pages), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), masters: JSON.stringify(doc.masters || []), layout: JSON.stringify(doc.layout || null), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0, schemes: JSON.stringify([doc.scheme || null, doc.font_scheme || null]) } : { page, json: JSON.stringify(doc.pages[page]) };
+    return page == null ? { all: JSON.stringify(doc.pages), parks: JSON.stringify(PARKS.map((i) => (doc.pages[i] ? doc.pages[i].shapes : []))), w: doc.width, h: doc.height, styles: JSON.stringify(doc.styles || {}), masters: JSON.stringify(doc.masters || []), layout: JSON.stringify(doc.layout || null), noFirst: !!doc.hide_first_number, numFormat: doc.number_format || '', numStart: doc.number_start || 0, schemes: JSON.stringify([doc.scheme || null, doc.font_scheme || null]) } : { page, json: JSON.stringify(doc.pages[page]) };
   }
   /** Call before changing a page (or, with no argument, the list of pages). */
   function pushUndo(page) {
@@ -763,6 +900,7 @@
     masterBase = null;
     if (e.all) {
       doc.pages = JSON.parse(e.all);
+      setParks(JSON.parse(e.parks || '[]'));
       if (e.w && e.h) { doc.width = e.w; doc.height = e.h; }
       if (e.numFormat) doc.number_format = e.numFormat; else delete doc.number_format;
       if (e.numStart) doc.number_start = e.numStart; else delete doc.number_start;
@@ -1697,11 +1835,30 @@
     // (the page it is on first, so that it stays there when the two are even; a master-page item
     // is on every page already)
     for (const i of masterMode ? [d.page] : [d.page, ...sheets.keys()]) {
-      if (!sheets[i]) continue;
+      if (!sheets[i] || isPark(i)) continue;
       const a = over(i);
       if (a > most + 0.01) { most = a; best = i; }
     }
+    d.share = most / (w * h);
     return best;
+  }
+  /** With the pointer over the grey beside the pages: which side of the nearest page it is. */
+  function parkUnder(d, e, u) {
+    const v = view.getBoundingClientRect();
+    if (e.clientX < v.left || e.clientX >= v.left + view.clientWidth || e.clientY < v.top || e.clientY >= v.top + view.clientHeight) return;
+    let near = null, least = Infinity;
+    for (const i of sheets.keys()) {
+      if (!sheets[i]) continue;
+      const r = sheets[i].el.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) return; // over a page
+      const away = Math.max(0, r.top - e.clientY, e.clientY - r.bottom);
+      if (away < least) { least = away; near = i; }
+    }
+    if (near == null) return;
+    const row = rowOf(near), a = pageOffset(d, row[0]), b = pageOffset(d, row[row.length - 1]);
+    const left = u.x + u.w / 2 < (a.x + b.x + doc.width) / 2;
+    d.to = left ? PARK_L : PARK_R;
+    d.at = left ? row[0] : row[row.length - 1];
   }
   /** Takes what is dragged out of its page, which would cut it off at the edge, and lays it over
    * all of them (`on` false: puts it back). */
@@ -1738,9 +1895,11 @@
     const u = d.u0, thumb = masterMode ? null : thumbAt(e);
     // (what was scrolled meanwhile counts as well)
     let mx = (e.clientX - d.x0 + view.scrollLeft - d.scroll0[0]) / k(), my = (e.clientY - d.y0 + view.scrollTop - d.scroll0[1]) / k(), gx = null, gy = null;
-    d.to = thumb ? thumb.index : pageUnder(d, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
-    const o = d.to == null ? null : pageOffset(d, d.to);
-    if (!thumb && o && !e.altKey) {
+    d.to = d.at = thumb ? thumb.index : pageUnder(d, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
+    // the pointer over the grey, and little or nothing of the object on a page: beside the pages
+    if (!thumb && !masterMode && (d.to == null || d.share < 0.3)) parkUnder(d, e, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
+    const o = d.at == null ? null : pageOffset(d, d.at);
+    if (!thumb && o && !e.altKey && !isPark(d.to)) {
       if (!d.targets.has(d.to)) d.targets.set(d.to, snapTargets(d.to, sel.shapes));
       const t = d.targets.get(d.to), tol = snapTol(), x = u.x + mx - o.x, y = u.y + my - o.y;
       const sx = snap1([x, x + u.w / 2, x + u.w], t.xs, tol), sy = snap1([y, y + u.h / 2, y + u.h], t.ys, tol);
@@ -1748,16 +1907,16 @@
       if (sy) { my += sy.d; gy = sy.at; }
     }
     clearGuides();
-    if (o && !thumb) showGuides(sheets[d.to].el, gx, gy);
+    if (o && !thumb && !isPark(d.to)) showGuides(sheets[d.to].el, gx, gy);
     d.dx = mx;
     d.dy = my;
     // where it lands on that page, from where it was on its own (in the page list: the same place)
-    d.on = !o ? null : thumb ? [0, 0] : [mx - o.x, my - o.y];
+    d.on = !o ? null : thumb ? (isPark(d.page) ? ontoPage(u) : [0, 0]) : [mx - o.x, my - o.y];
     liftDragged(d, d.to !== d.page);
     markDropPage(thumb ? thumb.index : -1);
     for (const el of d.els) if (el) el.style.translate = `${mx}pt ${my}pt`;
     for (const b of selBoxes) b.style.translate = `${mx * k()}px ${my * k()}px`;
-    updateSelInfo(d.to == null ? 'Not on a page' : d.to !== d.page ? 'To page ' + (d.to + 1) : '');
+    updateSelInfo(d.to == null ? 'Not on a page' : isPark(d.to) ? 'Beside the page (not printed)' : d.to !== d.page ? 'To page ' + (d.to + 1) : '');
     if (!d.scrolling) { d.scrolling = true; d.tick = performance.now(); requestAnimationFrame(() => scrollForDrag(d)); }
   }
   /** Scrolls the pages while something is held at the edge of the view (or beyond it). */
@@ -1771,6 +1930,12 @@
     if (!x && !y) d.free = true;
     const go = (v) => Math.sign(v) * Math.min(1500, 160 + Math.abs(v) * 18) * dt;
     if (!thumbAt(e) && (d.free || Math.max(Math.abs(x), Math.abs(y)) > DRAG_EDGE)) {
+      // held at the side: there is room for it beside the pages, though none was to be seen
+      d.side = x ? d.side || now : 0;
+      if (x && !masterMode && now - d.side > 400 && !(d.room || (d.room = {}))[x < 0 ? 'l' : 'r']) {
+        if (x < 0 && view.scrollLeft <= 0) { d.room.l = 1; d.scroll0[0] += 400; leaveRoom(roomLeft + 400, d.room.r ? 400 : 0); }
+        if (x > 0 && view.scrollLeft + view.clientWidth >= view.scrollWidth - 1) { d.room.r = 1; leaveRoom(roomLeft, 400); }
+      }
       const left = view.scrollLeft, top = view.scrollTop;
       d.rest = [(d.rest ? d.rest[0] : 0) + (x ? go(x) : 0), (d.rest ? d.rest[1] : 0) + (y ? go(y) : 0)];
       const whole = d.rest.map(Math.trunc);
@@ -1785,24 +1950,29 @@
   view.addEventListener('scroll', () => { if (drag && drag.kind === 'move' && drag.moved && drag.last) dragObjects(drag, drag.last); }, { passive: true });
   /** Puts the selected objects (or copies of them) on another page, `on` points away from where
    * they are on their own. One step to undo. */
-  function carryToPage(to, on, copy) {
+  function carryToPage(to, on, copy, at) {
     commitEdit();
     const from = sel.page, origs = selOrdered();
-    pushUndo(copy ? to : [from, to]);
+    if (isPark(to)) {
+      // (clear of the page: what is half on it would be cut off by it)
+      const u = union(origs.map(aabb)), x = clearOfPage({ x: u.x + on[0], y: u.y + on[1], w: u.w, h: u.h });
+      on = [on[0] + x, on[1]];
+    }
+    pushUndo(copy || from === to ? to : [from, to]);
     let list = origs;
     if (copy) {
       list = origs.map((s) => { const c = clone(s); reseq(c); return c; });
       unlinkCopies(origs, list, from);
     } else {
       for (const s of origs) fixWraps(from, s, 0, 0, true);
-      doc.pages[from].shapes = doc.pages[from].shapes.filter((s) => !origs.includes(s));
+      if (from !== to) doc.pages[from].shapes = doc.pages[from].shapes.filter((s) => !origs.includes(s));
     }
     const apart = (s) => { // (what the text went round stays on the old page)
       if (s.text) { delete s.text.wrap; delete s.text.wrap_seq; }
       (s.children || []).forEach(apart);
     };
     for (const s of list) { apart(s); shift(s, on[0], on[1]); }
-    insertShapes(to, list);
+    if (copy || from !== to) insertShapes(to, list);
     sel = { page: to, shape: list[list.length - 1], shapes: list };
     textSel = null;
     cellSel = null;
@@ -1812,12 +1982,12 @@
     const linked = (s) => { for (const f of chainOf(s) || []) redraw.add(f.page); (s.children || []).forEach(linked); };
     list.forEach(linked);
     for (const p of redraw) rerender(p);
-    setCurrent(to, true);
-    goToIfHidden(to);
+    setCurrent(isPark(to) ? at : to, true);
+    if (!isPark(to)) goToIfHidden(to);
     droppedAt = view.scrollTop;
     showSel();
     updateButtons();
-    announce((copy ? 'Copied to page ' : 'Moved to page ') + (to + 1));
+    announce((copy ? 'Copied ' : 'Moved ') + (isPark(to) ? 'beside the page' : 'to page ' + (to + 1)));
   }
 
   pagesEl.addEventListener('pointermove', (e) => {
@@ -1966,6 +2136,7 @@
     for (const x of [d.box, d.guide]) if (x && x.remove) x.remove();
     if (d.kind === 'draw') cancelTool();
     else if (d.kind !== 'band') { rerender(d.page != null ? d.page : sel ? sel.page : current); showSel(); }
+    placeParks();
     updateSelInfo();
     syncToolbar();
   }
@@ -1974,6 +2145,7 @@
     drag = null;
     if (!d) return;
     clearGuides();
+    if (!d.room) placeParks(); // (the page clicked on may be another one than before)
     document.body.classList.remove('copying');
     if (d.lifted) d.lifted.layer.remove(); // (its page is drawn again)
     markDropPage(-1);
@@ -2017,10 +2189,10 @@
       const copy = e && e.type === 'pointerup' && (e.ctrlKey || e.metaKey) && !d.nocopy;
       if (d.moved && !d.on) {
         rerender(page);
-        showNotes(['That was not on a page, so it is back where it was. Let go of it over a page.'], 6000);
-      } else if (d.moved && d.to !== page) {
+        showNotes([masterMode ? 'That was not on the page, so it is back where it was.' : 'That was not on a page, so it is back where it was. Let go of it over a page, or over the grey beside one.'], 6000);
+      } else if (d.moved && (d.to !== page || isPark(page))) {
         if (copy) rerender(page);
-        carryToPage(d.to, d.on, copy);
+        carryToPage(d.to, d.on, copy, d.at);
       } else if (d.moved && copy) {
         // Ctrl held when the button comes up: a copy goes there, as in Publisher
         rerender(page);
@@ -2065,6 +2237,7 @@
     } else if (d.kind === 'grid' && d.guide) {
       d.guide.remove();
     }
+    placeParks();
     updateSelInfo();
     syncToolbar();
   }
@@ -4781,7 +4954,7 @@
       for (const o of owners(s)) for (const p of o.paras) for (const r of p.runs) if (r.font) names.add(r.font);
       if (s.wordart && s.wordart.font) names.add(s.wordart.font);
     };
-    for (const p of doc.pages) for (const s of p.shapes) walk(s);
+    for (const p of everyPage()) for (const s of p.shapes) walk(s);
     return [...names].sort((a, b) => a.localeCompare(b));
   }
   function pickKind(input) {
@@ -4862,7 +5035,7 @@
     else format({ font: v });
     // a font CSS only finds by its full name: drawn again once it is ready (render.js prepareFonts)
     Promise.all([OpenPub.prepareFonts(null, [v]), meetFonts([v])]).then(([added, met]) => {
-      if ((added.length || (met && !editing)) && doc) for (let i = 0; i < doc.pages.length; i++) redraw(i);
+      if ((added.length || (met && !editing)) && doc) { for (let i = 0; i < doc.pages.length; i++) redraw(i); if (!editing) redrawParks(); }
     });
   }
   function choosePick(value) {
@@ -5333,7 +5506,7 @@
   function countStory(id) {
     let n = 0;
     const walk = (list) => { for (const s of list) { if (s.text && s.text.story === id) n++; if (s.children) walk(s.children); } };
-    doc.pages.forEach((pg) => walk(pg.shapes));
+    everyPage().forEach((pg) => walk(pg.shapes));
     return n;
   }
   /** "Break link": the text stops flowing on after the selected box; the boxes after it become
@@ -5520,6 +5693,8 @@
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
       add(ctxItem('Save as a page part…', '', partAsk));
       sep();
+      if (sel && isPark(sel.page)) add(ctxItem('Put on this page', '', unparkSelected));
+      else if (sel && !masterMode) add(ctxItem('Put beside the page', '', parkSelected));
       if (one) add(ctxItem(shape.locked ? 'Unlock' : 'Lock in place', '', () => lockObject(shape, !shape.locked)));
       if (one) add(ctxItem('Hide', '', () => { hideObject(shape, true); if (!objOpen()) showObjects(true); }));
       add(ctxItem('Objects list', 'Alt+F10', () => showObjects(true)));
@@ -5592,7 +5767,7 @@
       for (const o of owners(s)) for (const p of o.paras) for (const r of p.runs) count(r.color);
       for (const c of s.children || []) walk(c);
     };
-    if (doc) for (const p of doc.pages) { count(p.background); for (const s of p.shapes) walk(s); }
+    if (doc) for (const p of everyPage()) { count(p.background); for (const s of p.shapes) walk(s); }
     return [...n.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]).slice(0, 10);
   }
   /** The scheme's colours, each with its lighter and darker ones: colour -> what it is called.
@@ -5862,7 +6037,7 @@
   function docBorders() {
     const seen = new Map();
     const walk = (s) => { if (s.border_art && Array.isArray(s.border_art.tiles)) seen.set(s.border_art.tiles.join(','), s.border_art.tiles); (s.children || []).forEach(walk); };
-    if (doc) for (const p of doc.pages) p.shapes.forEach(walk);
+    if (doc) for (const p of everyPage()) p.shapes.forEach(walk);
     return [...seen.values()];
   }
   /** The border list: the built-in ones, then the publication's own. */
@@ -5919,7 +6094,7 @@
   function freshStory() {
     let n = lastStory;
     const walk = (list) => { for (const s of list) { if (s.text && s.text.story > n) n = s.text.story; if (s.children) walk(s.children); } };
-    doc.pages.forEach((pg) => walk(pg.shapes));
+    everyPage().forEach((pg) => walk(pg.shapes));
     lastStory = n + 1;
     return lastStory;
   }
@@ -6669,7 +6844,7 @@
   function allOwners() {
     const out = [];
     const inRuns = (o) => { for (const p of o.paras || []) for (const r of p.runs || []) if (r.object) for (const x of owners(r.object)) { out.push(x); inRuns(x); } };
-    for (const pg of doc.pages) for (const s of pg.shapes) for (const o of owners(s)) { out.push(o); inRuns(o); }
+    for (const pg of everyPage()) for (const s of pg.shapes) for (const o of owners(s)) { out.push(o); inRuns(o); }
     return out;
   }
   const lookOf = (st) => ({ font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0 });
@@ -6741,6 +6916,7 @@
     }
     setDirty(true);
     for (let i = 0; i < doc.pages.length; i++) rerender(i);
+    redrawParks();
     syncToolbar();
     showNotes([`${name} updated: ${n} paragraph${n === 1 ? '' : 's'} in this publication now look${n === 1 ? 's' : ''} like this.`], 5000);
     return n;
@@ -6754,6 +6930,7 @@
     pushUndo();
     const n = OpenPubSchemes.recolour(doc, scheme, all);
     for (let i = 0; i < doc.pages.length; i++) redraw(i);
+    redrawParks();
     drawObjects();
     updateButtons();
     syncToolbar();
@@ -6779,6 +6956,7 @@
     pushUndo();
     const n = OpenPubSchemes.setFonts(doc, pair);
     for (let i = 0; i < doc.pages.length; i++) rerender(i);
+    redrawParks();
     if (sel) showSel();
     syncToolbar();
     const over = [...full()].filter((s) => !before.has(s)).length;
@@ -7528,7 +7706,24 @@
       fixWraps(sel.page, sh, dx, dy, false);
     }
     rerender(sel.page);
+    settlePlace();
     syncToolbar();
+  }
+  /** What was moved off the page altogether by the arrow keys or a typed position goes to the grey
+   * beside it, where it can be seen; and back. (One step to undo, with the move itself.) */
+  function settlePlace() {
+    if (!sel || masterMode || !undoStack.length) return;
+    const page = sel.page, u = union(sel.shapes.map(aabb)), W = doc.width, H = doc.height;
+    const off = u.x + u.w <= 0 || u.x >= W || u.y + u.h <= 0 || u.y >= H;
+    if (off === isPark(page)) { if (off) placeParks(); return; }
+    const was = undoStack[undoStack.length - 1];
+    if (was.all || was.more || was.page !== page) return;
+    const row = off ? rowOf(page) : null, left = u.x + u.w / 2 < W / 2;
+    carryToPage(off ? (left ? PARK_L : PARK_R) : current, [0, 0], false, row && (left ? row[0] : row[row.length - 1]));
+    // (the step just made has both pages as they were after the move: its own page is the one of before)
+    const step = undoStack.pop();
+    step.json = was.json;
+    undoStack[undoStack.length - 1] = step;
   }
 
   /** Exact position / size from the ribbon (points). */
@@ -7556,6 +7751,7 @@
       }
     }
     rerender(page);
+    settlePlace();
     syncToolbar();
   }
   function setRotation(v) {
@@ -8732,10 +8928,12 @@
     pushUndo(page);
     clip.n++;
     const off = page === clip.page ? 12 * (clip.n - (clip.cut ? 1 : 0)) : 0;
+    // (copied beside the page: onto the page it goes)
+    const onto = isPark(clip.page) ? ontoPage(union(clip.shapes.map(aabb))) : [off, off];
     const copies = clip.shapes.map((s) => {
       const c = clone(s);
       reseq(c);
-      if (off) shift(c, off, off);
+      if (onto[0] || onto[1]) shift(c, onto[0], onto[1]);
       return c;
     });
     restory(copies);
@@ -9376,6 +9574,7 @@
     if (!TEMPLATES[id]) return;
     const pages = templatePages(id, doc.width, doc.height);
     doc.pages = pages.map((shapes, i) => ({ name: 'Page ' + (i + 1), number: i + 1, shapes }));
+    setParks([]);
   }
   /** File > New: the designs in their groups, each card with a small picture of its first page. */
   function fillTemplates() {
@@ -9790,6 +9989,7 @@
       (s.children || []).forEach(walk);
     };
     for (const p of d.pages) p.shapes.forEach(walk);
+    if (Array.isArray(d.scratch)) d.scratch.forEach(walk);
     return m;
   }
 
@@ -9849,6 +10049,7 @@
     $('savebar').hidden = true;
     if (masterMode) setMasterMode(false);
     nextSeq = Math.max(1000000, maxSeq(doc) + 1);
+    openParks();
     hideSel();
     document.body.classList.add('has-doc');
     $('file').hidden = true;
@@ -10293,6 +10494,7 @@
     const missing = new Set();
     const jobs = [];
     for (const im of root.querySelectorAll('img')) {
+      if (im.closest('.sheet.park')) continue; // (not printed)
       jobs.push((async () => {
         let ok = await decoded(im);
         if (ok && im.opMask && !(await fetched(im.opMask))) ok = false;
@@ -11316,7 +11518,7 @@
         const next = list[i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + n) % n];
         select(page, next);
         view.focus({ preventScroll: true });
-        announce(`${describeShape(next)}. ${list.indexOf(next) + 1} of ${n} on page ${page + 1}.`);
+        announce(`${describeShape(next)}. ${list.indexOf(next) + 1} of ${n} ${isPark(page) ? 'beside the page' : 'on page ' + (page + 1)}.`);
         return;
       }
     }

@@ -251,7 +251,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     spread.checked = false;
     spread.dispatchEvent(new Event('change', { bubbles: true }));
     await wait(700);
-    check('...and one page at a time again when it is switched off', document.querySelectorAll('#pages > .sheet').length === 4 && !document.querySelector('#pages > .row'));
+    check('...and one page at a time again when it is switched off', document.querySelectorAll('#pages > .sheet:not(.park)').length === 4 && !document.querySelector('#pages > .row'));
 
     // ---- the Word documents and the PDF (looked into by the runner)
     T.send({ cmd: 'docx', doc: OpenPubApp.docJson(), path: out + 'compat.docx' });

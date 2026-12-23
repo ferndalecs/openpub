@@ -3407,6 +3407,8 @@
       }
     };
     doc.pages.forEach((pg, i) => walk(pg.shapes, i));
+    // (what is beside the pages, where app.js keeps it)
+    for (const i of [-100, -101]) if (doc.pages[i]) walk(doc.pages[i].shapes, i);
     const out = new Map();
     for (const [id, frames] of byStory) {
       if (frames.length < 2 || !frames.some((f) => f.shape.text.chain)) continue;

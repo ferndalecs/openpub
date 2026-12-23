@@ -182,6 +182,8 @@ struct ContentsInfo {
     height: Option<f64>,
     pages: Vec<PageInfo>,
     guides: HashMap<u32, GuideChunk>,
+    /// What is on the scratch area, beside the pages.
+    scratch: Vec<u32>,
     palette: Vec<[u8; 3]>,
     default_tab: Option<f64>,
     /// page numbers: the first section's style (0 1, 1 I, 2 i, 3 A, 4 a) and first number
@@ -389,6 +391,11 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
     // them.) One with something on it is kept, to be safe.
     let own = built_in_pages(&page_order).to_vec();
     for seq in page_order {
+        // (the first of them is the scratch area, the grey beside the pages: tools/makeprobe25.vbs)
+        if own.first() == Some(&seq) {
+            info.scratch = pages.remove(&seq).map(|p| p.shapes).unwrap_or_default();
+            continue;
+        }
         if own.contains(&seq) && pages.get(&seq).is_some_and(|p| p.shapes.is_empty()) {
             continue;
         }
@@ -1721,6 +1728,24 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
             doc.masters.clear();
         }
     }
+    // what is parked beside the pages: read as one more page, which is taken off again at the end.
+    // (Its objects are measured from the corner of the page they are nearest to, not from its middle.)
+    {
+        let (hw, hh) = ((page_w / 2.0 * PT) as i32, (page_h / 2.0 * PT) as i32);
+        let mut page = Page::default();
+        let mut v = info.scratch.clone();
+        v.sort_by_key(|s| stack.get(s).copied().unwrap_or((usize::MAX, 0)));
+        for sh in v.iter().filter_map(|s| by_seq.get(s)) {
+            let mut sh = EShape::clone(sh);
+            if let Some(a) = sh.anchor.as_mut() {
+                let dx = if sh.edges & 1 != 0 { hw } else { -hw };
+                let dy = if sh.edges & 2 != 0 { hh } else { -hh };
+                *a = [a[0].saturating_add(dx), a[1].saturating_add(dy), a[2].saturating_add(dx), a[3].saturating_add(dy)];
+            }
+            cv.convert(&sh, None, false, &mut page.shapes);
+        }
+        doc.pages.push(page);
+    }
     doc.images = cv.images;
     if let Some(t) = &cv.text {
         doc.styles = t.named_styles();
@@ -1768,5 +1793,6 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
     }
     compute_wraps(&mut doc);
     crate::fonts::attach(&mut doc);
+    doc.scratch = doc.pages.pop().map(|p| p.shapes).unwrap_or_default();
     Ok(doc)
 }

@@ -87,7 +87,9 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
         }
     }
     // (format 7) no page number on the first page
-    let needed = if recolored(doc) {
+    let needed = if doc.get("scratch").and_then(|s| s.as_array()).is_some_and(|s| !s.is_empty()) {
+        12
+    } else if recolored(doc) {
         11
     } else if drops(doc) {
         10
@@ -224,6 +226,7 @@ pub fn read(path: &Path) -> Result<Document, String> {
         for p in &mut doc.pages {
             slants(&mut p.shapes);
         }
+        slants(&mut doc.scratch);
     }
     if doc.pages.is_empty() {
         return Err("The document is damaged: it has no pages.".into());
@@ -255,6 +258,20 @@ pub fn read(path: &Path) -> Result<Document, String> {
 mod tests {
     use super::*;
     use openpub_core::model::{Page, Shape, WordArt};
+
+    /// What is parked beside the pages is saved, in a format older versions warn about.
+    #[test]
+    fn keeps_what_is_beside_the_pages() {
+        let mut doc = doc_with_wordart(136);
+        let path = std::env::temp_dir().join(format!("openpub-test-beside-{}.opub", std::process::id()));
+        write(&doc, &path).unwrap();
+        assert_eq!(read(&path).unwrap().format, 1);
+        doc.scratch.push(Shape { kind: "shape".into(), x: -120.0, w: 80.0, h: 40.0, ..Default::default() });
+        write(&doc, &path).unwrap();
+        let back = read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((back.format, back.newer.is_none(), back.scratch.len(), back.scratch[0].x, back.pages[0].shapes.len()), (12, true, 1, -120.0, 1));
+    }
 
     fn doc_with_wordart(shape_type: u16) -> Document {
         let wa = Shape { shape_type, wordart: Some(WordArt { text: "Hi".into(), ..Default::default() }), ..Default::default() };

@@ -215,6 +215,9 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Publisher. The pages scroll while it is held at the edge of the view, a page in the page list
     takes it too, Ctrl leaves the original and takes a copy, and one Undo puts it back. Let go
     where there is no page, it goes back where it was.
+  * **The grey beside the pages** (0.3.92) holds objects for later, as Publisher's scratch area does:
+    drag something there, or right-click > *Put beside the page*. It stays beside every page, is
+    saved with the publication and read from Publisher files, and is never printed or exported.
   * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
     in black and white, sepia, one of the publication's scheme colours or any other colour, as
     Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes

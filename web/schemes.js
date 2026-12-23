@@ -114,10 +114,12 @@
     walk(shapes);
     return { mark, fill };
   }
+  // (what is beside the pages, where app.js keeps it)
+  const everyPage = (doc) => doc.pages.concat([-100, -101].map((i) => doc.pages[i]).filter(Boolean));
   /** The same for a whole publication. */
   function each(doc, fn) {
     const area = Math.max(1, doc.width * doc.height), { mark, fill } = eachIn([], area, fn);
-    for (const p of doc.pages) { mark(p, ['background'], 1, 'background_sc'); fill(p.background_fill, 1); eachIn(p.shapes, area, fn); }
+    for (const p of everyPage(doc)) { mark(p, ['background'], 1, 'background_sc'); fill(p.background_fill, 1); eachIn(p.shapes, area, fn); }
     for (const m of doc.masters || []) eachIn(m.shapes, area, fn);
     for (const st of Object.values(doc.styles || {})) mark(st, ['color'], 0.0005);
   }
@@ -179,7 +181,7 @@
   function eachPara(doc, fn) {
     const list = (l) => { for (const p of l || []) { fn(p); for (const r of p.runs || []) if (r.object) walk([r.object]); } };
     const walk = (l) => { for (const s of l || []) { if (s.text) list(s.text.paras); for (const c of (s.table && s.table.cells) || []) list(c.paras); walk(s.children); } };
-    for (const p of doc.pages) walk(p.shapes);
+    for (const p of everyPage(doc)) walk(p.shapes);
     for (const m of doc.masters || []) walk(m.shapes);
   }
   const letters = (font) => !!font && !PICTURES.test(font) && !CODE.test(font);

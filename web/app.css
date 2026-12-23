@@ -432,6 +432,14 @@ body:not(.has-doc) #rcorner, body:not(.has-doc) #hruler, body:not(.has-doc) #vru
 .thumb.dragging { opacity: .45; }
 #thumbs .thumb.dropin { background: var(--accent-soft); }
 #thumbs .thumb.dropin .frame { box-shadow: 0 0 0 3px var(--accent); }
+/* what is beside the pages (Publisher's scratch area): over them, only its objects to be clicked */
+#pages { position: relative; }
+.sheet.park { position: absolute; z-index: 1; background: none; box-shadow: none; pointer-events: none; }
+.sheet.park .clip, .sheet.park .op-page-wrap, .sheet.park .op-page { overflow: visible !important; background: none !important; pointer-events: none; }
+.sheet.park .op-page > .op-shape:not(.op-hollow) { pointer-events: auto; }
+.sheet.park .op-onwhite { background: #fff; }
+body.master-mode .sheet.park { display: none; }
+.parkroom { position: absolute; left: 100%; top: 0; height: 1px; pointer-events: none; }
 /* objects on their way to another page: over all of them, not cut off at the edge of their own */
 .sheet .op-page-wrap.dragged { overflow: visible !important; z-index: 4; pointer-events: none; }
 .sheet .op-page-wrap.dragged > .op-page { overflow: visible; background: none !important; }
@@ -702,7 +710,8 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   .sheet { box-shadow: none !important; break-after: page; break-inside: avoid; margin: 0; }
   /* (only the master-page view's dimming: a shape's own filter is its shadow) */
   body.master-mode .sheet .op-own { opacity: 1 !important; filter: none !important; }
-  .sheet.blank { display: none; }
+  .sheet.blank, .sheet.park, .parkroom { display: none !important; }
+  #pages { margin-left: 0 !important; width: auto !important; }
   #pages > .sheet:last-child { break-after: auto; }
   #view { height: auto; }
 }

@@ -41,6 +41,11 @@ pub struct Document {
     /// The font scheme chosen in OpenPub (0.3.83).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_scheme: Option<FontScheme>,
+    /// What is parked beside the pages (0.3.92): Publisher's scratch area. One for the whole
+    /// publication, seen beside whichever page is being worked on; never printed or exported.
+    /// Placed from the corner of the page, as a page's own objects are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scratch: Vec<Shape>,
     /// Distance between default tab stops.
     pub default_tab: f64,
     /// Vertical metrics of the fonts used (Publisher spaces lines with them).
@@ -112,7 +117,8 @@ pub struct FontScheme {
 ///      shapes filled with a texture (`Fill::tile`)
 ///  11  (0.3.89) pictures in shades of one colour (`Shape::recolor`), text that isn't hyphenated
 ///      (`TextBody::no_hyphen`, `Table::no_hyphen`)
-pub const OPUB_FORMAT: u32 = 11;
+///  12  (0.3.92) objects parked beside the pages (`Document::scratch`)
+pub const OPUB_FORMAT: u32 = 12;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)

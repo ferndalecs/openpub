@@ -52,6 +52,24 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     } else {
         doc
     };
+    // linked text that starts in a box parked beside the pages: it starts in the first box that is
+    // on a page (the file has no other place for it)
+    let begun;
+    let doc = if doc.scratch.iter().any(|s| s.text.as_ref().is_some_and(|t| t.story != 0 && t.chain == 0 && !t.paras.is_empty())) {
+        let mut d = doc.clone();
+        for s in &doc.scratch {
+            let Some(t) = s.text.as_ref().filter(|t| t.story != 0 && t.chain == 0 && !t.paras.is_empty()) else { continue };
+            let on_pages = d.pages.iter_mut().flat_map(|p| p.shapes.iter_mut()).filter_map(|s| s.text.as_mut()).filter(|x| x.story == t.story && x.chain > 0);
+            if let Some(first) = on_pages.min_by_key(|x| x.chain) {
+                first.chain = 0;
+                first.paras = t.paras.clone();
+            }
+        }
+        begun = d;
+        &begun
+    } else {
+        doc
+    };
     // a place for a word from a mail merge list shows the column's name
     let named;
     let doc = if serde_json::to_string(&doc.pages).is_ok_and(|s| s.contains("\"field\":\"merge:")) {

@@ -39,7 +39,7 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     T.select(page, bySeq(partly)); T.setGeom('x', W - 30); T.setGeom('y', 300); await wait(150);
     T.addBasic(1); await wait(150);
     const gone = lastSeq();
-    T.select(page, bySeq(gone)); T.setGeom('x', -400); T.setGeom('y', H + 80); await wait(150);
+    Object.assign(bySeq(gone), { x: -400, y: H + 80 }); T.select(page, null); await wait(150); // (typed, that would park it beside the page)
     T.addText(); await wait(150); T.commitEdit(); await wait(150);
     const empty = lastSeq();
     T.select(page, bySeq(empty)); T.setGeom('x', 60); T.setGeom('y', 500); await wait(150);

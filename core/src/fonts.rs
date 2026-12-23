@@ -185,8 +185,8 @@ pub fn used(doc: &crate::model::Document) -> std::collections::BTreeSet<String> 
         }
     }
     let mut names = std::collections::BTreeSet::new();
-    for p in &doc.pages {
-        for s in &p.shapes {
+    for shapes in doc.pages.iter().map(|p| &p.shapes).chain([&doc.scratch]) {
+        for s in shapes {
             walk(s, &mut names);
         }
     }

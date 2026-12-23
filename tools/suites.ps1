@@ -72,6 +72,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'realobj', 150),
   @('samples\Worksheet_8.pub', 'realui', 150),
   @('samples\Worksheet_8.pub', 'realpages', 150),
+  @('samples\Worksheet_8.pub', 'realpark', 150),
+  @('samples\probe\probe-scratch.pub', 'parktest', 60),
   @('samples\probe\probe-frames.pub', 'framestest2', 60),
   @('samples\probe\probe-number-uroman7.pub', 'numdatetest', 150),
   @('samples\Worksheet_8.pub', 'cliptest', 240),
@@ -88,6 +90,7 @@ foreach ($t in $tests) {
     python tools\make-newer-opub.py app\fixtures\0.3.47.opub out\newer.opub | Out-Null
   }
   if ($t[1] -eq 'pdftest') { Remove-Item out\pdf-y7.pdf, out\pdfbook-y7.pdf -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'parktest') { Remove-Item out\park.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'splittest') { Remove-Item out\pdf-cymru.pdf -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'wrapuitest') { Remove-Item out\wrap-*.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'gaptest') { Remove-Item out\gap-picshape.docx, out\gap-links.pdf -ErrorAction SilentlyContinue }
@@ -151,6 +154,11 @@ foreach ($t in $tests) {
     $n = (Select-String -Path out\log-pictest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
     python tools\pagepics.py out\pagepics Worksheet_8 $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pagepics] ' + $_.Line }
     python tools\docx-inside.py pagepics out\pic-pages.docx $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
+  }
+  # (what is parked beside the pages is not printed, and makes no page more)
+  if ($t[1] -eq 'parktest') {
+    $n = (Select-String -Path out\log-parktest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
+    python tools\parkpdf.py out\park.pdf $n 'Right of page one' 'Made on the scratch area' | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[parkpdf] ' + $_.Line }
   }
   # (the page numbers' style and start, in the Word document numdatetest wrote)
   if ($t[1] -eq 'numdatetest') { python tools\docx-inside.py numbers out\numdate.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }

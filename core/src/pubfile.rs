@@ -137,6 +137,8 @@ struct EShape {
     props: HashMap<u16, u32>,
     complex: HashMap<u16, Vec<u8>>,
     anchor: Option<[i32; 4]>,
+    /// For an object on the scratch area: measured from the page's right (1) or bottom (2) edge.
+    edges: u32,
     child_anchor: Option<[i32; 4]>,
     group_rect: Option<[i32; 4]>,
     seq: Option<u32>,
@@ -470,6 +472,7 @@ fn parse_sp(d: &[u8], start: usize, end: usize) -> EShape {
                 if !table && (1..=4).filter(|id| int(&bs, *id).is_some()).count() >= 2 {
                     let at = |id: u8| int(&bs, id).unwrap_or(0) as i32;
                     sh.anchor = Some([at(1), at(2), at(3), at(4)]);
+                    sh.edges = int(&bs, 5).unwrap_or(0);
                 } else if let Some(t) = bs.iter().find(|x| x.id == 2 && x.ty == 0x68).and_then(|x| if let BVal::Int(v) = x.val { Some(v) } else { None }) {
                     let g = |id: u8| int(&bs, id).unwrap_or(0);
                     match int(&bs, 1) {
@@ -1409,6 +1412,7 @@ fn fmt_eshape(s: &EShape, indent: usize, out: &mut String) {
     }
     let rc: Vec<String> = s.recs.iter().map(|(t, i, o, l)| format!("{t:x}/{i:x}@{o:x}+{l}")).collect();
     let _ = writeln!(out, "{pad}   recs {}", rc.join(" "));
+    let _ = writeln!(out, "{pad}   anchor {}", s.anchor_dbg);
     let cx: Vec<String> = s.complex.iter().map(|(k, v)| format!("{k:x}:{}b", v.len())).collect();
     if !cx.is_empty() {
         let _ = writeln!(out, "{pad}   complex {}", cx.join(" "));

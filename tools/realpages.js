@@ -61,7 +61,8 @@ suite([
     T.goTo(a + 1); await wait(150); await press('Escape');
     const b0 = box(find(a + 1, r)).join(), undos = S().undo, v = vis(), s = T.sheets()[a + 1].el.getBoundingClientRect();
     const grey = [Math.min(v.right - 60, s.right + 200), mid(elOn(a + 1, r))[1]];
-    await drag(mid(elOn(a + 1, r)), grey, ALT, async () => { check('beside the pages it can still be seen', !!document.querySelector('.dragged .op-shape') && $('selinfo').textContent === 'Not on a page', $('selinfo').textContent); });
+    grey[1] = v.top - 60; // (over the ribbon; the grey beside a page is a place of its own: realpark)
+    await drag(mid(elOn(a + 1, r)), grey, ALT, async () => { check('over the ribbon the bottom bar says it is not on a page', $('selinfo').textContent === 'Not on a page', $('selinfo').textContent); });
     check('let go there it is back where it was', box(find(a + 1, r)).join() === b0 && S().undo === undos && !!elOn(a + 1, r), [box(find(a + 1, r)), b0]);
     check('and OpenPub says why', !$('notes').hidden && /not on a page/i.test($('notes').textContent), $('notes').textContent.slice(0, 80));
     T.goTo(a); await wait(150);
