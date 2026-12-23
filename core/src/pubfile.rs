@@ -828,8 +828,8 @@ struct Token {
     /// first character, counted from the start of the story, and how many characters
     start: usize,
     len: usize,
-    /// 1 a web address, 3 another page of the publication, 4 an e-mail address, 6 a date or
-    /// time, -5 the page number
+    /// 1 a web address, 2 the previous (1), next (2), first (3) or last (4) page, 3 another page
+    /// of the publication, 4 an e-mail address, 6 a date or time, -5 the page number
     kind: i32,
     text: Option<String>,
 }
@@ -893,7 +893,8 @@ fn tokens(d: &[u8], r: &QRef) -> Vec<Token> {
     out
 }
 
-/// The web or e-mail address in a link stored with an object (the drawing property 0x382, a
+/// Where a link stored with an object goes: a web or e-mail address, or a page of the publication
+/// (as `Shape::link` says it). It is in the drawing property 0x382 (a
 /// "hyperlink object" as Office documents it in [MS-OSHARED] 2.3.7.1): a class id, a version
 /// and flags, then whichever of a display name, a frame name and an address the flags say.
 fn hlink_address(b: &[u8]) -> Option<String> {
@@ -919,6 +920,19 @@ fn hlink_address(b: &[u8]) -> Option<String> {
     }
     if flags & 0x01 == 0 {
         return None; // (a place in this publication)
+    }
+    /// A file - or, as Publisher writes a page of the publication (tools/makeprobe27.vbs), a file
+    /// called "pubref:<which>,<page>": which is ohpd for that page itself, or first, last, next, back.
+    const FILE_MONIKER: [u8; 16] = [0x03, 0x03, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
+    if flags & 0x100 == 0 && b.get(at..at + 16)? == FILE_MONIKER {
+        let n = u32_at(b, at + 18)? as usize;
+        let name = b.get(at + 22..(at + 22).checked_add(n)?)?.split(|c| *c == 0).next()?;
+        let (which, page) = std::str::from_utf8(name).ok()?.strip_prefix("pubref:")?.split_once(',')?;
+        return match which {
+            "ohpd" => page.parse::<u32>().ok().filter(|p| *p > 0).map(|p| format!("page:{p}")),
+            "first" | "last" | "next" | "back" => Some(format!("page:{which}")),
+            _ => None,
+        };
     }
     let address = if flags & 0x100 != 0 {
         string(b, &mut at)?
@@ -1191,16 +1205,21 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
                 }
                 continue;
             }
-            if !matches!(t.kind, 1 | 3 | 4) {
+            if !matches!(t.kind, 1..=4) {
                 continue;
             }
             // (to another page: the string is one character, the page's number in the file -
             // whether there is such a page is seen when the pages are built)
-            let page = t.text.as_deref().filter(|_| t.kind == 3).and_then(|a| {
+            let page = t.text.as_deref().filter(|_| matches!(t.kind, 2 | 3)).and_then(|a| {
                 let mut c = a.chars();
-                c.next().filter(|_| c.next().is_none()).map(|c| format!("page:{}", c as u32))
+                let c = c.next().filter(|_| c.next().is_none())? as u32;
+                match (t.kind, c) {
+                    (3, _) => Some(format!("page:{c}")),
+                    (_, 1..=4) => Some(format!("page:{}", ["back", "next", "first", "last"][c as usize - 1])),
+                    _ => None,
+                }
             });
-            let address = t.text.as_deref().filter(|_| t.kind != 3).map(|a| match crate::model::web_address(a) {
+            let address = t.text.as_deref().filter(|_| !matches!(t.kind, 2 | 3)).map(|a| match crate::model::web_address(a) {
                 None if t.kind == 4 => format!("mailto:{}", a.trim()),
                 _ => a.to_string(),
             });
@@ -1258,6 +1277,11 @@ pub fn dump_text(path: &std::path::Path) -> Result<String, String> {
     let _ = writeln!(out, "colors {:x?}", q.colors);
     for (i, (rb, pb)) in q.style_blocks.iter().enumerate() {
         let _ = writeln!(out, "style {i}: C {} | P {}", blocks_inline(rb), blocks_inline(pb));
+    }
+    for r in quill_refs(&s.quill).iter().filter(|r| r.name == "TOKN") {
+        for t in tokens(&s.quill, r) {
+            let _ = writeln!(out, "token story {} at {}+{} kind {} {:?}", r.id, t.start, t.len, t.kind, t.text);
+        }
     }
     for r in quill_refs(&s.quill).iter().filter(|r| r.name == "TCD " || r.name == "STRS" || r.name == "SYID") {
         let v: Vec<u32> = (0..(r.len / 4).min(40)).filter_map(|i| u32_at(&s.quill, r.offset + i * 4)).collect();
@@ -1416,6 +1440,9 @@ fn fmt_eshape(s: &EShape, indent: usize, out: &mut String) {
     let cx: Vec<String> = s.complex.iter().map(|(k, v)| format!("{k:x}:{}b", v.len())).collect();
     if !cx.is_empty() {
         let _ = writeln!(out, "{pad}   complex {}", cx.join(" "));
+        if let Some(b) = s.complex.get(&0x382) {
+            let _ = writeln!(out, "{pad}   link {}", b.iter().map(|x| format!("{x:02x}")).collect::<String>());
+        }
     }
     for c in &s.children {
         fmt_eshape(c, indent + 2, out);
@@ -1598,6 +1625,19 @@ mod link_tests {
         assert_eq!(hlink_address(&hlink(0x103, &[string("mailto:office@example.org")])).as_deref(), Some("mailto:office@example.org"));
         // not web or e-mail addresses: a place in the publication, a file, a script
         assert_eq!(hlink_address(&hlink(8, &[string("page2")])), None);
+        // a page of the publication, as Publisher wrote them; and a file
+        let file = |s: &str| {
+            let mut b = vec![0x03, 0x03, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46, 0, 0];
+            b.extend(le(s.len() as u32 + 1));
+            b.extend(s.as_bytes());
+            b.extend([0, 0xff, 0xff, 0xad, 0xde]);
+            b.extend([0u8; 20]);
+            b
+        };
+        for (stored, link) in [("pubref:ohpd,296", Some("page:296")), ("pubref:first,266", Some("page:first")), ("pubref:last,299", Some("page:last")), ("pubref:next,293", Some("page:next")), ("pubref:back,299", Some("page:back")), ("pubref:ohpd,0", None), ("pubref:other,1", None), ("pubref:ohpd", None), ("C:\\Files\\notes.docx", None)] {
+            assert_eq!(hlink_address(&hlink(1, &[file(stored)])).as_deref(), link, "{stored}");
+        }
+        assert_eq!(hlink_address(&hlink(1, &[file("pubref:ohpd,296")])[..50]), None, "cut short");
         assert_eq!(hlink_address(&hlink(0x103, &[string("file:///c:/windows/notepad.exe")])), None);
         assert_eq!(hlink_address(&hlink(3, &[url("javascript:alert(1)")])), None);
         // damaged: cut short anywhere, or lengths that run off the end

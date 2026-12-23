@@ -33,6 +33,36 @@ fn name_merge_fields(s: &mut Shape) {
     s.children.iter_mut().for_each(name_merge_fields);
 }
 
+/// A link to the start of a page of the Word document: this and the page's place, from 1.
+const BOOKMARK: &str = "#op_page_";
+
+/// Calls `f` for every link of an object and its words. A group's link becomes its members' (Word
+/// gets the members one by one).
+fn to_bookmarks(s: &mut Shape, group: Option<&str>, f: &mut dyn FnMut(&mut Option<String>)) {
+    if s.link.is_none() {
+        s.link = group.map(str::to_string);
+    }
+    let own = s.link.clone().filter(|_| !s.children.is_empty());
+    s.children.iter_mut().for_each(|c| to_bookmarks(c, own.as_deref(), f));
+    f(&mut s.link);
+    let runs = |paras: &mut Vec<Para>, f: &mut dyn FnMut(&mut Option<String>)| {
+        for r in paras.iter_mut().flat_map(|p| p.runs.iter_mut()) {
+            f(&mut r.link);
+            if let Some(o) = r.object.as_deref_mut() {
+                to_bookmarks(o, None, f);
+            }
+        }
+    };
+    if let Some(t) = s.text.as_mut() {
+        runs(&mut t.paras, f);
+        t.exact.iter_mut().flat_map(|x| x.styles.iter_mut()).for_each(|r| f(&mut r.link));
+    }
+    for c in s.table.iter_mut().flat_map(|t| t.cells.iter_mut()) {
+        runs(&mut c.paras, f);
+        c.exact.iter_mut().flat_map(|x| x.styles.iter_mut()).for_each(|r| f(&mut r.link));
+    }
+}
+
 /// Writes `doc` as a Word document.
 pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String> {
     // hidden objects aren't exported
@@ -144,6 +174,20 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     for p in &mut laid.pages {
         turn_lines(&mut p.shapes);
     }
+    // links to a page of the publication: to a bookmark at the start of that page
+    let ids: Vec<u32> = laid.pages.iter().map(|p| p.id).collect();
+    let mut marked = vec![false; ids.len()];
+    for (at, p) in laid.pages.iter_mut().enumerate() {
+        for s in &mut p.shapes {
+            to_bookmarks(s, None, &mut |link| {
+                if link.as_deref().is_some_and(|l| l.starts_with("page:")) {
+                    let to = crate::model::linked_page(link.as_deref().unwrap_or(""), at, &ids);
+                    to.into_iter().for_each(|to| marked[to] = true);
+                    *link = to.map(|to| format!("{BOOKMARK}{}", to + 1));
+                }
+            });
+        }
+    }
     let mut ex = Exporter {
         doc: &laid,
         next_id: 1,
@@ -156,6 +200,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         images: &doc.images,
         image_colors: HashMap::new(),
         links: Vec::new(),
+        marked,
         no_hyphen: false,
         link: None,
         descr: None,
@@ -815,8 +860,10 @@ struct Exporter<'a> {
     images: &'a [crate::model::Image],
     /// Average colour of pictures used as WordArt fills (Word can't fill letters with one).
     image_colors: HashMap<usize, Option<String>>,
-    /// Web and e-mail addresses objects link to (relationship rIdLink<index>).
+    /// Web and e-mail addresses (and bookmarks) objects and words link to (relationship rIdLink<index>).
     links: Vec<String>,
+    /// The pages something links to: they start with a bookmark.
+    marked: Vec<bool>,
     /// Whether the text being written is never hyphenated (`TextBody::no_hyphen`).
     no_hyphen: bool,
     /// The link of the object being written.
@@ -1015,6 +1062,9 @@ impl<'a> Exporter<'a> {
                     out.push_str(&section_props(doc, section, true));
                 }
                 out.push_str("</w:pPr>");
+                if i == 0 && self.marked.get(pi) == Some(&true) {
+                    let _ = write!(out, "<w:bookmarkStart w:id=\"{pi}\" w:name=\"{}{}\"/><w:bookmarkEnd w:id=\"{pi}\"/>", &BOOKMARK[1..], pi + 1);
+                }
                 if !d.is_empty() {
                     out.push_str("<w:r><w:rPr><w:noProof/><w:sz w:val=\"2\"/><w:szCs w:val=\"2\"/></w:rPr>");
                     out.push_str(d);
@@ -1026,9 +1076,19 @@ impl<'a> Exporter<'a> {
         out
     }
 
+    /// A link around some words: to an address, or to the bookmark of a page.
+    fn hyperlink(&mut self, to: &str, runs: &str) -> String {
+        if let Some(mark) = to.strip_prefix('#') {
+            return format!("<w:hyperlink w:anchor=\"{mark}\" w:history=\"1\">{runs}</w:hyperlink>");
+        }
+        self.links.push(to.to_string());
+        let id = self.links.len() - 1;
+        format!("<w:hyperlink xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{id}\" w:history=\"1\">{runs}</w:hyperlink>")
+    }
+
     /// Appends the `<w:drawing>` elements for a shape (groups are flattened).
     fn shape(&mut self, s: &Shape, page: u32, out: &mut Vec<String>) {
-        // a link on the object: web and e-mail addresses only
+        // a link on the object
         self.link = s.link.as_deref().and_then(web_link).map(|u| {
             self.links.push(u.to_string());
             self.links.len() - 1
@@ -1444,14 +1504,9 @@ impl<'a> Exporter<'a> {
                 }
                 at += width + add;
             }
-            // linked words: a hyperlink around the piece (web and e-mail addresses only)
+            // linked words: a hyperlink around the piece
             if let Some(u) = run.link.as_deref().and_then(web_link) {
-                self.links.push(u.to_string());
-                let _ = write!(
-                    o,
-                    "<w:hyperlink xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{}\" w:history=\"1\">{piece}</w:hyperlink>",
-                    self.links.len() - 1
-                );
+                o.push_str(&self.hyperlink(u, &piece));
             } else {
                 o.push_str(&piece);
             }
@@ -2083,16 +2138,9 @@ impl<'a> Exporter<'a> {
             if r.text.is_empty() {
                 continue;
             }
-            // linked words: a hyperlink around the run (web and e-mail addresses only)
+            // linked words: a hyperlink around the run
             if let Some(u) = r.link.as_deref().and_then(web_link) {
-                self.links.push(u.to_string());
-                let _ = write!(
-                    runs,
-                    "<w:hyperlink xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{}\" w:history=\"1\"><w:r>{}{}</w:r></w:hyperlink>",
-                    self.links.len() - 1,
-                    rpr(r, hide),
-                    text_xml(&r.text, &r.font)
-                );
+                runs.push_str(&self.hyperlink(u, &format!("<w:r>{}{}</w:r>", rpr(r, hide), text_xml(&r.text, &r.font))));
                 continue;
             }
             let _ = write!(runs, "<w:r>{}{}</w:r>", rpr_raised(r, hide, self.raise(p, r)), text_xml(&r.text, &r.font));
@@ -2402,7 +2450,6 @@ fn alpha_xml(transparency: f64) -> String {
     }
 }
 
-/// A link's address if it is a web or e-mail address that can go in a document (else None).
 /// A picture's contrast and brightness as Publisher stores them (`Shape::lum_contrast`,
 /// `Shape::lum_bright`) in Word's terms, thousandths of a per cent from -100% to 100%: Office's
 /// own two scales for the same settings (a watermark is contrast 0.3 and brightness 0.35 in a
@@ -2415,8 +2462,13 @@ fn lum_percent(c: f64, b: f64) -> (i32, i32) {
     (k(2.0 * b), k(contrast))
 }
 
+/// A link's address if it is a web or e-mail address that can go in a document, or the bookmark of
+/// a page (`to_bookmarks`; else None).
 fn web_link(u: &str) -> Option<&str> {
     let u = u.trim();
+    if let Some(n) = u.strip_prefix(BOOKMARK) {
+        return (!n.is_empty() && n.len() < 6 && n.bytes().all(|c| c.is_ascii_digit())).then_some(u);
+    }
     let l = u.to_ascii_lowercase();
     ((l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:")) && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace())).then_some(u)
 }

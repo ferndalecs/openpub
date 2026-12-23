@@ -130,6 +130,22 @@ pub fn web_address(u: &str) -> Option<&str> {
     (known && u.len() <= 2000 && !u.chars().any(|c| c.is_control() || c.is_whitespace() || "\"<>^`|\\".contains(c))).then_some(u)
 }
 
+/// Where a link inside the publication goes, as a place among its pages: "page:<id>" the page of
+/// that number (`Page::id`), "page:first", "page:last", and "page:next" and "page:back" counted from
+/// page `from`, the one the link is on. As in Publisher, after the last page comes the first.
+/// `ids`: the numbers of the pages. (`None`: no such page, or not a link of this kind.)
+pub fn linked_page(link: &str, from: usize, ids: &[u32]) -> Option<usize> {
+    let (to, n) = (link.strip_prefix("page:")?, ids.len());
+    match to {
+        _ if n == 0 => None,
+        "first" => Some(0),
+        "last" => Some(n - 1),
+        "next" => Some((from + 1) % n),
+        "back" => Some((from + n - 1) % n),
+        id => id.parse::<u32>().ok().filter(|id| *id != 0).and_then(|id| ids.iter().position(|x| *x == id)),
+    }
+}
+
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
 #[serde(default)]
 pub struct Guides {
@@ -306,7 +322,8 @@ pub struct Shape {
     /// number work on. "caption" (0.3.85): what Picture > Caption put beside a picture, in its group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-    /// Web or e-mail address the object links to (set in OpenPub, or read from the Publisher file).
+    /// Web or e-mail address the object links to (set in OpenPub, or read from the Publisher file),
+    /// or a page of the publication (0.3.96, `linked_page`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// Picture adjustments, -100 to 100 (0 = as stored), and black-and-white.
@@ -427,6 +444,20 @@ pub struct WordArt {
     /// 3-D: the letters have depth.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extrude: Option<Extrude>,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn links_between_pages() {
+        let ids = [266, 0, 296, 299];
+        let go = |l: &str, from| super::linked_page(l, from, &ids);
+        assert_eq!([go("page:first", 2), go("page:last", 0), go("page:next", 1), go("page:back", 1)], [Some(0), Some(3), Some(2), Some(0)]);
+        // round the ends, as in Publisher's own PDFs
+        assert_eq!([go("page:next", 3), go("page:back", 0)], [Some(0), Some(3)]);
+        assert_eq!([go("page:296", 0), go("page:5", 0), go("page:0", 0), go("page:x", 0), go("https://a.b", 0)], [Some(2), None, None, None, None]);
+        assert_eq!(super::linked_page("page:first", 0, &[]), None);
+    }
 }
 
 /// The depth of 3-D WordArt as drawn on the page: the letters' sides run `dx`, `dy` points
@@ -867,7 +898,8 @@ pub struct Run {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,
     /// A web or e-mail address the text links to (0.3.51) - or, read from a Publisher file,
-    /// "page:<id>": another page of the publication (`Page::id`, 0.3.64).
+    /// "page:<id>": another page of the publication (`Page::id`, 0.3.64); since 0.3.96 also the
+    /// first, last, next or previous one (`linked_page`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// The kind of underline, where it isn't a single line (0.3.57; only used while

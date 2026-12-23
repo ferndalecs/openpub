@@ -384,7 +384,7 @@
             </div>
             </div>
             <div class="r">
-              <button id="addlink" class="ib" title="Link the selected words (or object) to a web page or e-mail address (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
+              <button id="addlink" class="ib" title="Link the selected words (or object) to a web page, an e-mail address or another page (Ctrl+K)"><svg class="i"><use href="#i-link"/></svg>Link</button>
               <button id="addqr" class="ib" title="A QR code that a phone's camera opens as a web page"><span class="fa">▦</span>QR code</button>
               <button id="addfile" class="ib" title="Put in the text of a Word document (.docx) or a text file: where the cursor is, in the selected text box, or in a new one"><svg class="i"><use href="#i-doc"/></svg>Word file</button>
               <input id="filepick" type="file" accept=".docx,.docm,.dotx,.doc,.txt" hidden aria-label="Word document or text file">
@@ -640,11 +640,12 @@
       </div>
       <div class="grp" role="group" aria-label="Link" data-fold="3">
         <div class="gb">
-          <div class="menu"><button id="linkbtn" class="big tog" title="Link this object to a web page or e-mail address (Ctrl+click the object to open it)" aria-haspopup="true" aria-expanded="false" aria-controls="linkpop"><svg class="i"><use href="#i-link"/></svg>Link ▾</button>
+          <div class="menu"><button id="linkbtn" class="big tog" title="Link this object to a web page, an e-mail address or another page of the publication (Ctrl+click the object to go there)" aria-haspopup="true" aria-expanded="false" aria-controls="linkpop"><svg class="i"><use href="#i-link"/></svg>Link ▾</button>
             <div class="pop" id="linkpop" hidden>
+              <label class="popfield wide">Link to <select id="linkurlto" aria-label="What to link to"><option value="web">A web page or e-mail address</option></select></label>
               <label class="popfield wide">Address <input id="linkurl" type="text" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Link address"></label>
-              <button id="linkset" class="primary" title="Link the selected object to this address">Set link</button>
-              <button id="linkopen" title="Open the address in the web browser (after asking)">Open link…</button>
+              <button id="linkset" class="primary" title="Make the link on the selected object">Set link</button>
+              <button id="linkopen" title="Go there now: a web address opens in the web browser (after asking)">Open link…</button>
               <button id="linkdel" title="Take the link off the selected object">Remove link</button>
             </div>
           </div>
@@ -1255,6 +1256,7 @@
         <div><h3>Paste from Word or a web page</h3><p><kbd>Ctrl+V</kbd> keeps bold, italic, sizes, colours, highlighting, links and bullet lists. If you only wanted the words, click <b>Keep text only</b> on the small bar that appears (or press <kbd>Ctrl+Alt+V</kbd>).</p></div>
         <div><h3>Highlight words</h3><p>Select the words, then <b>Home</b> &gt; the <b>ab</b> highlighter and pick a colour. <b>No highlight</b> takes it off.</p></div>
         <div><h3>Make words a link</h3><p>Select the words and press <kbd>Ctrl+K</kbd> (or <b>Insert</b> &gt; <b>Link</b>), then type the web address. <kbd>Ctrl</kbd>+click the words to open it. Links still work in a PDF or Word file.</p></div>
+        <div><h3>Make a button that goes to another page</h3><p>Click a shape, a picture or a text box, then <b>Insert</b> &gt; <b>Link</b> (or <kbd>Ctrl+K</kbd>). In <b>Link to</b>, choose the page, or <b>Next page</b>, <b>First page</b> and so on. It works in the PDF and Word file too, which is handy for a quiz or an e-booklet. <kbd>Ctrl</kbd>+click tries it out here.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
         <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing.</p></div>
         <div><h3>In front and behind</h3><p>Select an object, then <b>Home</b> &gt; <b>Forward</b> or <b>Backward</b> to move it past the next object it overlaps, or <b>Bring to front</b> / <b>Send to back</b> to go all the way.</p></div>
@@ -1377,10 +1379,11 @@
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="linkq" aria-describedby="linkd">
     <h2 id="linkq">Link these words</h2>
     <p id="linkd">Type or paste a web address, or an e-mail address. Ctrl+click opens a link.</p>
+    <label class="askfield">Link to <select id="linkaddrto" aria-label="What to link to"><option value="web">A web page or e-mail address</option></select></label>
     <label class="askfield">Address <input id="linkaddr" type="text" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Link address"></label>
     <div class="askbtns">
       <button id="linkaskdel" title="Take the link off (the words stay)">Remove link</button>
-      <button id="linkaskok" class="primary" title="Link to this address (Enter)">Set link</button>
+      <button id="linkaskok" class="primary" title="Make the link (Enter)">Set link</button>
       <button id="linkaskcancel" title="Change nothing (Esc)">Cancel</button>
     </div>
   </div>

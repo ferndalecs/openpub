@@ -39,7 +39,8 @@ const words = (s) => [s, ...(s.children || [])].map((x) => (x.text ? x.text.para
     T.addQr('https://www.example.org/part');
     await until(() => shapes(page).length === 2);
     const pic = shapes(page).slice(-1)[0];
-    Object.assign(pic, { x: 280, y: 80, w: 60, h: 60, locked: true });
+    Object.assign(pic, { x: 280, y: 80, w: 60, h: 60, locked: true, link: 'page:next' });
+    box.link = 'page:123';
     T.rerender(page);
     T.select(page, box); T.selection().shapes = [box, pic]; T.selection().shape = pic; await wait(50);
     const el = document.querySelectorAll('.sheet')[page] || document.querySelector('.sheet');
@@ -70,6 +71,7 @@ const words = (s) => [s, ...(s.children || [])].map((x) => (x.text ? x.text.para
     check('a click puts it on the page', $('partpop').hidden && await until(() => shapes(p2).length === 1));
     const g = shapes(p2)[0];
     check('...as one object, selected and in view, not locked', g.kind === 'group' && g.children.length === 2 && images === 2 && T.selection().shape === g && !g.children[1].locked && Math.abs(g.w - 280) < 1, [g.kind, g.w, g.children && g.children.length]);
+    check('...a link to the next page stays; one to a page of another publication doesn\'t', g.children[1].link === 'page:next' && !g.children[0].link, g.children.map((c) => c.link));
     check('...with its words, look and picture', /Ysgol Ŵyl, Main Road/.test(words(g)) && g.children[0].text.paras[0].runs[0].font === 'Georgia' && g.children[0].fill.color === '#e3edf6' && g.children[1].image != null && g.children[1].image !== pic.image);
     const r = await fetch('img/' + g.children[1].image + '?v=t'), r0 = await fetch('img/' + pic.image + '?v=t');
     check('...and the picture is the same one', r.ok && (await r.arrayBuffer()).byteLength === (await r0.arrayBuffer()).byteLength);

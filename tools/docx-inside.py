@@ -129,6 +129,19 @@ elif what == 'same':
     check('...and so is the shape filled with a pattern (two pictures in the file)', len(pngs) >= 2 and len(re.findall(r'<pic:pic\b', xml)) >= 2, pngs)
     spaced = re.findall(r'<w:spacing w:val="(-?\d+)"/>', xml)
     check('words and spaces are fitted to their widths (a little closer or further apart, never much)', len(spaced) > 5 and all(abs(int(v)) < 200 for v in spaced), spaced[:10])
+elif what == 'pagelinks':
+    # (tools/objlinktest.js) links to pages: words to a bookmark, objects through a relationship
+    for f in files:
+        xml, name = body(f), f.replace('\\', '/').split('/')[-1]
+        with zipfile.ZipFile(f) as z:
+            rels = dict(re.findall(r'Id="(rIdLink\d+)"[^>]*Target="([^"]*)"', z.read('word/_rels/document.xml.rels').decode('utf-8')))
+        marks = re.findall(r'<w:bookmarkStart w:id="\d+" w:name="(op_page_\d)"/>', xml)
+        check(f'{name}: every page something links to has one bookmark', marks == ['op_page_1', 'op_page_2', 'op_page_3', 'op_page_4'], marks)
+        got = [rels.get(r) for r in re.findall(r'<a:hlinkClick [^>]*r:id="(rIdLink\d+)"', xml)]
+        want = ['https://www.example.org/shape', '#op_page_3', '#op_page_4', '#op_page_1', '#op_page_4', '#op_page_2', '#op_page_4', '#op_page_2', '#op_page_1', '#op_page_1']
+        check(f'{name}: the objects link where they do in Publisher', sorted(got) == sorted(want), got)
+        words = re.findall(r'<w:hyperlink w:anchor="(op_page_\d)"', xml)
+        check(f'{name}: and the words', list(dict.fromkeys(words)) == ['op_page_1', 'op_page_4', 'op_page_3'] and len(words) >= 5, words)
 elif what == 'sections':
     # (tools/sectiontest.js) i ii | 1 2 3 | carries on | E F: Word's own sections
     xml = body(files[0])

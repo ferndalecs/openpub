@@ -629,6 +629,9 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #mailwho { min-width: 92px; text-align: center; }
 .askbox p.bad { color: #a4262c; font-weight: 600; }
 .askfield { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; font-size: 13.5px; color: var(--ink); }
+.askfield[hidden], .popfield[hidden] { display: none; }
+#linkask .askfield select { flex: 1; min-width: 0; font: inherit; height: 30px; padding: 0 8px; border: 1px solid #8a8578; border-radius: 5px; background: #fff; color: var(--ink); }
+#linkpop select { margin-left: auto; width: 214px; }
 .askfield input { flex: 1; min-width: 0; font: inherit; height: 30px; padding: 0 8px; border: 1px solid #8a8578; border-radius: 5px; color: var(--ink); background: #fff; }
 .askfield input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #pastechip { position: fixed; z-index: 70; display: flex; align-items: center; gap: 8px; background: #2c2a26; color: #f1efe9; padding: 6px 6px 6px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.4); font-size: 12.5px; white-space: nowrap; }

@@ -1453,7 +1453,7 @@ impl<'a> Conv<'a> {
                 sh.recolor = self.color(v).map(|color| Recolor { color, sc: scheme_slot(v) });
             }
         }
-        // a web or e-mail address the object links to
+        // a web or e-mail address the object links to, or a page
         if sh.link.is_none() {
             sh.link = s.complex.get(&0x382).and_then(|b| hlink_address(b));
         }
@@ -1497,7 +1497,7 @@ impl<'a> Conv<'a> {
         if s.flags & 0x10 != 0 {
             lost.push("object");
         }
-        // (a link to another page or to a file: web and e-mail addresses are kept)
+        // (a link to a file: addresses and pages are kept)
         if s.complex.contains_key(&0x382) && sh.link.is_none() {
             lost.push("link");
         }
@@ -1780,16 +1780,22 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         doc.styles = t.named_styles();
     }
     doc.losses = cv.losses;
-    // links on words to another page: kept where the page is one of the publication's
+    // links to another page: kept where the page is one of the publication's
     {
+        fn gone(link: &Option<String>, ids: &HashSet<u32>) -> bool {
+            let to = link.as_deref().and_then(|l| l.strip_prefix("page:"));
+            to.is_some_and(|to| !matches!(to, "first" | "last" | "next" | "back") && !to.parse::<u32>().is_ok_and(|id| ids.contains(&id)))
+        }
         fn walk(s: &mut Shape, ids: &HashSet<u32>, lost: &mut u32) {
+            if gone(&s.link, ids) {
+                s.link = None;
+                *lost += 1;
+            }
             let paras = |ps: &mut [Para], lost: &mut u32| {
                 for r in ps.iter_mut().flat_map(|p| p.runs.iter_mut()) {
-                    if let Some(id) = r.link.as_deref().and_then(|l| l.strip_prefix("page:")) {
-                        if !id.parse::<u32>().is_ok_and(|id| ids.contains(&id)) {
-                            r.link = None;
-                            *lost += 1;
-                        }
+                    if gone(&r.link, ids) {
+                        r.link = None;
+                        *lost += 1;
                     }
                     if let Some(o) = r.object.as_deref_mut() {
                         walk(o, ids, lost);

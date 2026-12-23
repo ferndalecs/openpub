@@ -28,6 +28,7 @@
   let masterMode = false;   // only master-page items can be picked; changes reach every page using the master
   let masterBase = null;    // { page, peers }  the pages a master-page change has to be copied to
   let cropMode = false;
+  let pubMark = '';         // changes with every publication opened: what is copied in one says where from
   let clip = null;          // { shapes, page, text, n, cut, time }  shapes copied with Ctrl+C / Ctrl+X
   let extClipTime = 0;      // when the system clipboard may last have changed outside the shape clipboard
   let replaceTarget = null; // { page, shape }  picture waiting for its replacement
@@ -1723,11 +1724,7 @@
     const wordLink = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.button === 0 ? linkAt(e.target) : null;
     if (wordLink) {
       e.preventDefault();
-      // (a link to another page of the publication goes there; an address is the program's to open)
-      const to = pageOfLink(wordLink);
-      if (to >= 0) goTo(to);
-      else if (!/^page:/.test(wordLink)) send({ cmd: 'openLink', url: wordLink });
-      else showNotes(['The page this links to is no longer in the publication.'], 5000);
+      followLink(wordLink, page);
       return;
     }
     if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
@@ -1735,7 +1732,8 @@
     const ask = e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey && !!e.target.closest('.op-ask') ? frameAt(e.target) : null;
     if (current !== page) setCurrent(page, true);
     const ctrl = e.ctrlKey || e.metaKey, add = e.shiftKey || ctrl;
-    if (ctrl && !e.shiftKey && shape && shape.link) { e.preventDefault(); send({ cmd: 'openLink', url: shape.link }); return; }
+    const link = ctrl && !e.shiftKey && shape ? objectLinkAt(target, shape) : null;
+    if (link) { e.preventDefault(); followLink(link, page); return; }
     const tsh = selTable();
     if (tsh && shape === tsh && sel.page === page && !ctrl) { tableDown(e, page, tsh, sheetEl); return; }
     e.preventDefault();
@@ -2708,7 +2706,7 @@
       const cut = copiedParas();
       if (cut) {
         e.clipboardData.setData('text/html', OpenPubPaste.toHtml(cut.map((p) => Object.assign({}, p, { runs: p.runs.map((r) => (r.field ? Object.assign({}, r, { field: undefined, text: OpenPub.fieldText(r, OpenPub.pageText(doc, doc.pages[editing.page].number)) || r.text }) : r)) }))));
-        e.clipboardData.setData(TEXT_CLIP, JSON.stringify({ v: 1, paras: cut }));
+        e.clipboardData.setData(TEXT_CLIP, JSON.stringify({ v: 1, pub: pubMark, paras: cut }));
       }
     } catch (err) { /* the plain text is copied all the same */ }
     if (e.type === 'cut') document.execCommand('delete');
@@ -3055,7 +3053,7 @@
     if (numIn(r.scale, 0.01, 6, 0)) o.scale = numIn(r.scale, 0.01, 6, 0);
     if (Number.isInteger(r.lang) && r.lang > 0 && r.lang < 65536) o.lang = r.lang;
     if (isHex(r.highlight)) o.highlight = r.highlight.toLowerCase();
-    const link = OpenPubPaste.linkOf(r.link);
+    const link = OpenPubPaste.linkOf(r.link) || (isPageLink(r.link) ? r.link : null);
     if (link) o.link = link;
     if (r.field === 'page' || OpenPubMerge.nameOf(r.field) != null || (typeof r.field === 'string' && OpenPub.DATE_FIELD.test(r.field))) { o.field = r.field; o.text = '#'; }
     return o;
@@ -3092,6 +3090,8 @@
     try { own = JSON.parse(cd.getData(TEXT_CLIP) || 'null'); } catch (e) { own = null; }
     if (own && own.v === 1 && Array.isArray(own.paras) && own.paras.length && own.paras.length <= 5000) {
       const paras = own.paras.map(safePara).filter(Boolean);
+      // (from another publication: the pages its words link to aren't here)
+      if (own.pub !== pubMark) for (const p of paras) for (const r of p.runs) if (/^page:\d/.test(r.link || '')) delete r.link;
       if (paras.length) return { build: () => clone(paras), plain: paras.map((p) => p.runs.map((r) => r.text).join('')).join('\n'), styled: true };
     }
     const html = cd.getData('text/html');
@@ -3850,7 +3850,7 @@
   // they are underlined in blue, Ctrl+click opens the address (after asking), and PDFs and Word
   // documents keep the link. With an object selected instead, the link goes on the object.
   const LINK_BLUE = '#0563c1';
-  const LINK_HELP = 'Type or paste a web address, or an e-mail address. Ctrl+click opens a link.';
+  const LINK_HELP = 'Type or paste a web address or an e-mail address, or choose a page of this publication. Ctrl+click follows a link.';
   let linkFor = null;
   const linkAskOpen = () => !$('linkask').hidden;
 
@@ -3972,7 +3972,7 @@
    * page over and over, every place on it taking the next person. */
   function mergedPages(fill) {
     const { fields, rows } = mail.list, out = [];
-    const col = new Map(fields.map((f, i) => [f, i]));
+    const col = new Map(fields.map((f, i) => [f, i])), ids = new Map(), firstOf = new Map(), made = [];
     const live = OpenPub.storyChains(doc);
     // (person: which row a field's nth place on the page takes)
     const copy = (pi, person, stories) => {
@@ -4000,6 +4000,14 @@
       pg.shapes.forEach(walk);
       pg.number = out.length + 1;
       pg.name = 'Page ' + pg.number;
+      // (a link to a page goes to that person's copy of it)
+      if (src.id) {
+        pg.id = pg.number;
+        if (!ids.has(stories)) ids.set(stories, new Map());
+        ids.get(stories).set(src.id, pg.id);
+        if (!firstOf.has(src.id)) firstOf.set(src.id, pg.id);
+      }
+      made.push([pg, stories]);
       out.push(pg);
     };
     if (fill) {
@@ -4014,6 +4022,10 @@
         if (at && !pi && hasSections()) out[out.length - 1].section = { format: doc.number_format, start: doc.number_start || 1 };
       }); });
     }
+    for (const [pg, stories] of made) eachLinked(pg.shapes, (x) => {
+      const was = /^page:(\d+)$/.exec(x.link), mine = was && ids.get(stories), to = was && ((mine && mine.get(+was[1])) || firstOf.get(+was[1]));
+      if (to) x.link = 'page:' + to;
+    });
     return out;
   }
   function makeCopies(fill) {
@@ -4356,16 +4368,17 @@
     $('linkq').textContent = text ? 'Link these words' : 'Link this object';
     $('linkd').textContent = LINK_HELP;
     $('linkd').classList.remove('bad');
-    $('linkaddr').value = was;
+    showLinkIn('linkaddr', was);
     $('linkaskdel').hidden = !was;
     $('linkask').hidden = false;
+    if ($('linkaddrto').value !== 'web') { $('linkaddrto').focus(); return; }
     $('linkaddr').focus();
     $('linkaddr').select();
   }
   function answerLink(kind) {
     const f = linkFor;
     if (!f || !linkAskOpen()) return;
-    const u = kind === 'set' ? normalLink($('linkaddr').value) : null;
+    const u = kind === 'set' ? linkIn('linkaddr') : null;
     if (kind === 'set' && !u) {
       // (it stays open: the address can be put right)
       $('linkd').textContent = 'That isn\u2019t a web address or an e-mail address. Try one like https://www.bbc.co.uk or name@school.org.';
@@ -4387,7 +4400,7 @@
     else view.focus();
   }
   function linkKey(e) {
-    const stops = ['linkaddr', 'linkaskok', 'linkaskdel', 'linkaskcancel'].map($).filter((b) => !b.hidden);
+    const stops = ['linkaddrto', 'linkaddr', 'linkaskok', 'linkaskdel', 'linkaskcancel'].map($).filter((b) => b.offsetParent);
     if (e.key === 'Escape') { e.preventDefault(); answerLink('cancel'); }
     else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerLink('set'); }
     else if (e.key === 'Tab') {
@@ -4396,10 +4409,72 @@
       stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
     } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
   }
-  /** The page a link "page:<id>" goes to (its place among the pages now), or -1. */
-  function pageOfLink(link) {
-    const m = /^page:(\d{1,9})$/.exec(link || '');
-    return m && doc ? doc.pages.findIndex((p) => p.id === +m[1]) : -1;
+  // Links to a page of the publication (0.3.64; on objects and to the first, last, next and
+  // previous page since 0.3.96), as Publisher has them: "page:<id>" stays with its page when pages
+  // are moved, "page:next" is counted from the page the link is on. After the last page comes the first.
+  const LINK_TO = [['page:first', 'First page'], ['page:last', 'Last page'], ['page:next', 'Next page'], ['page:back', 'Page before']];
+  const isPageLink = (link) => /^page:(\d{1,9}|first|last|next|back)$/.test(link || '');
+  /** The page such a link goes to from page `from` (its place among the pages now), or -1. */
+  function pageOfLink(link, from) {
+    if (!doc || !isPageLink(link)) return -1;
+    const to = link.slice(5), n = doc.pages.length, at = from >= 0 && from < n ? from : current;
+    if (/\d/.test(to)) return +to ? doc.pages.findIndex((p) => p.id === +to) : -1;
+    return { first: 0, last: n - 1, next: (at + 1) % n, back: (at + n - 1) % n }[to];
+  }
+  /** Goes where a link on page `from` goes: to the page, or the program opens the address (after asking). */
+  function followLink(link, from) {
+    const to = pageOfLink(link, from);
+    if (to >= 0) goTo(to);
+    else if (!/^page:/.test(link)) send({ cmd: 'openLink', url: link });
+    else showNotes(['The page this links to is no longer in the publication.'], 5000);
+  }
+  /** The link of the object under a point: its own, or that of a group it is in. */
+  function objectLinkAt(t, shape) {
+    for (let n = t; n && n.nodeType === 1 && !n.classList.contains('sheet'); n = n.parentElement) if (n.opShape && n.opShape.link) return n.opShape.link;
+    return shape.link || null;
+  }
+  /** The number that stands for a page in a link: a page made here gets one when it is first linked to. */
+  function pageId(i) {
+    const p = doc.pages[i];
+    if (!p.id) p.id = 1 + Math.max(0, ...everyPage().map((x) => x.id || 0));
+    return p.id;
+  }
+  /** Fills a "Link to" list (`id` + 'to') and the address box under it for a link ('' for none yet). */
+  function showLinkIn(id, link) {
+    const list = $(id + 'to'), at = pageOfLink(link, current), rows = [['web', 'A web page or e-mail address'], ...LINK_TO];
+    doc.pages.forEach((p, i) => rows.push(['at:' + i, 'Page ' + (i + 1)]));
+    const own = LINK_TO.some(([v]) => v === link) ? link : at >= 0 ? 'at:' + at : 'web';
+    // (a page that has been deleted: said so, and kept until something else is chosen)
+    if (isPageLink(link) && at < 0) rows.push([link, 'A page that was deleted']);
+    list.textContent = '';
+    for (const [v, t] of rows) list.appendChild(new Option(t, v));
+    list.value = isPageLink(link) && at < 0 ? link : own;
+    $(id).value = isPageLink(link) ? '' : link;
+    linkRow(id);
+  }
+  /** Shows the address box when it is an address that is linked to. */
+  function linkRow(id) {
+    $(id).closest('label').hidden = $(id + 'to').value !== 'web';
+  }
+  /** The link chosen there (null: the address isn't one). */
+  function linkIn(id) {
+    const v = $(id + 'to').value;
+    return v === 'web' ? normalLink($(id).value) : v.startsWith('at:') ? (doc.pages[+v.slice(3)] ? 'page:' + pageId(+v.slice(3)) : null) : v;
+  }
+  /** Calls `fn` with every object and every run of words that has a link. */
+  function eachLinked(shapes, fn) {
+    for (const s of shapes || []) {
+      if (s.link) fn(s);
+      for (const o of [s.text, ...(s.table ? s.table.cells : [])]) for (const p of (o && o.paras) || []) for (const r of p.runs || []) {
+        if (r.link) fn(r);
+        if (r.object) eachLinked([r.object], fn);
+      }
+      eachLinked(s.children, fn);
+    }
+  }
+  /** Objects from another publication: a link to one of ITS pages would go to some page of this one. */
+  function dropPageLinks(shapes) {
+    eachLinked(shapes, (x) => { if (/^page:\d/.test(x.link)) delete x.link; });
   }
   /** The address of the linked words under a point of the page, if any. */
   function linkAt(t) {
@@ -4638,7 +4713,7 @@
   }
   function setLink(v) {
     if (!sel) return;
-    const u = v == null ? null : normalLink(v);
+    const u = v == null ? null : isPageLink(v) ? v : normalLink(v);
     if (v != null && String(v).trim() && !u) { showNotes(['Only web addresses (http or https) and e-mail addresses can be used as links.'], 6000); return; }
     editShapes((s) => { if (u) s.link = u; else delete s.link; }, true);
   }
@@ -5792,6 +5867,7 @@
       if (one) add(ctxItem('Format painter', '', armPainter));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
+      add(ctxItem('Link…', 'Ctrl+K', linkCommand));
       add(ctxItem('Save as a page part…', '', partAsk));
       sep();
       if (sel && isPark(sel.page)) add(ctxItem('Put on this page', '', unparkSelected));
@@ -7378,7 +7454,7 @@
         b.setAttribute('aria-pressed', String(on));
       }
     }
-    if ($('linkpop').hidden) setv('linkurl', linked ? linked.link : '');
+    if ($('linkpop').hidden) setv('linkurl', linked && !isPageLink(linked.link) ? linked.link : '');
     const wa = sel && sel.shapes.length === 1 && sel.shape.wordart ? sel.shape : null;
     $('wagrp').hidden = !wa;
     if (wa) { setv('wafont', wa.wordart.font); setv('wastyle', String(wa.shape_type)); }
@@ -8760,6 +8836,7 @@
     const page = current;
     if (res.fonts && typeof res.fonts === 'object' && doc.fonts) for (const f in res.fonts) if (!(f in doc.fonts)) doc.fonts[f] = res.fonts[f];
     const list = res.shapes.map(clone);
+    dropPageLinks(list);
     for (const s of list) reseq(s);
     const u = union(list.map(aabb)), p = visibleSpot(u.w, u.h);
     // (one that is nearly as wide as the page keeps its place across it)
@@ -9053,7 +9130,7 @@
     if (!sel) return false;
     commitEdit();
     const list = selOrdered();
-    clip = { shapes: clone(list), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId() };
+    clip = { shapes: clone(list), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId(), pub: pubMark };
     unlinkCopies(list, clip.shapes, sel.page);
     shareClip();
     if (cut) removeSelected();
@@ -9116,6 +9193,7 @@
     if (foreign.id !== res.id) foreign = { id: res.id, n: 0 };
     const copies = res.shapes.map((s) => {
       const c = clone(s);
+      dropPageLinks([c]);
       reseq(c);
       return c;
     });
@@ -9147,6 +9225,7 @@
     const copies = clip.shapes.map((s) => {
       const c = clone(s);
       reseq(c);
+      if (clip.pub !== pubMark) dropPageLinks([c]);
       if (onto[0] || onto[1]) shift(c, onto[0], onto[1]);
       return c;
     });
@@ -9285,6 +9364,7 @@
     pushUndo(null);
     const copy = clone(doc.pages[current]);
     delete copy.section;
+    delete copy.id; // (a link to the page goes to the page itself)
     // master items stay the master's; the page's own items are new shapes
     for (const s of copy.shapes) if (!s.from_master) reseq(s);
     const own = (pg) => pg.shapes.filter((s) => !s.from_master);
@@ -9344,7 +9424,7 @@
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? "s aren't" : " isn't"} drawn.`,
     object: (n) => `${n} object${n > 1 ? 's' : ''} from another program (a chart or spreadsheet, for example) ${n > 1 ? 'are' : 'is'} shown as ${n > 1 ? 'pictures' : 'a picture'} and can't be edited.`,
-    link: (n) => `${n} link${n > 1 ? 's' : ''} to another page or to a file ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses are).`,
+    link: (n) => `${n} link${n > 1 ? 's' : ''} to a file or to a missing page ${n > 1 ? "aren't" : "isn't"} kept (links to web and e-mail addresses and to pages are).`,
   };
   function lossNotes() {
     const out = [];
@@ -10081,6 +10161,10 @@
           // usually spaces left to write in; the later boxes of linked text fill as text flows)
           if (sh.kind === 'text' && !sh.wordart && sh.text && sh.seq >= 1000000 && !chains.has(sh.text.story) && !textOfShape(sh).trim()) add(page, sh, 'Empty text box', 'Type in it or delete it');
           if (sh.placeholder && sh.image == null) add(page, sh, 'Empty picture frame', 'Click it to add a picture, or delete it');
+          // a link to a page that has been deleted
+          let dead = false;
+          eachLinked([Object.assign({}, sh, { children: null })], (x) => { if (isPageLink(x.link) && pageOfLink(x.link, page) < 0) dead = true; });
+          if (dead) add(page, sh, 'Link to a deleted page', 'Choose another page for it, or take the link off (Ctrl+K)');
           // placeholder words left in
           const words = sh.wordart ? [String(sh.wordart.text || '').trim()] : sh.text ? sh.text.paras.map((p) => p.runs.map((r) => r.text || '').join('').trim()) : [];
           const left = words.find((w) => w && ph.has(w));
@@ -10240,6 +10324,7 @@
     // (installed fonts CSS can't find by the publication's name, before anything is measured)
     try { await OpenPub.prepareFonts(data); } catch (e) { /* drawn with a stand-in, as before */ }
     doc = data;
+    pubMark = newClipId();
     if (typeof data.template === 'string' && !doc.path) applyTemplate(data.template);
     delete doc.template;
     settleMasters();
@@ -10761,25 +10846,32 @@
   let lastMissing = [];
   /** Links on objects become real links while printing, so a PDF keeps them clickable. */
   function addPrintLinks(root) {
+    // (a link to a page is one inside the PDF: to the page's sheet, which is given a name)
+    const place = (el, link) => {
+      const sheet = el.closest('.sheet'), slot = el.closest('[data-page]');
+      const to = pageOfLink(link, sheet ? sheets.findIndex((s) => s && s.el === sheet) : slot ? slot.dataset.page - 1 : current);
+      if (to < 0 || !sheets[to] || !sheets[to].el) return null;
+      if (!sheets[to].el.id) sheets[to].el.id = 'op-sheet-' + (doc.pages[to].id || 'at' + to);
+      return '#' + sheets[to].el.id;
+    };
     for (const el of root.querySelectorAll('.op-shape')) {
-      const url = el.opShape && el.opShape.link;
-      if (!url || !/^(https?:\/\/|mailto:)\S+$/i.test(url)) continue;
-      const a = document.createElement('a');
-      a.href = url;
+      const url = el.opShape && el.opShape.link, href = isPageLink(url) ? place(el, url) : url;
+      if (!href || !/^(https?:\/\/|mailto:|#op-sheet-)\S+$/i.test(href)) continue;
+      const a = document.createElement('a'), g = el.opShape;
+      a.href = href;
       a.className = 'op-printlink';
-      a.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;z-index:5';
+      // (a group's element has no size of its own: its objects are placed on the page)
+      a.style.cssText = `position:absolute;z-index:5;${g.kind === 'group' ? `left:${g.x}pt;top:${g.y}pt;width:${g.w}pt;height:${g.h}pt` : 'left:0;top:0;width:100%;height:100%'}`;
       a.addEventListener('click', (e) => e.preventDefault());
       el.appendChild(a);
     }
     // linked words: each run's letters go inside a link of their own (the look doesn't change)
     for (const sp of root.querySelectorAll('.op-flow span')) {
       if (!sp.opLink || sp.querySelector('a')) continue;
-      // (a link to another page is one inside the PDF: to the page's sheet, which is given a name)
-      const to = pageOfLink(sp.opLink);
-      if (/^page:/.test(sp.opLink) && to < 0) continue;
-      if (to >= 0 && sheets[to] && sheets[to].el && !sheets[to].el.id) sheets[to].el.id = 'op-sheet-' + doc.pages[to].id;
+      const href = isPageLink(sp.opLink) ? place(sp, sp.opLink) : sp.opLink;
+      if (!href) continue;
       const a = document.createElement('a');
-      a.href = to >= 0 ? '#op-sheet-' + doc.pages[to].id : sp.opLink;
+      a.href = href;
       a.className = 'op-printlink';
       a.style.cssText = 'color:inherit;text-decoration:inherit';
       a.addEventListener('click', (e) => e.preventDefault());
@@ -11224,10 +11316,14 @@
   onChange('fill2', (v) => setGradient(undefined, v));
   on('shadowbtn', () => setShadow(!$('shadowbtn').classList.contains('on')));
   onChange('shadowcolor', (v) => setShadow(true, v));
-  on('linkset', () => { setLink($('linkurl').value); closeMenus(); });
+  const linkFromMenu = () => { setLink($('linkurlto').value === 'web' ? $('linkurl').value : linkIn('linkurl')); closeMenus(); };
+  on('linkset', linkFromMenu);
+  $('linkbtn').addEventListener('click', () => { if ($('linkpop').hidden && doc && sel) showLinkIn('linkurl', (sel.shapes.find((s) => s.link) || {}).link || ''); }, true);
+  onChange('linkurlto', () => { linkRow('linkurl'); if ($('linkurlto').value === 'web') $('linkurl').focus(); });
+  onChange('linkaddrto', () => { linkRow('linkaddr'); if ($('linkaddrto').value === 'web') $('linkaddr').focus(); });
   on('linkdel', () => { setLink(null); closeMenus(); });
-  on('linkopen', () => { const u = normalLink($('linkurl').value); if (u) send({ cmd: 'openLink', url: u }); });
-  $('linkurl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setLink($('linkurl').value); closeMenus(); } });
+  on('linkopen', () => { const u = linkIn('linkurl'); if (!u) return; if (isPageLink(u)) closeMenus(); followLink(u, sel ? sel.page : current); });
+  $('linkurl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); linkFromMenu(); } });
   onChange('tblhead', (v) => setTableStyle({ head: v }));
   onChange('tblband', (v) => setTableStyle({ band: v }));
   on('tblplain', () => setTableStyle({ plain: true }));
@@ -11891,7 +11987,7 @@
       setMargin, setVAlign, setColumns, setColumnGap,
       setBullet, setNumbering, clearList, toggleBullets, toggleNumbering, indent, setSpacing, setParaSpace,
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
-      addWordArt, setWordArt, setGradient, setShadow, setLink, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages, TEMPLATES, DESIGN_GROUPS, tryDesign: (id) => { const t = TEMPLATES[id]; commitEdit(); select(0, null); doc.width = t.w; doc.height = t.h; applyTemplate(id); current = 0; buildThumbs(); relayout(false); },
+      addWordArt, setWordArt, setGradient, setShadow, setLink, pageOfLink, linkCommand, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages, TEMPLATES, DESIGN_GROUPS, tryDesign: (id) => { const t = TEMPLATES[id]; commitEdit(); select(0, null); doc.width = t.w; doc.height = t.h; applyTemplate(id); current = 0; buildThumbs(); relayout(false); },
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
       exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,

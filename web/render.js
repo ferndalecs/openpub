@@ -248,7 +248,7 @@
     }
     // linked words (0.3.51): Ctrl+click opens the address; printing makes them real links (app.js)
     const link = runLink(run);
-    if (link) { span.opLink = link; span.title = /^page:/.test(link) ? 'Ctrl+click to go to the page this links to' : 'Ctrl+click to open ' + link; }
+    if (link) { span.opLink = link; span.title = linkTitle(link); }
     const em = lineEm(run.font, run.bold, run.italic);
     const lh = para.spacing_exact ? para.spacing : para.spacing * em * run.size;
     s.lineHeight = pt(lh);
@@ -379,8 +379,14 @@
     return list.some((l) => String(l || '').toLowerCase().split('-')[0] === p);
   }
   /** A run's link when it is a web or e-mail address (the only kinds that are followed). */
-  // (a web or e-mail address - or "page:<id>", another page of the publication: 0.3.64)
-  const runLink = (run) => (typeof run.link === 'string' && (/^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) || /^page:\d{1,9}$/.test(run.link)) && run.link.length <= 2000 ? run.link : null);
+  // (a web or e-mail address - or a page of the publication: "page:<id>" (0.3.64), or the first,
+  // last, next or previous one (0.3.96))
+  const LINK_PAGES = { first: 'the first page', last: 'the last page', next: 'the next page', back: 'the page before' };
+  const linkTitle = (link) => {
+    const to = /^page:(.*)$/.exec(link);
+    return to ? 'Ctrl+click to go to ' + (LINK_PAGES[to[1]] || 'the page this links to') : 'Ctrl+click to open ' + link;
+  };
+  const runLink = (run) => (typeof run.link === 'string' && (/^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) || /^page:(\d{1,9}|first|last|next|back)$/.test(run.link)) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
     return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, kern_from: run.kern_from || 0, scale: run.scale || 0, lang: run.lang || 0, sc: run.sc || '', highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
   }
@@ -2360,6 +2366,7 @@
     if (shape.kind === 'group') {
       const g = el('div', 'op-shape op-group');
       g.opShape = shape;
+      if (runLink(shape)) g.title = linkTitle(shape.link);
       g.style.cssText = 'left:0;top:0;width:0;height:0';
       if (shape.rotation || shape.flip_h || shape.flip_v) {
         g.style.transformOrigin = `${pt(shape.x + shape.w / 2)} ${pt(shape.y + shape.h / 2)}`;
@@ -2377,6 +2384,7 @@
     // outside the frame)
     const d = el('div', 'op-shape op-kind-' + shape.kind);
     d.opShape = shape;
+    if (runLink(shape)) d.title = linkTitle(shape.link);
     d.dataset.seq = shape.seq;
     d.style.left = pt(shape.x);
     d.style.top = pt(shape.y);
@@ -2998,6 +3006,7 @@
     const t = shape.table;
     const wrap = el('div', 'op-shape op-tablewrap');
     wrap.opShape = shape;
+    if (runLink(shape)) wrap.title = linkTitle(shape.link);
     wrap.dataset.seq = shape.seq;
     wrap.style.left = pt(shape.x);
     wrap.style.top = pt(shape.y);
