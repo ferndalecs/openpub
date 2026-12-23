@@ -123,7 +123,9 @@
     const pg = wrap.querySelector('.op-page');
     if (pg) for (const e of pg.children) if (e.opShape && !e.opShape.from_master) e.classList.add('op-own');
     // (words with nothing behind them can't be read on the grey beside the pages)
-    if (pg && isPark(s.index)) for (const e of pg.children) { const o = e.opShape; if (o && !o.fill && (o.text || o.wordart || o.kind === 'table')) e.classList.add('op-onwhite'); }
+    if (pg && isPark(s.index)) for (const e of pg.children) { const o = e.opShape; if (o && bareWords(o)) e.classList.add('op-onwhite'); }
+    for (const e of [...s.el.children]) if (e.opUnder) e.remove();
+    if (!isPark(s.index)) for (const o of doc.pages[s.index].shapes) if (hangsOver(o)) underlay(s, o);
     s.rendered = scale;
     if (sel && sel.page === s.index) showSel();
   }
@@ -178,6 +180,9 @@
     } else {
       for (let i = 0; i < n; i++) pagesEl.appendChild(mk(i));
     }
+    // (over the first and under the last there is only grey: app.css .clip)
+    pagesEl.firstElementChild.classList.add('first');
+    pagesEl.lastElementChild.classList.add('last');
     // what is beside the pages (always drawn: it goes along from page to page)
     if (!doc.pages[PARK_L]) setParks([]);
     for (const i of PARKS) {
@@ -212,6 +217,22 @@
     const d = doc;
     d.scratch = { toJSON: () => PARKS.flatMap((i) => (d.pages[i] ? d.pages[i].shapes : [])) };
   }
+  /** Whether an object is words with nothing behind them, which can't be read on the grey. */
+  const bareWords = (o) => !o.fill && !!(o.text || o.wordart || o.kind === 'table' || (o.children || []).some(bareWords));
+  /** White behind the words of an object where it hangs over the edge of its page: it lies behind
+   * every page, so only the grey part of it shows. Null when the object needs none. */
+  function underlay(s, o) {
+    if (o.hidden || !bareWords(o)) return null;
+    let el = [...s.el.children].find((e) => e.opUnder === o);
+    if (el) return el;
+    el = document.createElement('div');
+    el.className = 'op-under';
+    el.opUnder = o;
+    el.style.cssText = `left:${o.x * k()}px;top:${o.y * k()}px;width:${o.w * k()}px;height:${o.h * k()}px;${o.rotation ? `transform:rotate(${o.rotation}deg)` : ''}`;
+    s.el.appendChild(el);
+    return el;
+  }
+  const hangsOver = (o) => { const b = aabb(o); return b.x < -0.5 || b.y < -0.5 || b.x + b.w > doc.width + 0.5 || b.y + b.h > doc.height + 0.5; };
   /** Clear of the page, to the left or right of it: how far across a box has to go for that (0:
    * it is). `others`: what is there already, not to be covered. */
   function clearOfPage(b, others) {
@@ -268,7 +289,9 @@
       const s = sheets[p], r = sheets[n ? row[row.length - 1] : row[0]].el.getBoundingClientRect();
       s.el.style.left = r.left - base.left + 'px';
       s.el.style.top = r.top - base.top + 'px';
-      for (const x of doc.pages[p].shapes) if (!x.hidden) need = Math.max(need, 16 - (r.left - base.left) - aabb(x).x * k());
+      // (and what hangs over the left edge of the page)
+      const all = n ? doc.pages[p].shapes : doc.pages[p].shapes.concat(doc.pages[row[0]].shapes.filter((x) => !x.from_master && hangsOver(x)));
+      for (const x of all) if (!x.hidden) need = Math.max(need, 16 - (r.left - base.left) - aabb(x).x * k());
     });
     leaveRoom(masterMode ? 0 : Math.ceil(need), 0);
   }
@@ -1896,8 +1919,9 @@
     // (what was scrolled meanwhile counts as well)
     let mx = (e.clientX - d.x0 + view.scrollLeft - d.scroll0[0]) / k(), my = (e.clientY - d.y0 + view.scrollTop - d.scroll0[1]) / k(), gx = null, gy = null;
     d.to = d.at = thumb ? thumb.index : pageUnder(d, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
-    // the pointer over the grey, and little or nothing of the object on a page: beside the pages
-    if (!thumb && !masterMode && (d.to == null || d.share < 0.3)) parkUnder(d, e, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
+    // clear of the pages, with the pointer over the grey: beside them. (As in Publisher, what is
+    // still partly on a page is on that page; a hair's breadth doesn't count.)
+    if (!thumb && !masterMode && (d.to == null || d.share < 0.03)) parkUnder(d, e, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
     const o = d.at == null ? null : pageOffset(d, d.at);
     if (!thumb && o && !e.altKey && !isPark(d.to)) {
       if (!d.targets.has(d.to)) d.targets.set(d.to, snapTargets(d.to, sel.shapes));
@@ -1912,11 +1936,15 @@
     d.dy = my;
     // where it lands on that page, from where it was on its own (in the page list: the same place)
     d.on = !o ? null : thumb ? (isPark(d.page) ? ontoPage(u) : [0, 0]) : [mx - o.x, my - o.y];
-    liftDragged(d, d.to !== d.page);
+    // (seen whole all the way: over the grey and over other pages it isn't cut off by its own page)
+    const lx = u.x + mx, ly = u.y + my, off = lx < 0 || ly < 0 || lx + u.w > doc.width || ly + u.h > doc.height;
+    liftDragged(d, off || d.to !== d.page);
+    if (!d.under) d.under = isPark(d.page) ? [] : sel.shapes.map((s) => underlay(sheets[d.page], s)).filter(Boolean);
+    for (const el of d.under) el.style.translate = `${mx * k()}px ${my * k()}px`;
     markDropPage(thumb ? thumb.index : -1);
     for (const el of d.els) if (el) el.style.translate = `${mx}pt ${my}pt`;
     for (const b of selBoxes) b.style.translate = `${mx * k()}px ${my * k()}px`;
-    updateSelInfo(d.to == null ? 'Not on a page' : isPark(d.to) ? 'Beside the page (not printed)' : d.to !== d.page ? 'To page ' + (d.to + 1) : '');
+    updateSelInfo(d.to == null ? 'Not on a page' : isPark(d.to) ? 'Beside the page (not printed)' : d.to !== d.page ? 'To page ' + (d.to + 1) : d.share < 0.99 && !thumb ? 'Partly off the page (that part is not printed)' : '');
     if (!d.scrolling) { d.scrolling = true; d.tick = performance.now(); requestAnimationFrame(() => scrollForDrag(d)); }
   }
   /** Scrolls the pages while something is held at the edge of the view (or beyond it). */

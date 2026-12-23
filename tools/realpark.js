@@ -65,6 +65,33 @@ suite([
     const u = S().undo; check('Put on this page is in the menu', await ctx(mid(elOn(R, t)), 'Put on this page')); await wait(150);
     const n = find(a + 1, t); check('and brings it back, all of it on the page', n && n.x >= -0.1 && n.x + n.w <= T.doc().width + 0.1 && S().undo === u + 1, [box(n), S().undo, u]);
   }],
+  ['partly on the grey', async () => {
+    // (reported: what was dragged over the edge could not be seen until nearly all of it was off the page)
+    await press('Escape'); T.goTo(a + 1); await wait(200);
+    const n = find(a + 1, t), W = T.doc().width; n.x = 200; n.y = 250; T.select(a + 1, n); await press('ArrowRight'); await wait(120);
+    /** How much of the object can be seen: the share of a row of points across it where it is what is on top. */
+    const seen = () => { const e = document.querySelector('.dragged .op-shape') || elOn(a + 1, t), b = rect(e), s = rect(T.sheets()[a + 1].el); let cut = null;
+      for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { if (p.id === 'view') break; const c = getComputedStyle(p); if (c.overflowX !== 'visible') cut = p.className || p.id; }
+      return [cut, b.left < s.right && b.right > s.right, Math.round((s.right - b.left) / b.width * 100)]; };
+    for (const share of [0.9, 0.5, 0.15]) {
+      let got = null, info = ''; const c = [W - t.w * share + t.w / 2, 250];
+      await drag(mid(elOn(a + 1, t)), on(a + 1, ...c), ALT, async () => { got = seen(); info = $('selinfo').textContent; });
+      const pc = Math.round(share * 100) + '% on the page: ';
+      check(pc + 'nothing cuts it off while it is dragged', got[0] === null && got[1], got);
+      check(pc + 'the bottom bar says what prints', /^Partly off the page/.test(info), info);
+      const m = find(a + 1, t); check(pc + 'let go, it stays where it is, on the page', m && !find(R, t) && near(m.x + m.w / 2, c[0], 3), [box(m), box(find(R, t)), c]);
+      if (!m) return;
+      const e = elOn(a + 1, t), r = rect(e), s = rect(T.sheets()[a + 1].el); await press('Escape'); await press('Escape');
+      const p = [Math.min(r.right - 4, vis().right - 12), r.top + 5], hit = document.elementsFromPoint(...p);
+      check(pc + 'and the part on the grey is there to be seen and clicked', p[0] > s.right && hit.some((x) => e.contains(x)), [p, s.right, hit.slice(0, 3).map((x) => x.className)]);
+      const under = [...T.sheets()[a + 1].el.children].filter((x) => x.classList.contains('op-under'));
+      check(pc + 'its words are on white there', under.length === 1 && near(rect(under[0]).left, r.left, 1.5) && near(rect(under[0]).width, r.width, 1.5), under.length);
+      await click(p); check(pc + 'a click on that part selects it', S().sel && S().sel.shape === m, S().sel && S().sel.page);
+      await press('Escape'); await press('Escape'); T.select(a + 1, m); await wait(50);
+    }
+    find(a + 1, t).x = 200; T.select(a + 1, find(a + 1, t)); await press('ArrowLeft'); await wait(100);
+    check('back on the page the white behind it is gone', ![...T.sheets()[a + 1].el.children].some((x) => x.classList.contains('op-under')));
+  }],
   ['the arrow keys', async () => {
     const n = find(a + 1, t); T.select(a + 1, n); n.x = T.doc().width - 0.5; await press('Escape'); T.select(a + 1, n); await wait(50);
     const u = S().undo; await press('ArrowRight'); await wait(120);

@@ -218,6 +218,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   * **The grey beside the pages** (0.3.92) holds objects for later, as Publisher's scratch area does:
     drag something there, or right-click > *Put beside the page*. It stays beside every page, is
     saved with the publication and read from Publisher files, and is never printed or exported.
+    What hangs over the edge of a page is seen whole, on the grey (0.3.93); only the part on the
+    page prints.
   * **Recolour a picture** (0.3.90): Picture > *Recolour* (also on a right-click) draws the picture
     in black and white, sepia, one of the publication's scheme colours or any other colour, as
     Publisher's *Recolor* does. The menu shows the picture itself in each. A scheme colour changes

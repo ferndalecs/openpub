@@ -455,6 +455,18 @@ body.master-mode .sheet.park { display: none; }
 .row > .sheet + .sheet::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; background: rgba(0,0,0,.25); pointer-events: none; z-index: 2; }
 .sheet { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.35); position: relative; flex: none; }
 .sheet .clip { position: absolute; inset: 0; overflow: hidden; }
+/* what hangs over the edge of a page is seen on the grey, as in Publisher: not over the pages
+   above and below, nor over the one beside it. (In print the page cuts it off.) */
+@media screen {
+  #pages { isolation: isolate; }
+  .sheet:not(.park) > .clip { overflow: visible; clip-path: inset(var(--ct, -18px) var(--cr, -4000px) var(--cb, -18px) var(--cl, -4000px)); }
+  .sheet:not(.park) > .clip > .op-page-wrap, .sheet:not(.park) > .clip > .op-page-wrap > .op-page { overflow: visible !important; }
+  .first { --ct: -4000px; }
+  .last { --cb: -4000px; }
+  .row > .sheet:not(:last-child) { --cr: 0px; }
+  .row > .sheet:not(:first-child) { --cl: 0px; }
+}
+.op-under { position: absolute; z-index: -1; background: #fff; pointer-events: none; }
 .sheet .op-page-wrap { position: absolute; left: 0; top: 0; }
 .sheet.blank { visibility: hidden; }
 .sheet .op-flow[contenteditable=true] { outline: none; cursor: text; user-select: text; }
@@ -710,7 +722,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   .sheet { box-shadow: none !important; break-after: page; break-inside: avoid; margin: 0; }
   /* (only the master-page view's dimming: a shape's own filter is its shadow) */
   body.master-mode .sheet .op-own { opacity: 1 !important; filter: none !important; }
-  .sheet.blank, .sheet.park, .parkroom { display: none !important; }
+  .sheet.blank, .sheet.park, .parkroom, .op-under { display: none !important; }
   #pages { margin-left: 0 !important; width: auto !important; }
   #pages > .sheet:last-child { break-after: auto; }
   #view { height: auto; }
