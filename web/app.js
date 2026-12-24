@@ -2377,10 +2377,13 @@
     if (r.highlight) o.highlight = r.highlight;
     if (r.link) o.link = r.link;
     if (r.underline && r.underline_style) o.underline_style = r.underline_style;
+    if (r.letters) o.letters = r.letters;
+    if (r.guide && r.guide.text) o.guide = r.guide;
     if (r.object) o.object = r.object;
     return o;
   }
-  const sameStyle = (a, b) => a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.kern_from || 0) === (b.kern_from || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '') && ((a.underline && a.underline_style) || '') === ((b.underline && b.underline_style) || '');
+  const guideOf = (r) => (r.guide && r.guide.text ? JSON.stringify(r.guide) : '');
+  const sameStyle = (a, b) => (a.letters || '') === (b.letters || '') && guideOf(a) === guideOf(b) && a.font === b.font && a.size === b.size && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && a.color === b.color && (a.script || 0) === (b.script || 0) && !!a.strike === !!b.strike && (a.effect || 0) === (b.effect || 0) && (a.caps || 0) === (b.caps || 0) && (a.tracking || 0) === (b.tracking || 0) && (a.kerning || 0) === (b.kerning || 0) && (a.kern_from || 0) === (b.kern_from || 0) && (a.scale || 0) === (b.scale || 0) && (a.lang || 0) === (b.lang || 0) && (a.highlight || '') === (b.highlight || '') && (a.link || '') === (b.link || '') && ((a.underline && a.underline_style) || '') === ((b.underline && b.underline_style) || '');
 
   /** Reads the runs of one paragraph element (or a fragment of one). */
   function readRuns(node, fallback) {
@@ -2932,7 +2935,12 @@
 
   function onEditKey(e) {
     if (accentKey(e, (ch) => document.execCommand('insertText', false, ch))) { e.stopPropagation(); return; }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && document.querySelector('.pop:not([hidden])')) {
+      // (a menu open over the text: only that closes, and the typing goes on)
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenus();
+    } else if (e.key === 'Escape') {
       e.preventDefault();
       if (cancelTool()) return; // (the format painter put down; the typing goes on)
       commitEdit();
@@ -3038,6 +3046,15 @@
   // behind. A small button offers "Keep text only" straight after.
   const numIn = (v, lo, hi, or) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : or);
   const cleanText = (t, max) => String(t).slice(0, max).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029\ufeff]/g, '');
+  /** Small text above words, made of known things only (null if it isn't that). */
+  function safeGuide(g) {
+    if (!g || typeof g !== 'object' || typeof g.text !== 'string') return null;
+    const text = cleanText(g.text, 200).replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    const o = { text, font: typeof g.font === 'string' ? g.font.slice(0, 64) : '', size: numIn(g.size, 1, 200, 6), raise: numIn(g.raise, -50, 500, 0), align: [0, 1, 2, 4, 5].includes(g.align) ? g.align : 0 };
+    if (isHex(g.color)) o.color = g.color;
+    return o;
+  }
   /** A run from the clipboard, made of known things only (null if it isn't one). */
   function safeRun(r) {
     if (!r || typeof r !== 'object' || typeof r.text !== 'string') return null;
@@ -3045,7 +3062,11 @@
     for (const k of ['bold', 'italic', 'underline', 'strike']) if (r[k] === true) o[k] = true;
     if (o.underline && typeof r.underline_style === 'string' && /^[A-Za-z]{1,20}$/.test(r.underline_style)) o.underline_style = r.underline_style;
     if (r.script === 1 || r.script === 2) o.script = r.script;
-    if ([1, 2, 3].includes(r.effect)) o.effect = r.effect;
+    if ([1, 2, 3, 4].includes(r.effect)) o.effect = r.effect;
+    const shapes = OpenPub.lettersOf(r.letters).join(',');
+    if (shapes) o.letters = shapes;
+    const guide = safeGuide(r.guide);
+    if (guide) o.guide = guide;
     if (r.caps === 1 || r.caps === 2) o.caps = r.caps;
     if (numIn(r.tracking, 0.1, 6, 0)) o.tracking = numIn(r.tracking, 0.1, 6, 0);
     if (numIn(r.kerning, -200, 200, 0)) o.kerning = numIn(r.kerning, -200, 200, 0);
@@ -3412,6 +3433,13 @@
     const t = e.inputType || '';
     const kind = t === 'insertText' ? 'type' : t.startsWith('delete') ? 'del' : 'other';
     const word = kind === 'type' && /\S/.test(e.data || '');
+    // (small text above a word ends where the word ends: what is typed after it has none)
+    if (kind === 'type' && e.data && pastGuide()) {
+      e.preventDefault();
+      nextLook({ guide: null });
+      document.execCommand('insertText', false, e.data);
+      return;
+    }
     // (a new word starts a piece once the piece has a word in it: spaces go with the word before)
     if (ed.changed && (ed.moved || kind === 'other' || kind !== ed.kind || (word && ed.gap && ed.worded))) stepEdit();
     if (!ed.changed) { ed.sel0 = caretNow(); ed.worded = false; }
@@ -3419,6 +3447,17 @@
     ed.kind = kind;
     ed.moved = false;
     ed.gap = kind === 'type' && !word;
+  }
+  /** Whether the cursor is at the very end of words with small text above them. */
+  function pastGuide() {
+    const at = lookAtCaret();
+    if (!at || !/"guide":\{/.test(at.dataset.r || '')) return false;
+    const s = window.getSelection(), r = document.createRange();
+    r.selectNodeContents(at);
+    r.setStart(s.anchorNode, s.anchorOffset);
+    if (plainOf(r.toString())) return false;
+    const next = at.nextElementSibling;
+    return !(next && next.dataset.r && guideOf(JSON.parse(next.dataset.r)) === guideOf(JSON.parse(at.dataset.r)));
   }
   /** Ends a piece of typing: it becomes a step for Undo, and the typing goes on. */
   function stepEdit() {
@@ -3691,6 +3730,255 @@
     changeCase(OpenPubCase.next(t));
   }
 
+  // ---- text effects (0.4.3) ----------------------------------------------------------------
+  // Home > Text effects: small capitals, outline, shadow..., letter spacing, and the shapes the
+  // font itself has: joined letters, number styles and stylistic sets, shown in the font.
+  const LETTER_KINDS = { joined: /^(-liga|dlig|hlig|-calt)$/, numbers: /^[lopt]num$/, set: /^(ss\d\d|swsh|salt)$/ };
+  /** The letter shapes of one kind changed to `list`; the other kinds stay. */
+  function setLetters(kind, list) {
+    format({ letters: (v) => OpenPub.lettersOf(OpenPub.lettersOf(v).filter((k) => !LETTER_KINDS[kind].test(k)).concat(list).join(',')).join(',') || null });
+  }
+  function textEffect(what) {
+    const st = currentStyle() || {}, n = +what.slice(-1);
+    if (what.startsWith('caps')) format({ caps: st.caps === n ? 0 : n });
+    else format({ effect: st.effect === n ? 0 : n });
+  }
+  function fillTextFx() {
+    const st = currentStyle();
+    if (!st) return;
+    for (const b of document.querySelectorAll('#textfxpop [data-tfx]')) {
+      const n = +b.dataset.tfx.slice(-1);
+      b.setAttribute('aria-pressed', String(b.dataset.tfx.startsWith('caps') ? st.caps === n : st.effect === n));
+    }
+    const track = st.tracking && st.tracking !== 1 ? st.tracking : 0;
+    for (const b of document.querySelectorAll('#textfxpop [data-track]')) b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.track - track) < 0.01));
+    const box = $('tfshapes'), font = doc.fonts && doc.fonts[st.font], feat = (font && font.feat) || [], on = OpenPub.lettersOf(st.letters);
+    box.textContent = '';
+    $('tfshapesq').textContent = 'Letter shapes in ' + st.font;
+    const has = (k) => feat.includes(k);
+    const group = (kind, cols, label, choices) => {
+      const g = document.createElement('div'), now = on.filter((k) => LETTER_KINDS[kind].test(k)).join(',');
+      g.className = 'tfgrid ' + cols;
+      g.setAttribute('role', 'group');
+      g.setAttribute('aria-label', label);
+      for (const [list, title, words] of choices) {
+        const b = document.createElement('button'), t = document.createElement('span');
+        b.dataset.letters = kind + ':' + list.join(',');
+        b.title = title;
+        b.setAttribute('aria-label', `${label}: ${title}`);
+        b.setAttribute('aria-pressed', String(now === list.join(',')));
+        t.textContent = words;
+        t.style.fontFamily = `"${st.font.replace(/["\\]/g, '')}"`;
+        t.style.fontFeatureSettings = OpenPub.featureCss(list.join(','));
+        b.appendChild(t);
+        b.addEventListener('click', () => { closeMenus(); setLetters(kind, list); });
+        g.appendChild(b);
+      }
+      box.appendChild(g);
+    };
+    if (has('-liga') || has('dlig') || has('hlig')) {
+      const extra = ['dlig', 'hlig'].filter(has);
+      group('joined', 'three', 'Joined letters', [[[], 'As usual', 'first Th'], [['-liga'], 'None joined', 'first Th']].concat(extra.length ? [[extra, 'All that can be', 'first Th']] : []));
+    }
+    if (has('onum') || has('lnum') || has('pnum') || has('tnum')) {
+      const all = [[[], 'As usual'], [['lnum'], 'All one height'], [['onum'], 'Old style: some hang below the line'], [['tnum'], 'All one width, for columns of numbers'], [['pnum'], 'Each its own width']];
+      group('numbers', 'three', 'Numbers', all.filter(([l]) => !l.length || has(l[0])).map(([l, t]) => [l, t, '1723469']));
+    }
+    const sets = feat.filter((k) => /^ss\d\d$/.test(k));
+    if (sets.length) {
+      const words = sampleWords() || 'Sample';
+      group('set', 'two', 'Stylistic set', [[[], 'None', words]].concat(sets.map((k) => [[k], 'Set ' + +k.slice(2), words])));
+    }
+    if (!box.firstChild) {
+      const p = document.createElement('p');
+      p.textContent = 'This font has no extra shapes. Try Gabriola, Calibri or Constantia.';
+      box.appendChild(p);
+    }
+  }
+  /** A few of the words the look is for, to show a choice on. */
+  function sampleWords() {
+    const o = textSel ? textSel.owner : targetOwners()[0];
+    const p = o && o.paras[textSel ? Math.min(textSel.a.p, o.paras.length - 1) : 0];
+    const t = p ? paraText(p).slice(textSel && !noRange(textSel) ? textSel.a.o : 0).replace(/[^\p{L}\p{N} ',.!?-]/gu, '').trim() : '';
+    return t.length > 13 ? (t.slice(0, 13).replace(/\s+\S*$/, '') || t.slice(0, 13)) : t;
+  }
+
+  /** A box that asks for something: Tab stays in it, Esc leaves it, Enter is its main button. */
+  function askBoxKey(id, answer, e) {
+    const stops = [...$(id).querySelectorAll('input, select, button')].filter((b) => b.offsetParent && !b.disabled);
+    if (e.key === 'Escape') { e.preventDefault(); answer('cancel'); }
+    else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') { e.preventDefault(); answer('ok'); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const at = stops.indexOf(document.activeElement);
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+  /** Leaves the text for such a box: where the cursor was, to go back to. */
+  function leaveText() {
+    let resume = null;
+    if (editing) {
+      captureSelection();
+      resume = editMark();
+      commitEdit();
+    }
+    const at = textSel && { owner: liveOwner(textSel.page, textSel.shape, textSel.owner), shape: textSel.shape, page: textSel.page, a: textSel.a, b: textSel.b };
+    closeMenus();
+    hideCtx();
+    return { resume, at };
+  }
+  function backToText(f) {
+    if (f.resume) resumeEdit(f.resume);
+    else view.focus();
+  }
+
+  // ---- small text above a word (0.4.3): Publisher's phonetic guide ----------------------------
+  let guideFor = null;
+  const guideAskOpen = () => !$('guideask').hidden;
+  function guideCommand() {
+    if (!doc || busy) return;
+    const f = leaveText(), t = f.at;
+    let range = null, was = null, run = null;
+    const p = t && t.a.p === t.b.p ? t.owner.paras[t.a.p] : null;
+    if (p) {
+      const text = paraText(p), ranged = t.b.o > t.a.o;
+      let at = 0;
+      const spots = p.runs.map((r) => { const a = at; at += visLen(r); return { r, a, b: at }; });
+      const here = spots.find((s) => s.b > t.a.o && s.a <= t.a.o && s.r.guide) || (!ranged && spots.find((s) => s.b === t.a.o && s.r.guide));
+      if (here && (!ranged || t.b.o <= here.b)) {
+        // (all the words under the same text)
+        const key = guideOf(here.r), i = spots.indexOf(here);
+        let i0 = i, i1 = i;
+        while (i0 > 0 && guideOf(spots[i0 - 1].r) === key) i0--;
+        while (i1 + 1 < spots.length && guideOf(spots[i1 + 1].r) === key) i1++;
+        range = [spots[i0].a, spots[i1].b];
+        was = here.r.guide;
+      } else if (ranged) {
+        let a = t.a.o, b = t.b.o;
+        while (b > a && /\s/.test(text[b - 1])) b--;
+        while (a < b && /\s/.test(text[a])) a++;
+        if (b > a) range = [a, b];
+      } else range = OpenPubCase.around(text, t.a.o, 'word');
+      const first = range && spots.find((s) => s.b > range[0] && !s.r.object);
+      run = first && first.r;
+    }
+    if (!range || !run || range[1] <= range[0]) {
+      showNotes(['Click in a word, or select a few words on one line, and then choose the small text to go above.'], 7000);
+      backToText(f);
+      return;
+    }
+    guideFor = Object.assign(f, { range, was, run });
+    $('guidetext').value = was ? was.text : '';
+    $('guidesize').value = fmtPt(was ? was.size : Math.max(5, Math.round(run.size) / 2));
+    $('guidedel').hidden = !was;
+    $('guideask').hidden = false;
+    $('guidetext').focus();
+    $('guidetext').select();
+  }
+  function answerGuide(what) {
+    const f = guideFor;
+    if (!f) return;
+    const text = $('guidetext').value.replace(/\s+/g, ' ').trim(), size = parseLen($('guidesize').value, 'pt');
+    if (what === 'ok' && !text && !f.was) { $('guidetext').focus(); return; }
+    if (what === 'ok' && !(size >= 1 && size <= 200)) { $('guidesize').focus(); $('guidesize').select(); return; }
+    guideFor = null;
+    $('guideask').hidden = true;
+    if (what !== 'cancel') {
+      const t = f.at, guide = what === 'ok' && text ? safeGuide(Object.assign({ font: f.run.font, raise: 0, align: 0 }, f.was || {}, { text, size })) : null;
+      textSel = { owner: liveOwner(t.page, t.shape, t.owner), shape: t.shape, page: t.page, a: { p: t.a.p, o: f.range[0] }, b: { p: t.a.p, o: f.range[1] } };
+      format({ guide });
+      if (f.resume) f.resume.sel = { a: { p: t.a.p, o: f.range[1] }, b: { p: t.a.p, o: f.range[1] } };
+    }
+    backToText(f);
+  }
+
+  // ---- tab stops (0.4.3) -----------------------------------------------------------------------
+  let tabsFor = null;
+  const tabAskOpen = () => !$('tabask').hidden;
+  const TAB_ALIGNS = [['left', 'Text starts here'], ['center', 'Text centred here'], ['right', 'Text ends here'], ['decimal', 'Decimal points line up here']];
+  const TAB_LEADERS = [['', 'Nothing before it'], ['.', 'Dots ......'], ['-', 'Dashes ------'], ['_', 'Line ______'], ['\u00b7', 'Raised dots \u00b7\u00b7\u00b7\u00b7\u00b7']];
+  function tabRow(t) {
+    const row = document.createElement('div');
+    row.className = 'tabrow';
+    const pos = document.createElement('input');
+    pos.type = 'text';
+    pos.inputMode = 'decimal';
+    pos.autocomplete = 'off';
+    pos.value = t && t.pos != null ? fmtCm(t.pos) : '';
+    const list = (choices, value, name) => {
+      const s = document.createElement('select');
+      for (const [v, words] of choices) s.appendChild(new Option(words, v));
+      s.value = value;
+      s.dataset.name = name;
+      return s;
+    };
+    const align = list(TAB_ALIGNS, (t && t.align) || 'left', 'What happens there'), lead = list(TAB_LEADERS, (t && t.leader) || '', 'What fills the gap');
+    const del = document.createElement('button');
+    del.textContent = '\u00d7';
+    del.title = 'Take this stop away';
+    del.addEventListener('click', () => { const next = row.nextElementSibling || row.previousElementSibling; row.remove(); nameTabRows(); (next ? next.querySelector('input') : $('tabadd')).focus(); });
+    row.append(pos, 'cm', align, lead, del);
+    row.opWas = t ? { shown: pos.value, pos: t.pos } : null;
+    $('tabrows').appendChild(row);
+    nameTabRows();
+    return pos;
+  }
+  function nameTabRows() {
+    [...$('tabrows').children].forEach((row, i) => {
+      const [pos, align, lead, del] = row.querySelectorAll('input, select, button');
+      pos.setAttribute('aria-label', `Stop ${i + 1}: how far from the left, in centimetres`);
+      align.setAttribute('aria-label', `Stop ${i + 1}: what happens there`);
+      lead.setAttribute('aria-label', `Stop ${i + 1}: what fills the gap before it`);
+      del.setAttribute('aria-label', `Take stop ${i + 1} away`);
+    });
+  }
+  function tabsCommand() {
+    if (!doc || busy || (!sel && !textSel)) return;
+    const st = currentStyle();
+    if (!st) return;
+    const f = leaveText(), page = f.at ? f.at.page : sel.page, shape = f.at ? f.at.shape : single();
+    const owner = f.at ? f.at.owner : targetOwners()[0], flow = shape && owner && findFlow(page, shape, owner);
+    const wide = flow ? (flow.opCols ? flow.opCols.w : Math.floor(parseFloat(getComputedStyle(flow).width) * 72 / 96 * 20) / 20) - (st.para.right || 0) : 0;
+    tabsFor = Object.assign(f, { wide });
+    $('tabrows').textContent = '';
+    $('tabsay').textContent = '';
+    for (const t of st.para.tabs || []) tabRow(t);
+    if (!$('tabrows').children.length) tabRow(null);
+    $('tabd').textContent = 'Press Tab in the text to jump to the next stop. ' + (wide > 0 ? `The text here is ${fmtCm(wide)} cm wide.` : 'Stops are measured from the left of the text.');
+    $('tabedge').disabled = !(wide > 0);
+    $('tabask').hidden = false;
+    const first = $('tabrows').querySelector('input');
+    first.focus();
+    first.select();
+  }
+  function answerTabs(what) {
+    const f = tabsFor;
+    if (!f) return;
+    const tabs = [];
+    if (what === 'ok') {
+      for (const row of $('tabrows').children) {
+        const [pos, align, lead] = row.querySelectorAll('input, select');
+        if (!pos.value.trim()) continue;
+        const v = row.opWas && row.opWas.shown === pos.value ? row.opWas.pos : parseLen(pos.value, 'cm');
+        if (!(v > 0 && v <= 1600)) {
+          $('tabsay').textContent = 'How far from the left is a number of centimetres, such as 5 or 12.5.';
+          pos.focus();
+          pos.select();
+          return;
+        }
+        if (!tabs.some((t) => Math.abs(t.pos - v) < 0.05)) tabs.push(Object.assign({ pos: v, align: align.value }, lead.value ? { leader: lead.value } : {}));
+      }
+      tabs.sort((a, b) => a.pos - b.pos);
+    }
+    tabsFor = null;
+    $('tabask').hidden = true;
+    if (what === 'ok') {
+      if (f.at) textSel = Object.assign({}, f.at, { owner: liveOwner(f.at.page, f.at.shape, f.at.owner) });
+      format({ para: (p) => { if (tabs.length) p.tabs = tabs.map((t) => Object.assign({}, t)); else delete p.tabs; } });
+    }
+    backToText(f);
+  }
+
   // ---- another month for a calendar on the page (0.3.88) -------------------------------------------
   // web/calendar.js knows a calendar by what it says: OpenPub's own and Publisher's.
   function calendarHere(shape, page) {
@@ -3842,7 +4130,7 @@
   }
   /** (Ctrl+Space, as in Word) the plain look: the font and size stay, everything else goes. */
   function clearLook() {
-    format({ bold: false, italic: false, underline: false, strike: false, script: 0, effect: 0, caps: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, link: null, underline_style: null, color: '#000000' });
+    format({ bold: false, italic: false, underline: false, strike: false, script: 0, effect: 0, caps: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, link: null, underline_style: null, letters: null, guide: null, color: '#000000' });
   }
 
   // ---- links on words ----------------------------------------------------------------------------
@@ -7518,7 +7806,7 @@
       run = para && para.runs.find((r) => !r.object);
     }
     if (!run) return null;
-    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, lang: run.lang || 0, align: para.align, para };
+    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, lang: run.lang || 0, caps: run.caps || 0, effect: run.effect || 0, tracking: run.tracking || 0, letters: run.letters || '', guide: run.guide || null, align: para.align, para };
   }
 
   const fmtCm = (v) => String(Math.round((v / CM) * 100) / 100);
@@ -7704,7 +7992,7 @@
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
     const text = s || !!textSel;
-    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
+    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
     en(['linkbtn', 'wrapbtn'], s);
@@ -11848,6 +12136,24 @@
   $('color').addEventListener('change', (e) => { resumeTyping(); format({ color: e.target.value }); });
   for (const b of document.querySelectorAll('#hilitepop [data-hl]')) b.addEventListener('click', () => { closeMenus(); setHighlight(b.dataset.hl || null); });
   on('addlink', linkCommand);
+  for (const b of document.querySelectorAll('#textfxpop [data-tfx]')) b.addEventListener('click', () => { closeMenus(); textEffect(b.dataset.tfx); });
+  for (const b of document.querySelectorAll('#textfxpop [data-track]')) b.addEventListener('click', () => { closeMenus(); format({ tracking: +b.dataset.track }); });
+  on('wordguide', guideCommand);
+  on('guideok', () => answerGuide('ok'));
+  on('guidedel', () => answerGuide('remove'));
+  on('guidecancel', () => answerGuide('cancel'));
+  on('tabstops', tabsCommand);
+  on('tabadd', () => { $('tabsay').textContent = ''; tabRow(null).focus(); });
+  on('tabedge', () => {
+    // (a row left empty is used)
+    const spare = [...$('tabrows').children].find((r) => !r.querySelector('input').value.trim());
+    if (spare) spare.remove();
+    $('tabsay').textContent = '';
+    tabRow({ pos: tabsFor.wide, align: 'right', leader: '.' });
+    $('tabok').focus();
+  });
+  on('tabok', () => answerTabs('ok'));
+  on('tabcancel', () => answerTabs('cancel'));
   on('linkaskok', () => answerLink('set'));
   on('linkaskdel', () => answerLink('remove'));
   on('linkaskcancel', () => answerLink('cancel'));
@@ -11897,7 +12203,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['capbtn', 'cappop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -11906,7 +12212,7 @@
       if (m.parentNode !== home) home.appendChild(m);
       m.hidden = !open;
       $(btn).setAttribute('aria-expanded', String(open));
-      if (open) { syncToolbar(); keepMenuInWindow(m); }
+      if (open) { syncToolbar(); if (menu === 'textfxpop') fillTextFx(); keepMenuInWindow(m); }
     });
   }
   /** A menu opens with its left edge under its button; one that would stick out of the window
@@ -11917,7 +12223,7 @@
     m.style.left = '';
     const over = m.getBoundingClientRect().right - (window.innerWidth - 6);
     if (over > 0) m.style.left = -Math.min(over, Math.max(0, m.getBoundingClientRect().left - 6)) + 'px';
-    if (!m.classList.contains('parts')) return;
+    if (!m.classList.contains('parts') && !m.classList.contains('tall')) return;
     m.style.maxHeight = '';
     const r = m.getBoundingClientRect(), room = window.innerHeight - 6 - r.top;
     if (r.height > room) m.style.maxHeight = Math.max(160, room) + 'px';
@@ -11963,6 +12269,8 @@
   window.addEventListener('keydown', (e) => {
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
     if (linkAskOpen()) { linkKey(e); return; }
+    if (guideAskOpen()) { askBoxKey('guideask', answerGuide, e); return; }
+    if (tabAskOpen()) { askBoxKey('tabask', answerTabs, e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
     if (calAskOpen()) { calKey(e); return; }
     if (partAskOpen()) { partKey(e); return; }
@@ -12108,7 +12416,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || tabAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     drag: (v) => {

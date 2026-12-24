@@ -130,6 +130,12 @@ fn read_metrics(data: &[u8]) -> Option<FontMetrics> {
     let hhea = *tables.get(&b"hhea".to_vec())?;
     let (h_asc, h_desc, h_gap) = (i16_at(hhea + 4)?, i16_at(hhea + 6)?, i16_at(hhea + 8)?);
     let (mut sup, mut sub, mut avg) = (0.0, 0.0, 0.0);
+    // the letter shapes it has: the names in its GSUB table's list of features
+    let mut feat: Vec<String> = Vec::new();
+    if let Some(list) = tables.get(&b"GSUB".to_vec()).and_then(|&g| u16_at(g + 6).filter(|o| *o > 0).map(|o| g + o as usize)) {
+        let names: std::collections::HashSet<&[u8]> = (0..u16_at(list).unwrap_or(0) as usize).filter_map(|i| data.get(list + 2 + i * 6..list + 6 + i * 6)).collect();
+        feat = crate::model::LETTERS.iter().filter(|t| names.contains(t.trim_start_matches('-').as_bytes())).map(|t| t.to_string()).collect();
+    }
     if let Some(&os2) = tables.get(&b"OS/2".to_vec()) {
         // (where the font wants its small raised and lowered letters: Publisher does as it says)
         let part = |o: usize| i16_at(o).map(|v| v / upem).filter(|v| (0.0..1.0).contains(v)).unwrap_or(0.0);
@@ -137,11 +143,11 @@ fn read_metrics(data: &[u8]) -> Option<FontMetrics> {
         if u16_at(os2)? >= 2 {
             let (a, d, g) = (i16_at(os2 + 68)?, i16_at(os2 + 70)?, i16_at(os2 + 72)?);
             if a > 0.0 && a - d > 0.0 {
-                return Some(FontMetrics { ascent: a / upem, descent: -d / upem, gap: g.max(0.0) / upem, sup, sub, avg });
+                return Some(FontMetrics { ascent: a / upem, descent: -d / upem, gap: g.max(0.0) / upem, sup, sub, avg, feat });
             }
         }
     }
-    Some(FontMetrics { ascent: h_asc / upem, descent: -h_desc / upem, gap: h_gap.max(0.0) / upem, sup, sub, avg })
+    Some(FontMetrics { ascent: h_asc / upem, descent: -h_desc / upem, gap: h_gap.max(0.0) / upem, sup, sub, avg, feat })
 }
 
 /// Metrics of an installed font family, if it is installed.

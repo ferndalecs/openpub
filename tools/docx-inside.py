@@ -165,6 +165,18 @@ elif what == 'solid':
     check('...in the place Word wants it', not re.search(r'</a:sp3d>(?!</(?:wps|pic):spPr>)', a))
     check('the parallel ones have no depth, as Publisher draws them', 'extrusionH="0"' in a and 'legacyOblique' not in a)
     check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') > a.count('<pic:pic') + 10 and 'extrusionH="457200"' not in b, (a.count('<pic:pic'), b.count('<pic:pic')))
+elif what == 'letters':
+    # (tools/lettertest.js) letter shapes and small text above words are Word's own, in both
+    for name, x in [('edit', body(files[0])), ('same', body(files[1]))]:
+        kinds = set(re.findall(r'<w14:ligatures w14:val="(\w+)"', x))
+        check(f'{name}: joined letters are Word\'s own', {'none', 'standardContextualDiscretional', 'all'} <= kinds, kinds)
+        check(f'{name}: number styles', all(f'<w14:num{k}"/>' in x for k in ('Form w14:val="oldStyle', 'Form w14:val="lining', 'Spacing w14:val="proportional', 'Spacing w14:val="tabular')))
+        check(f'{name}: stylistic sets', '<w14:styleSet w14:id="7"/>' in x)
+        rubies = re.findall(r'<w:ruby>(.*?)</w:ruby>', x)
+        check(f'{name}: small text above words', len(rubies) >= 12, len(rubies))
+        check(f'{name}: each has its text and its words', all(re.search(r'<w:rt><w:r>.*?<w:t[ >].*?</w:rt><w:rubyBase><w:r>.*?<w:t[ >]', r) for r in rubies))
+        check(f'{name}: a soft shadow', '<w14:shadow ' in x)
+        check(f'{name}: nothing after Word\'s newer settings', not re.search(r'<w14:(?:cntxtAlts|ligatures)[^>]*/>(?:(?!</w:rPr>|<w14:).)', x))
 elif what == 'glow':
     # (tools/glowtest.js) glows and bevels are Word's own, in both documents
     for name, x in (('edit', body(files[0])), ('same', body(files[1]))):

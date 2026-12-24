@@ -102,6 +102,14 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 18) chosen letter shapes, small text above words, a shadow on words
+    fn lettering(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(lettering),
+            serde_json::Value::Object(o) => o.get("letters").is_some_and(|x| x.is_string()) || o.get("guide").is_some_and(|x| x.is_object()) || o.get("effect").and_then(|x| x.as_u64()) == Some(4) || o.values().any(lettering),
+            _ => false,
+        }
+    }
     // (format 15) a 3-D shape (`fields` is of what is inside `v`; WordArt always had its own)
     fn solid(v: &serde_json::Value, wordart: bool) -> bool {
         match v {
@@ -123,7 +131,9 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
         }
     }
     // (format 7) no page number on the first page
-    let needed = if lit(doc) {
+    let needed = if lettering(doc) {
+        18
+    } else if lit(doc) {
         17
     } else if rich_cells(doc, false) {
         16
@@ -547,6 +557,23 @@ mod tests {
         write(&blend, &hl).unwrap();
         let back = read(&hl).unwrap();
         assert_eq!((back.format, back.pages[0].shapes[0].fill.as_ref().unwrap().blend.as_deref()), (1, Some("soft")));
+        // letter shapes, small text above words and a soft shadow on them are format 18
+        let words = |change: &dyn Fn(&mut openpub_core::model::Run)| {
+            let mut d = doc_with_wordart(136);
+            let mut r = openpub_core::model::Run { text: "office".into(), size: 12.0, ..Default::default() };
+            change(&mut r);
+            d.pages[0].shapes[0].text = Some(openpub_core::model::TextBody { paras: vec![openpub_core::model::Para { runs: vec![r], ..Default::default() }], ..Default::default() });
+            write(&d, &hl).unwrap();
+            let back = read(&hl).unwrap();
+            let run = back.pages[0].shapes[0].text.as_ref().unwrap().paras[0].runs[0].clone();
+            (back.format, run)
+        };
+        let (n, r) = words(&|r| r.letters = Some("-liga,ss07".into()));
+        assert_eq!((n, r.letters.as_deref()), (18, Some("-liga,ss07")));
+        let (n, r) = words(&|r| r.guide = Some(openpub_core::model::Guide { text: "swyddfa".into(), size: 6.0, ..Default::default() }));
+        assert_eq!((n, r.guide.unwrap().text.as_str()), (18, "swyddfa"));
+        assert_eq!(words(&|r| r.effect = 4).0, 18);
+        assert_eq!(words(&|r| r.effect = 1).0, 1);
         // from a later OpenPub with a higher format number and a field this one doesn't know
         let later = dir.join("later.opub");
         {

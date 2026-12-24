@@ -629,8 +629,13 @@ impl TextCtx<'_> {
             para.style = styled.and_then(|n| q.style_names.get(n).cloned().flatten()).map(|(name, _)| name);
             let mut k = i;
             while k <= mark {
+                // (a guide's own text goes above the words, not among them)
+                if q.cguide[k] == Some(NOT_SHOWN) {
+                    k += 1;
+                    continue;
+                }
                 let mut m = k;
-                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] && q.cdate[m] == q.cdate[k] {
+                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] && q.cdate[m] == q.cdate[k] && q.cguide[m] == q.cguide[k] {
                     m += 1;
                 }
                 // a date field is one run, in the look of its first letter
@@ -661,15 +666,29 @@ impl TextCtx<'_> {
                         0x09 => text.push('\t'),
                         0x1e => text.push('\u{2011}'),
                         0x1f => text.push('\u{ad}'),
-                        x if x < 0x20 => {}
+                        x if x < 0x20 || x >= 0xfffe => {}
                         x => text.push(char::from_u32(x as u32).unwrap_or('\u{fffd}')),
                     }
                 }
                 if date.is_some() {
                     text = "#".into();
                 }
+                let guide = q.cguide[k].and_then(|i| q.guides.get(i as usize)).map(|g| {
+                    let look = q.cprops.get(g.at).copied().flatten().map(|x| q.runs[x].clone()).unwrap_or_default().over(base_run);
+                    let color = self.color(look.color);
+                    crate::model::Guide {
+                        text: g.text.clone(),
+                        font: self.font(look.font),
+                        size: (look.size.unwrap_or(10.0) as f64 / g.times).clamp(1.0, 200.0),
+                        raise: g.raise,
+                        align: if g.align == 3 { 0 } else { g.align },
+                        color: Some(color).filter(|c| *c != self.color(rp.color)),
+                    }
+                });
                 let run = Run {
                     text,
+                    letters: rp.letter_shapes(),
+                    guide,
                     font: self.font(rp.font),
                     size: rp.size.unwrap_or(10.0) as f64,
                     bold: rp.bold.unwrap_or(false),
@@ -703,7 +722,7 @@ impl TextCtx<'_> {
                 // the paragraph mark keeps its formatting as an empty run, so that empty
                 // paragraphs get the right height
                 let same_format = |a: &Run, b: &Run| {
-                    a.inline.is_none() && b.inline.is_none() && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.kern_from == b.kern_from && a.scale == b.scale && a.field == b.field && a.link == b.link && a.underline_style == b.underline_style
+                    a.inline.is_none() && b.inline.is_none() && a.letters == b.letters && a.guide == b.guide && a.font == b.font && a.size == b.size && a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color && a.script == b.script && a.strike == b.strike && a.effect == b.effect && a.caps == b.caps && a.tracking == b.tracking && a.kerning == b.kerning && a.kern_from == b.kern_from && a.scale == b.scale && a.field == b.field && a.link == b.link && a.underline_style == b.underline_style
                 };
                 match para.runs.last_mut() {
                     // (words of one colour, only some of them marked as following the scheme, stay together)

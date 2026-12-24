@@ -603,6 +603,9 @@ struct RunProps {
     kerning: Option<i32>,
     /// the smallest size (EMU) whose letter pairs are kerned; 14 pt when not stored
     kern_from: Option<u32>,
+    /// letter shapes, by their place in `LETTER_PROPS`; and the font's sets of shapes, a bit each
+    letters: [Option<bool>; 11],
+    sets: Option<u32>,
     /// character width in thousandths (500 = 50%)
     scale: Option<u32>,
     /// field type of the character (5 = page number)
@@ -646,6 +649,11 @@ struct DropProps {
     italic: bool,
 }
 
+/// The character properties that choose letter shapes (measured with tools/makeprobe35.vbs), and
+/// what each asks for: `model::LETTERS`. (0x4d comes with 0x4f, both for more joined letters.)
+const LETTER_PROPS: [(u8, &str); 11] =
+    [(0x4b, "-liga"), (0x4d, "dlig"), (0x4e, "hlig"), (0x4f, "dlig"), (0x54, "-calt"), (0x56, "lnum"), (0x51, "onum"), (0x52, "pnum"), (0x57, "tnum"), (0x53, "swsh"), (0x50, "salt")];
+
 fn run_props(bs: &[Block]) -> RunProps {
     let mut r = RunProps::default();
     // Text effects (measured with tools/makeprobe6.ps1): an outline record (0x59) with the fill
@@ -681,6 +689,19 @@ fn run_props(bs: &[Block]) -> RunProps {
             (0x18, BVal::Int(v)) => r.kern_from = Some(*v),
             (0x20, BVal::Int(v)) => r.scale = Some(*v),
             (0x00, BVal::Int(v)) => r.field = Some(*v),
+            (0x55, BVal::Int(v)) => r.sets = Some(*v & 0xf_ffff),
+            (id, v) if LETTER_PROPS.iter().any(|p| p.0 == id) => {
+                let on = match v {
+                    BVal::None => true,
+                    BVal::Int(n) => *n != 0,
+                    _ => continue,
+                };
+                for (slot, p) in r.letters.iter_mut().zip(LETTER_PROPS) {
+                    if p.0 == id {
+                        *slot = Some(on);
+                    }
+                }
+            }
             (0x12, BVal::Int(v)) => r.lang = Some(*v),
             (0x24, BVal::List(l)) => {
                 // one font per script; entry 0 is the Latin font. Entry 1 almost always holds the
@@ -773,6 +794,19 @@ impl ParaProps {
 }
 
 impl RunProps {
+    /// The letter shapes asked for, as `Run::letters`.
+    fn letter_shapes(&self) -> Option<String> {
+        let sets = self.sets.unwrap_or(0);
+        let on: Vec<&str> = crate::model::LETTERS
+            .into_iter()
+            .filter(|t| match t.strip_prefix("ss").and_then(|n| n.parse::<u32>().ok()) {
+                Some(n) => sets >> (n - 1) & 1 != 0,
+                None => LETTER_PROPS.iter().zip(&self.letters).any(|(p, x)| p.1 == *t && *x == Some(true)),
+            })
+            .collect();
+        (!on.is_empty()).then(|| on.join(","))
+    }
+
     fn over(&self, base: &RunProps) -> RunProps {
         RunProps {
             bold: self.bold.or(base.bold),
@@ -790,6 +824,8 @@ impl RunProps {
             tracking: self.tracking.or(base.tracking),
             kerning: self.kerning.or(base.kerning),
             kern_from: self.kern_from.or(base.kern_from),
+            letters: std::array::from_fn(|i| self.letters[i].or(base.letters[i])),
+            sets: self.sets.or(base.sets),
             scale: self.scale.or(base.scale),
             field: self.field,
             lang: self.lang.or(base.lang),
@@ -826,10 +862,28 @@ struct QuillData {
     /// for each character, the date field it is part of (an index into `dates`: pattern, language)
     cdate: Vec<Option<u32>>,
     dates: Vec<(String, u32)>,
+    /// for each character, the guide text above it (an index into `guides`); `NOT_SHOWN`: part of
+    /// a guide's own text or its marks
+    cguide: Vec<Option<u32>>,
+    guides: Vec<GuideText>,
     /// web and e-mail addresses of the links on words
     links: Vec<String>,
     /// links on words that go somewhere OpenPub can't follow (another page, a file)
     other_links: u32,
+}
+
+/// (`QuillData::cguide`)
+const NOT_SHOWN: u32 = u32::MAX;
+
+/// Small text above words: a field whose text is U+FEFF, the guide, U+FFFE, the words, U+FFFF.
+struct GuideText {
+    text: String,
+    /// its first letter (its look is that letter's)
+    at: usize,
+    raise: f64,
+    align: u8,
+    /// its size is stored so many times over
+    times: f64,
 }
 
 /// A field or link in a story's text.
@@ -1194,6 +1248,8 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
     let mut clink: Vec<Option<u32>> = vec![None; n];
     let mut cdate: Vec<Option<u32>> = vec![None; n];
     let mut dates: Vec<(String, u32)> = Vec::new();
+    let mut cguide: Vec<Option<u32>> = vec![None; n];
+    let mut guides: Vec<GuideText> = Vec::new();
     let mut links: Vec<String> = Vec::new();
     let mut other_links = 0;
     for r in refs.iter().filter(|r| r.name == "TOKN") {
@@ -1210,6 +1266,34 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
                     dates.push((pattern, c[2] as u32));
                     for x in &mut cdate[a..b] {
                         *x = Some(dates.len() as u32 - 1);
+                    }
+                }
+                continue;
+            }
+            // small text above words. Its string is three characters: how it is lined up ("0" to
+            // "5"), its height in tenths of a point (counted from "0"), and how many times over
+            // its size is stored (tools/makeprobe35.vbs)
+            if t.kind == -4 {
+                let a = start.saturating_add(t.start).min(end);
+                let b = a.saturating_add(t.len).min(end);
+                let c: Vec<u32> = t.text.as_deref().unwrap_or("").chars().map(|c| c as u32).collect();
+                let find = |mark: u16| chars[a..b].iter().position(|x| *x == mark).map(|i| a + i);
+                if let (Some(from), Some(mid), Some(to)) = (find(0xfeff), find(0xfffe), find(0xffff)) {
+                    if from < mid && mid < to && c.len() >= 2 {
+                        let u: Vec<u16> = chars[from + 1..mid].iter().copied().filter(|x| *x >= 0x20 && *x < 0xfffc).take(200).collect();
+                        let text = String::from_utf16_lossy(&u);
+                        cguide[from..=mid].fill(Some(NOT_SHOWN));
+                        cguide[to] = Some(NOT_SHOWN);
+                        if !text.trim().is_empty() {
+                            cguide[mid + 1..to].fill(Some(guides.len() as u32));
+                            guides.push(GuideText {
+                                text,
+                                at: from + 1,
+                                raise: (c[1] as f64 - 48.0).clamp(-500.0, 5000.0) / 10.0,
+                                align: c[0].wrapping_sub(48).min(5) as u8,
+                                times: c.get(2).filter(|t| (1..=4).contains(*t)).copied().unwrap_or(2) as f64,
+                            });
+                        }
                     }
                 }
                 continue;
@@ -1247,7 +1331,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             }
         }
     }
-    Some(QuillData { eobj, tcd, chars, stories, fonts, colors, color_mods, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
+    Some(QuillData { cguide, guides, eobj, tcd, chars, stories, fonts, colors, color_mods, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
 }
 
 fn esc_text(chars: &[u16]) -> String {

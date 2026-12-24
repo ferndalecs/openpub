@@ -19,12 +19,18 @@
 .op-flow { flex: none; width: 100%; }
 .op-flow.op-under::before { content: ""; display: block; height: var(--op-under); }
 .op-text.op-whole { overflow: visible; overflow-x: clip; }
+/* (0.4.3) the flourishes of a stylistic set reach past the side of the box, as in Publisher */
+.op-text.op-swash { overflow: visible; clip-path: inset(0 -40pt); }
+.op-text.op-swash.op-whole { clip-path: none; }
 .op-turn { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .op-flow.op-cut { height: var(--op-cut); overflow: visible; overflow-y: clip; }
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .op-split::after { content: '-'; }
 .op-tab { display: inline-block; text-indent: 0; white-space: pre; }
 .op-tab[data-lead]::before { content: attr(data-lead); display: block; text-align: right; padding-right: var(--op-lead-pad, 0); letter-spacing: var(--op-lead-ls, 0); overflow-x: clip; overflow-y: visible; text-decoration: none; }
+.op-guide { white-space: nowrap; }
+.op-guide::before { content: ""; display: inline-block; width: 0; height: var(--gh); vertical-align: var(--gv); }
+.op-guide[data-guide]::after { content: attr(data-guide); position: absolute; left: var(--gx); top: var(--gy); font: normal normal normal var(--gs)/0 var(--gf); color: var(--gc); letter-spacing: var(--gl); white-space: pre; text-indent: 0; text-transform: none; font-variant: normal; font-feature-settings: normal; -webkit-text-stroke: 0; -webkit-text-fill-color: currentcolor; text-shadow: none; pointer-events: none; }
 .op-obj { display: inline-block; position: relative; text-indent: 0; vertical-align: baseline; }
 .op-wrap { margin: 0; padding: 0; }
 .op-bullet { display: inline-block; text-indent: 0; white-space: pre; }
@@ -241,6 +247,13 @@
       s.webkitTextStroke = `${pt(run.size * 0.02)} ${run.color || '#000000'}`;
       s.textShadow = `${d} ${d} ${pt(run.size * 0.03)} rgba(0,0,0,.4)`;
     }
+    else if (run.effect === 4) {
+      // (0.4.3) a soft shadow to the lower right
+      const d = pt(run.size * 0.055);
+      s.textShadow = `${d} ${d} ${pt(run.size * 0.08)} rgba(0,0,0,.45)`;
+    }
+    const feat = featureCss(run.letters);
+    if (feat) s.fontFeatureSettings = feat;
     if (run.caps === 1) s.fontVariantCaps = 'small-caps';
     if (run.caps === 2) s.textTransform = 'uppercase';
     s.color = run.color;
@@ -346,10 +359,95 @@
   /** Width of text in a run's font, in points. */
   let widthCanvas = null;
   function textWidth(run, text) {
+    if (featureCss(run.letters)) return shapedWidth(run, text);
     if (!widthCanvas) widthCanvas = document.createElement('canvas').getContext('2d');
     widthCanvas.font = `${run.italic ? 'italic ' : ''}${run.bold ? 'bold ' : ''}100px ${fontFamily(run.font)}`;
     widthCanvas.fontKerning = kerned(run) ? 'normal' : 'none';
     return widthCanvas.measureText(symbolText(text, run.font)).width * run.size / 100;
+  }
+
+  // ---- letter shapes (0.4.3) -------------------------------------------------------------------
+  // `letters`: which of the font's own shapes a run asks for (core/src/model.rs LETTERS).
+  const LETTERS = ['-liga', 'dlig', 'hlig', '-calt', 'lnum', 'onum', 'pnum', 'tnum', 'swsh', 'salt'];
+  for (let i = 1; i <= 20; i++) LETTERS.push('ss' + String(i).padStart(2, '0'));
+  /** The known names in a run's `letters`, in their order. */
+  const lettersOf = (v) => { const on = typeof v === 'string' ? v.split(',') : []; return LETTERS.filter((t) => on.includes(t)); };
+  function featureCss(v) {
+    if (!v) return '';
+    return lettersOf(v).map((t) => (t === '-liga' ? '"liga" 0,"clig" 0' : t[0] === '-' ? `"${t.slice(1)}" 0` : `"${t}" 1`)).join(',');
+  }
+  /** Width of text in chosen letter shapes: a canvas can't draw them, so it is laid out unseen. */
+  const shapedCache = new Map();
+  function shapedWidth(run, text) {
+    const key = JSON.stringify([run.font, !!run.bold, !!run.italic, kerned(run), run.letters, text]);
+    let w = shapedCache.get(key);
+    if (w == null) {
+      const s = el('span');
+      s.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden;white-space:pre;font-size:100px';
+      s.style.fontFamily = fontFamily(run.font);
+      if (run.bold) s.style.fontWeight = 'bold';
+      if (run.italic) s.style.fontStyle = 'italic';
+      if (!kerned(run)) s.style.fontKerning = 'none';
+      s.style.fontFeatureSettings = featureCss(run.letters);
+      s.textContent = symbolText(text, run.font);
+      (document.body || document.documentElement).appendChild(s);
+      w = s.getBoundingClientRect().width;
+      s.remove();
+      if (shapedCache.size > 5000) shapedCache.clear();
+      shapedCache.set(key, w);
+    }
+    return w * run.size / 100;
+  }
+
+  // ---- small text above words (0.4.3) ----------------------------------------------------------
+  // Publisher's phonetic guide, as measured in the PDF of tools/makeprobe35.vbs: its baseline is
+  // `raise` plus the words' size above theirs; it makes the line that much taller (and the
+  // spacing of the line under it with it); the narrower of the two is lined up in the wider.
+  const guideKey = (run) => (run && run.guide && run.guide.text ? JSON.stringify(run.guide) : '');
+  /** Draws the guide of a run over its words. `group`: the runs that share it (this is the first). */
+  function addGuide(spans, group, para) {
+    const span = spans[0], run = group[0], g = run.guide, s = span.style;
+    const size = Math.max(1, Math.min(200, g.size || run.size / 2)), look = { font: g.font || run.font, size };
+    const spaced = (r) => textWidth(r, r.text) + (parseFloat(spans[group.indexOf(r)].style.letterSpacing) || 0) * [...r.text].length;
+    const w = group.reduce((a, r) => a + spaced(r), 0), gw = textWidth(look, g.text);
+    const letters = [...g.text].length, last = spans[spans.length - 1];
+    let x = 0, ls = 0;
+    if (gw <= w) {
+      const room = w - gw;
+      if (g.align === 1 && letters > 1) ls = room / (letters - 1);
+      else if (g.align === 2) { ls = room / letters; x = ls / 2; }
+      else x = g.align === 4 ? 0 : g.align === 5 ? room : room / 2;
+    } else {
+      const room = gw - w, count = group.reduce((a, r) => a + [...r.text].length, 0);
+      let before = room / 2, after = room / 2;
+      if (g.align === 4) { before = 0; after = room; } else if (g.align === 5) { before = room; after = 0; }
+      else if ((g.align === 1 && count > 1) || g.align === 2) {
+        const each = room / (g.align === 1 ? count - 1 : count);
+        for (const e of spans) e.style.letterSpacing = pt((parseFloat(e.style.letterSpacing) || 0) + each);
+        before = g.align === 1 ? 0 : each / 2;
+        after = g.align === 1 ? -each : -each / 2;
+      }
+      if (before) s.paddingLeft = pt(before);
+      if (after) last.style.marginRight = pt(after);
+    }
+    for (const e of spans) e.style.whiteSpace = 'nowrap';
+    span.classList.add('op-guide');
+    s.position = 'relative';
+    const up = (g.raise || 0) + run.size;
+    const box = cssMetrics(run.font, run.bold, run.italic, run.size), gm = cssMetrics(look.font, false, false, size);
+    span.dataset.guide = g.text;
+    const v = (name, value) => s.setProperty(name, value);
+    v('--gs', pt(size)); v('--gf', fontFamily(look.font)); v('--gc', HEX6.test(g.color || '') ? g.color : run.color || '#000000');
+    v('--gx', pt(x)); v('--gl', pt(ls)); v('--gy', pt(box.asc * run.size - up - (gm.asc - gm.desc) / 2 * size));
+    // the room it takes: a box of no width from above the guide down to the end of the line
+    const o = span.opLine;
+    let h = 0, below = 0;
+    if (o && !para.spacing_exact) {
+      const top = up + pubBaseline(look, { spacing: 1 }, lineEm(look.font) * size, lineEm(look.font) * size, cssMetrics(look.font));
+      const more = top - (o.top + o.shift);
+      if (more > 0) { h = top - o.shift; below = o.lh - o.top + more * Math.max(0, (para.spacing || 1) - 1); }
+    }
+    v('--gh', pt(h + below)); v('--gv', pt(-below));
   }
 
   // Symbol-encoded fonts keep their glyphs in the private use area.
@@ -408,7 +506,7 @@
   };
   const runLink = (run) => (typeof run.link === 'string' && (/^(https?:\/\/|mailto:)[^\s"<>]+$/i.test(run.link) || /^page:(\d{1,9}|first|last|next|back)$/.test(run.link)) && run.link.length <= 2000 ? run.link : null);
   function runKey(run) {
-    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, kern_from: run.kern_from || 0, scale: run.scale || 0, lang: run.lang || 0, sc: run.sc || '', highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '' });
+    return JSON.stringify({ font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, color: run.color, script: run.script || 0, strike: !!run.strike, effect: run.effect || 0, caps: run.caps || 0, tracking: run.tracking || 0, kerning: run.kerning || 0, kern_from: run.kern_from || 0, scale: run.scale || 0, lang: run.lang || 0, sc: run.sc || '', highlight: HEX6.test(run.highlight || '') ? run.highlight : '', link: run.link || '', underline_style: run.underline && run.underline_style ? run.underline_style : '', letters: lettersOf(run.letters).join(','), guide: guideKey(run) ? run.guide : undefined });
   }
   function paraKey(p) {
     const o = Object.assign({}, p);
@@ -444,7 +542,7 @@
     const base = (dc.lines - 1) * lh + pubBaseline(body, p, single, lh, cssMetrics(body.font, body.bold, body.italic));
     const looks = runs.map((r) => Object.assign({}, r, {
       font: dc.font || r.font, bold: dc.bold != null ? !!dc.bold : !!r.bold, italic: dc.italic != null ? !!dc.italic : !!r.italic,
-      color: HEX6.test(dc.color || '') ? dc.color : r.color, script: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, underline: false,
+      color: HEX6.test(dc.color || '') ? dc.color : r.color, guide: null, script: 0, tracking: 0, kerning: 0, scale: 0, highlight: null, underline: false,
     }));
     if (!dropCanvas) dropCanvas = document.createElement('canvas').getContext('2d');
     let up = 0, down = 0;
@@ -617,6 +715,19 @@
         }
         d.appendChild(span);
         any = true;
+      }
+    }
+    // small text above words, once they are all there
+    if (p.runs.some(guideKey)) {
+      const own = [...d.children].filter((e) => e.opRun && !e.opRun.object && !e.classList.contains('op-bullet') && !e.classList.contains('op-tab'));
+      for (let i = 0; i < own.length; i++) {
+        const key = guideKey(own[i].opRun);
+        if (!key) continue;
+        let j = i + 1;
+        while (j < own.length && guideKey(own[j].opRun) === key && own[j - 1].nextElementSibling === own[j]) j++;
+        const spans = own.slice(i, j);
+        addGuide(spans, spans.map((e) => Object.assign({}, e.opRun, { text: e.textContent.replace(/[\u00ad\u200b]/g, '') })), p);
+        i = j - 1;
       }
     }
     if (!any && first) {
@@ -2036,6 +2147,7 @@
     ctx.noHyphen = !!body.no_hyphen || (!!frame && frame.w < 30);
     const flow = renderFlow(body.paras, ctx);
     ctx.noHyphen = noHyphen;
+    if (body.paras.some((p) => p.runs.some((r) => /ss\d|swsh|salt/.test(r.letters || '')))) box.classList.add('op-swash');
     flow.opOwner = owner;
     flow.opFitted = body.fit === 'best' || body.fit === 'shrink';
     if (ctx.editable && frame && frame.kind === 'text' && !owner.chain && body.paras.every((p) => p.runs.every((r) => !r.object && !/\S/.test(r.text)))) flow.classList.add('op-blank');
@@ -4717,5 +4829,5 @@
     return span;
   }
 
-  window.OpenPub = { solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { lettersOf, featureCss, solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

@@ -80,6 +80,7 @@ $tests = @(
   @('samples\probe\probe-solid.pub', 'solidtest', 150),
   @('samples\probe\probe-solidline.pub', 'solidlinetest', 150),
   @('samples\probe\probe-glow.pub', 'glowtest', 150),
+  @('samples\probe\probe-letters.pub', 'lettertest', 150),
   @('samples\probe\probe-finer.pub', 'finetest', 60),
   @('samples\probe\probe-cells.pub', 'celltest', 90),
   @('samples\probe\guide-a4.pub', 'losttest', 90),
@@ -103,6 +104,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'lookstest') { Remove-Item out\looks.docx, out\looks-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'solidtest') { Remove-Item out\solid.docx, out\solid-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'celltest') { Remove-Item out\cells.docx, out\cells-same.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'lettertest') { Remove-Item out\letters.docx, out\letters-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'glowtest') { Remove-Item out\glow.docx, out\glow-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'solidlinetest') { Remove-Item out\solidline.docx, out\solidline-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'sectiontest') { Remove-Item out\sections.docx -ErrorAction SilentlyContinue }
@@ -188,6 +190,7 @@ foreach ($t in $tests) {
   # (soft edges and reflections are Word's own; curved WordArt a picture where it must look the same)
   if ($t[1] -eq 'solidtest') { python tools\docx-inside.py solid out\solid.docx out\solid-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   if ($t[1] -eq 'celltest') { python tools\docx-inside.py cells out\cells.docx out\cells-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
+  if ($t[1] -eq 'lettertest') { python tools\docx-inside.py letters out\letters.docx out\letters-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   if ($t[1] -eq 'glowtest') { python tools\docx-inside.py glow out\glow.docx out\glow-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   if ($t[1] -eq 'solidlinetest') { python tools\docx-inside.py solidline out\solidline.docx out\solidline-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }
   if ($t[1] -eq 'lookstest') { python tools\docx-inside.py looks out\looks.docx out\looks-same.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line } }

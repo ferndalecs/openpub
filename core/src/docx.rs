@@ -1503,6 +1503,7 @@ impl<'a> Exporter<'a> {
         let tw = |v: f64| (v * 20.0).round() as i64;
         // where Word is along the line, as far as can be told
         let mut at = tw(seg[0].x + dx);
+        let mut ruby: Option<(usize, &Run)> = None;
         for (i, p) in seg.iter().enumerate() {
             let run = &ex.styles[p.s];
             let text: String = p.t.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t')).collect();
@@ -1537,7 +1538,10 @@ impl<'a> Exporter<'a> {
                 // word (and of a point and a half) isn't kerning - the widths weren't known: left.
                 let shown = tw(p.w);
                 let off = (shown - width).abs();
-                let add = if shown > 0 && count > 0 && (off * 4 <= width.max(shown) || off <= 30) { shown - width } else { 0 };
+                // (letters that join or change shape: their width isn't the sum of the letters', and
+                // Word joins none that are set closer. Word sets them as wide as OpenPub does.)
+                let shaped = !crate::model::letters_of(run.letters.as_deref()).is_empty();
+                let add = if shown > 0 && count > 0 && !shaped && (off * 4 <= width.max(shown) || off <= 30) { shown - width } else { 0 };
                 let (each, more) = (add.div_euclid(count), add.rem_euclid(count));
                 if more == 0 || count == 1 {
                     let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text, &run.font));
@@ -1546,8 +1550,18 @@ impl<'a> Exporter<'a> {
                     let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each + 1), text_xml(&text[..cut], &run.font));
                     let _ = write!(piece, "<w:r>{}{}</w:r>", rpr_spaced(run, false, each), text_xml(&text[cut..], &run.font));
                 }
-                at += width + add;
+                at += if shaped && shown > 0 { shown } else { width + add };
             }
+            // small text above the words: the pieces under one guide go into one of Word's
+            if let Some(g) = &run.guide {
+                if ruby.as_ref().map_or(true, |(_, r)| r.guide.as_ref() != Some(g)) {
+                    close_ruby(&mut ruby, o);
+                    ruby = Some((o.len(), run));
+                }
+                o.push_str(&piece);
+                continue;
+            }
+            close_ruby(&mut ruby, o);
             // linked words: a hyperlink around the piece
             if let Some(u) = run.link.as_deref().and_then(web_link) {
                 o.push_str(&self.hyperlink(u, &piece));
@@ -1555,6 +1569,7 @@ impl<'a> Exporter<'a> {
                 o.push_str(&piece);
             }
         }
+        close_ruby(&mut ruby, o);
     }
 
     /// (The first way of matching a stretch's width, kept for reference: the difference from
@@ -2127,7 +2142,16 @@ impl<'a> Exporter<'a> {
                 runs.push_str("</w:r>");
             }
         }
+        let mut ruby: Option<(usize, &Run)> = None;
         for r in &p.runs {
+            // (small text above words: Word's own, around all the runs under it)
+            let under = r.guide.is_some() && r.object.is_none() && r.field.is_none() && !r.text.is_empty();
+            if !under || ruby.as_ref().is_some_and(|(_, first)| first.guide != r.guide) {
+                close_ruby(&mut ruby, &mut runs);
+            }
+            if under && ruby.is_none() {
+                ruby = Some((runs.len(), r));
+            }
             if let Some(o) = &r.object {
                 if let (Some(t), "table") = (&o.table, o.kind.as_str()) {
                     if !runs.is_empty() {
@@ -2183,12 +2207,13 @@ impl<'a> Exporter<'a> {
                 continue;
             }
             // linked words: a hyperlink around the run
-            if let Some(u) = r.link.as_deref().and_then(web_link) {
+            if let Some(u) = r.link.as_deref().and_then(web_link).filter(|_| !under) {
                 runs.push_str(&self.hyperlink(u, &format!("<w:r>{}{}</w:r>", rpr(r, hide), text_xml(&r.text, &r.font))));
                 continue;
             }
             let _ = write!(runs, "<w:r>{}{}</w:r>", rpr_raised(r, hide, self.raise(p, r)), text_xml(&r.text, &r.font));
         }
+        close_ruby(&mut ruby, &mut runs);
         if !runs.is_empty() || !emitted_table {
             out.push_str(&para_xml(p, mark, &runs, piece, hide, num, self.no_hyphen));
             *ends_with_table = false;
@@ -2539,7 +2564,8 @@ fn rpr(r: &Run, hide: bool) -> String {
 fn rpr_raised(r: &Run, hide: bool, raise: i64) -> String {
     let mut o = rpr_spaced(r, hide, 0);
     if raise != 0 {
-        o.insert_str(o.len() - "</w:rPr>".len(), &format!("<w:position w:val=\"{raise}\"/>"));
+        let at = o.find("<w14:").unwrap_or(o.len() - "</w:rPr>".len());
+        o.insert_str(at, &format!("<w:position w:val=\"{raise}\"/>"));
     }
     o
 }
@@ -2621,8 +2647,93 @@ fn rpr_spaced(r: &Run, hide: bool, add: i64) -> String {
     if !lang.is_empty() {
         let _ = write!(o, "<w:lang w:val=\"{lang}\"/>");
     }
+    if r.effect == 4 {
+        // (OpenPub's soft shadow: 0.055 of the size right and down, blurred by 0.08)
+        let _ = write!(
+            o,
+            "<w14:shadow w14:blurRad=\"{}\" w14:dist=\"{}\" w14:dir=\"2700000\" w14:sx=\"100000\" w14:sy=\"100000\" w14:kx=\"0\" w14:ky=\"0\" w14:algn=\"tl\"><w14:srgbClr w14:val=\"000000\"><w14:alpha w14:val=\"55000\"/></w14:srgbClr></w14:shadow>",
+            (r.size.clamp(0.0, 1000.0) * 0.08 * 12700.0).round() as i64,
+            (r.size.clamp(0.0, 1000.0) * 0.0778 * 12700.0).round() as i64
+        );
+    }
+    o.push_str(&w14_letters(r));
     o.push_str("</w:rPr>");
     o
+}
+
+/// Letter shapes (`Run::letters`) in Word's terms. Word joins nothing unless told to, and has
+/// nothing for `swsh` and `salt`.
+fn w14_letters(r: &Run) -> String {
+    let set = crate::model::letters_of(r.letters.as_deref());
+    let mut o = String::new();
+    if set.is_empty() {
+        return o;
+    }
+    let has = |k: &str| set.contains(&k);
+    let joined = match (!has("-liga"), has("dlig"), has("hlig")) {
+        (false, false, false) => "none",
+        (false, true, false) => "discretional",
+        (false, false, true) => "historical",
+        (false, true, true) => "historicalDiscretional",
+        (true, false, false) => "standardContextual",
+        (true, true, false) => "standardContextualDiscretional",
+        (true, false, true) => "standardContextualHistorical",
+        (true, true, true) => "all",
+    };
+    let _ = write!(o, "<w14:ligatures w14:val=\"{joined}\"/>");
+    if has("onum") || has("lnum") {
+        let _ = write!(o, "<w14:numForm w14:val=\"{}\"/>", if has("onum") { "oldStyle" } else { "lining" });
+    }
+    if has("pnum") || has("tnum") {
+        let _ = write!(o, "<w14:numSpacing w14:val=\"{}\"/>", if has("pnum") { "proportional" } else { "tabular" });
+    }
+    let sets: Vec<u32> = set.iter().filter_map(|k| k.strip_prefix("ss")).filter_map(|n| n.parse().ok()).collect();
+    if !sets.is_empty() {
+        o.push_str("<w14:stylisticSets>");
+        for n in sets {
+            let _ = write!(o, "<w14:styleSet w14:id=\"{n}\"/>");
+        }
+        o.push_str("</w14:stylisticSets>");
+    }
+    if !has("-calt") {
+        o.push_str("<w14:cntxtAlts/>");
+    }
+    o
+}
+
+/// Puts the runs written since `ruby` was opened under their small text (Word's phonetic guide).
+fn close_ruby(ruby: &mut Option<(usize, &Run)>, o: &mut String) {
+    let Some((from, first)) = ruby.take() else { return };
+    let Some(g) = &first.guide else { return };
+    let base = o.split_off(from);
+    if base.is_empty() {
+        return;
+    }
+    let align = match g.align {
+        1 => "distributeLetter",
+        2 => "distributeSpace",
+        4 => "left",
+        5 => "right",
+        _ => "center",
+    };
+    let half = |v: f64| ((v * 2.0).round() as i64).clamp(2, 3276);
+    let small = Run {
+        font: if g.font.is_empty() { first.font.clone() } else { g.font.clone() },
+        size: g.size,
+        color: g.color.clone().unwrap_or_else(|| first.color.clone()),
+        lang: first.lang,
+        ..Default::default()
+    };
+    let lang = if first.lang == 0x452 { "cy-GB" } else { "en-GB" };
+    let _ = write!(
+        o,
+        "<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val=\"{align}\"/><w:hps w:val=\"{}\"/><w:hpsRaise w:val=\"{}\"/><w:hpsBaseText w:val=\"{}\"/><w:lid w:val=\"{lang}\"/></w:rubyPr><w:rt><w:r>{}{}</w:r></w:rt><w:rubyBase>{base}</w:rubyBase></w:ruby></w:r>",
+        half(g.size),
+        half(g.raise + first.size),
+        half(first.size),
+        rpr(&small, false),
+        text_xml(&g.text, &small.font)
+    );
 }
 
 /// The children of a `<w:r>` for a piece of text: text, tabs, line breaks, symbols.
@@ -3406,8 +3517,8 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, lum_percent, name_merge_fields, over_white, rpr, rpr_spaced, web_link};
-    use crate::model::{AsPicture, Document, ExactText, Image, Page, Para, Shape, TextBody, VisLine, VisPiece};
+    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, lum_percent, name_merge_fields, over_white, rpr, rpr_raised, rpr_spaced, web_link};
+    use crate::model::{AsPicture, Document, ExactText, Image, Page, Para, Run, Shape, TextBody, VisLine, VisPiece};
     use std::io::Read as _;
 
     fn part(path: &std::path::Path, name: &str) -> Option<String> {
@@ -3502,6 +3613,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// 0.4.3: letter shapes are Word's own settings, last in the run's look; words under the same
+    /// small text are one phonetic guide of Word's.
+    #[test]
+    fn letters_and_small_text() {
+        let r = |text: &str, bold: bool| Run { text: text.into(), font: "Calibri".into(), size: 20.0, bold, ..Default::default() };
+        let x = rpr_raised(&Run { letters: Some("ss07,onum,-liga,<x>".into()), ..r("a", false) }, false, 4);
+        assert!(x.contains("<w:position w:val=\"4\"/><w14:ligatures w14:val=\"none\"/><w14:numForm w14:val=\"oldStyle\"/><w14:stylisticSets><w14:styleSet w14:id=\"7\"/></w14:stylisticSets><w14:cntxtAlts/></w:rPr>"), "{x}");
+        assert!(rpr(&Run { letters: Some("dlig,hlig".into()), ..r("a", false) }, false).contains("w14:val=\"all\""));
+        assert!(!rpr(&r("a", false), false).contains("w14:"));
+        let guide = crate::model::Guide { text: "a <b>".into(), size: 10.0, raise: 1.0, align: 4, ..Default::default() };
+        let under = |text: &str, bold: bool| Run { guide: Some(guide.clone()), ..r(text, bold) };
+        let para = Para { runs: vec![r("one ", false), under("two", false), under("three", true), r(" four", false)], ..Default::default() };
+        let page = Page { shapes: vec![Shape { kind: "text".into(), x: 20.0, y: 20.0, w: 200.0, h: 80.0, text: Some(TextBody { paras: vec![para], ..Default::default() }), ..Default::default() }], ..Default::default() };
+        let doc = Document { width: 595.0, height: 842.0, pages: vec![page], ..Default::default() };
+        let dir = std::env::temp_dir().join(format!("openpub-letters-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("l.docx");
+        export_docx(&doc, &out).unwrap();
+        let xml = part(&out, "word/document.xml").unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(xml.matches("<w:ruby>").count(), 1);
+        let ruby = xml.split("<w:ruby>").nth(1).unwrap().split("</w:ruby>").next().unwrap();
+        assert!(ruby.contains("<w:rubyAlign w:val=\"left\"/><w:hps w:val=\"20\"/><w:hpsRaise w:val=\"42\"/><w:hpsBaseText w:val=\"40\"/>"), "{ruby}");
+        assert!(ruby.contains("a &lt;b&gt;") && ruby.contains("two") && ruby.contains("three") && !ruby.contains("four"));
+    }
+
     /// Where Word puts the baselines of lines given these spaces before and "exactly" heights
     /// (0.8 of the height below each line's top: tools/wordprobe.py).
     fn word_baselines(spacing: &[(i64, i64)]) -> Vec<i64> {
@@ -3557,7 +3694,6 @@ mod tests {
         assert_eq!(alpha_xml(5.0), "<a:alphaModFix amt=\"5000\"/>");
         assert_eq!(alpha_xml(f64::NAN), "");
     }
-    use crate::model::Run;
 
     #[test]
     fn hidden_objects_are_not_exported() {

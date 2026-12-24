@@ -166,6 +166,29 @@
             <button id="super" class="tog" title="Superscript" aria-label="Superscript">x<sup>2</sup></button>
             <button id="sub" class="tog" title="Subscript" aria-label="Subscript">x<sub>2</sub></button>
             <label class="swatch" title="Text colour">A<input id="color" type="color" value="#000000" aria-label="Text colour"></label>
+            <div class="menu"><button id="textfx" title="Text effects: small capitals, outline, shadow, letter spacing and more" aria-label="Text effects" aria-haspopup="true" aria-expanded="false" aria-controls="textfxpop"><span class="tfx">A</span></button>
+              <div class="pop tall" id="textfxpop" hidden>
+                <div class="tfgrid three" role="group" aria-label="Effects">
+                  <button data-tfx="caps1" title="Small letters as small capitals"><span style="font-variant-caps:small-caps">Small Caps</span></button>
+                  <button data-tfx="caps2" title="Everything in capitals (the words keep their own letters underneath)"><span>ALL CAPS</span></button>
+                  <button data-tfx="e4" title="A soft shadow behind the letters"><span class="tfshadow">Shadow</span></button>
+                  <button data-tfx="e1" title="Only the outline of the letters"><span class="tfoutline">Outline</span></button>
+                  <button data-tfx="e2" title="Letters that stand up from the page"><span class="tfraised">Raised</span></button>
+                  <button data-tfx="e3" title="Letters pressed into the page"><span class="tfpressed">Pressed</span></button>
+                </div>
+                <h3>Letter spacing</h3>
+                <div class="tfgrid five" role="group" aria-label="Letter spacing">
+                  <button data-track="0.75" title="Very tight" aria-label="Letter spacing: very tight"><span style="letter-spacing:-1.8px">Abc</span></button>
+                  <button data-track="0.875" title="Tight" aria-label="Letter spacing: tight"><span style="letter-spacing:-.9px">Abc</span></button>
+                  <button data-track="0" title="Usual" aria-label="Letter spacing: usual"><span>Abc</span></button>
+                  <button data-track="1.125" title="Loose" aria-label="Letter spacing: loose"><span style="letter-spacing:1.2px">Abc</span></button>
+                  <button data-track="1.25" title="Very loose" aria-label="Letter spacing: very loose"><span style="letter-spacing:2.6px">Abc</span></button>
+                </div>
+                <h3 id="tfshapesq">Letter shapes</h3>
+                <div id="tfshapes"></div>
+                <button id="wordguide" class="sep" title="Small text above a word, to show how it is said or what it means">Small text above a word…</button>
+              </div>
+            </div>
             <div class="menu"><button id="hilite" title="Highlight the selected words (Ctrl+Alt+H)" aria-label="Highlight" aria-haspopup="true" aria-expanded="false" aria-controls="hilitepop"><span class="hl">ab</span></button>
               <div class="pop grid hilitegrid" id="hilitepop" hidden>
                 <button data-hl="#ffff00" style="background:#ffff00" title="Yellow" aria-label="Yellow highlight"></button>
@@ -224,6 +247,7 @@
                 <hr>
                 <label class="popfield">Space before <input id="spbefore" type="text" inputmode="decimal" aria-label="Space before in points"> pt</label>
                 <label class="popfield">Space after <input id="spafter" type="text" inputmode="decimal" aria-label="Space after in points"> pt</label>
+                <button id="tabstops" class="sep" title="Where the Tab key takes the text to, and dots to lead the eye there">Tab stops…</button>
               </div>
             </div>
           </div>
@@ -1247,6 +1271,9 @@
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
         <div><h3>Change a calendar to another month</h3><p>Click the calendar, then <b>Table</b> &gt; <b>Next month</b>, <b>Month before</b> or <b>Another month…</b>, or right-click it. It keeps its colours, fonts and size. Words typed in the days are taken out with the month; <b>Undo</b> brings them back. Calendars from Publisher files can be changed too.</p></div>
         <div><h3>Capitals and small letters</h3><p>Select the words, then <b>Home</b> &gt; <b>Aa</b> and choose capitals, small letters or a capital for each word. Or press <kbd>Shift+F3</kbd> again and again to go through them.</p></div>
+        <div><h3>Text effects and letter spacing</h3><p>Select some words, then <b>Home</b> &gt; the outlined <b>A</b> (Text effects): small capitals, a shadow, an outline, or letters closer together or further apart. If the font has extra shapes - joined letters, other numbers, letters with flourishes - they are shown there too. Try Gabriola.</p></div>
+        <div><h3>Small text above a word</h3><p>To show how a word is said, or what it means in Welsh or English: click in the word, <b>Home</b> &gt; <b>Text effects</b> &gt; <b>Small text above a word…</b> and type it. Do the same again to change it or take it away.</p></div>
+        <div><h3>Dots leading to a page number or a price</h3><p>Type the words, press <kbd>Tab</kbd>, then the number. Select the lines, open <b>line spacing</b> on Home, choose <b>Tab stops…</b> and then <b>Dots to the right edge</b>.</p></div>
         <div><h3>Check the spelling</h3><p><b>Home</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language in the bar at the bottom.</p></div>
         <div><h3>Soft edges, glow, bevel and 3-D</h3><p>Click a picture, shape or WordArt, then <b>Shape Format</b> &gt; <b>Effects</b>: soft edges fade it into the page, a reflection mirrors it below, a <b>glow</b> puts a soft colour round it, a <b>bevel</b> gives it edges that catch the light, and <b>3-D</b> makes a shape or picture a solid block. <b>None</b> takes them off.</p></div>
         <div><h3>Recolour a picture</h3><p>Click the picture, then <b>Picture</b> &gt; <b>Recolour</b>: black and white, sepia, one of the publication's own colours, or <b>Another colour</b> - your school's, for example. <b>No recolour</b> puts its own colours back.</p></div>
@@ -1400,6 +1427,35 @@
       <button id="linkaskdel" title="Take the link off (the words stay)">Remove link</button>
       <button id="linkaskok" class="primary" title="Make the link (Enter)">Set link</button>
       <button id="linkaskcancel" title="Change nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
+<div id="guideask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="guideq" aria-describedby="guided">
+    <h2 id="guideq">Small text above a word</h2>
+    <p id="guided">It shows how a word is said, or what it means in another language.</p>
+    <label class="askfield">Text above <input id="guidetext" type="text" maxlength="200" autocomplete="off" aria-label="Small text above the word"></label>
+    <label class="askfield short">Size <input id="guidesize" type="text" inputmode="decimal" autocomplete="off" aria-label="Size of the small text in points"> pt</label>
+    <div class="askbtns">
+      <button id="guidedel" title="Take the small text away (the word stays)">Remove</button>
+      <button id="guideok" class="primary" title="Put it above the word (Enter)">OK</button>
+      <button id="guidecancel" title="Change nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
+<div id="tabask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="tabq" aria-describedby="tabd">
+    <h2 id="tabq">Tab stops</h2>
+    <p id="tabd">Press Tab in the text to jump to the next stop.</p>
+    <div id="tabrows"></div>
+    <div class="tabadd">
+      <button id="tabadd" title="Add another place for the Tab key to stop at">Add a stop</button>
+      <button id="tabedge" title="For a contents list or a menu: what comes after the tab lines up at the right, with dots leading to it">Dots to the right edge</button>
+    </div>
+    <p id="tabsay" class="bad" role="alert"></p>
+    <div class="askbtns">
+      <button id="tabok" class="primary" title="Use these stops (Enter)">OK</button>
+      <button id="tabcancel" title="Change nothing (Esc)">Cancel</button>
     </div>
   </div>
 </div>

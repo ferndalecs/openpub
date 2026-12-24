@@ -122,7 +122,7 @@ pub struct FontScheme {
 ///  15  (0.3.99) 3-D shapes (`Shape::extrude`)
 ///  16  (0.4.1) table cells with a diagonal, or filled with a picture, blend or pattern
 ///  17  (0.4.2) glow and bevelled edges (`Shape::glow`, `Shape::bevel`)
-pub const OPUB_FORMAT: u32 = 17;
+pub const OPUB_FORMAT: u32 = 18;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -237,6 +237,9 @@ pub struct FontMetrics {
     /// share of this.
     #[serde(skip_serializing_if = "is_zero")]
     pub avg: f64,
+    /// The letter shapes it has to choose from: those of `LETTERS` (0.4.3).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub feat: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
@@ -1020,7 +1023,8 @@ pub struct Run {
     pub script: u8,
     #[serde(skip_serializing_if = "is_false")]
     pub strike: bool,
-    /// Text effect: 1 outline (hollow letters), 2 emboss, 3 engrave
+    /// Text effect: 1 outline (hollow letters), 2 emboss, 3 engrave, 4 a soft shadow (0.4.3:
+    /// OpenPub's own; the plain shadow Publisher can give words it never draws itself)
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub effect: u8,
     /// 1 small capitals, 2 all capitals
@@ -1062,12 +1066,55 @@ pub struct Run {
     /// "dotDotDash", "dashDotDotHeavy", "wave", "wavyHeavy", "wavyDouble".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underline_style: Option<String>,
+    /// Which of the font's letter shapes to use, where not the usual ones: names from `LETTERS`
+    /// with commas between them, in that order (0.4.3; read with `letters_of`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letters: Option<String>,
+    /// Small text above the words, such as how to say them (0.4.3: Publisher's phonetic guide).
+    /// Runs one after the other with the same guide share it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guide: Option<Guide>,
     /// A shape (table, picture, ...) that sits in the line like a character.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object: Option<Box<Shape>>,
     /// Number of the inline object this run stands for (resolved into `object`).
     #[serde(skip)]
     pub inline: Option<u32>,
+}
+
+/// The letter shapes a run can ask for (`Run::letters`), by the names fonts have for them, with a
+/// minus for what is on unless switched off: joined letters (liga) and shapes that depend on the
+/// letters beside them (calt); more joined letters (dlig) and old ones (hlig); numbers all the same
+/// height (lnum) or not (onum), each as wide as it needs (pnum) or all the same (tnum);
+/// swashes, other shapes, and the font's sets of shapes.
+pub const LETTERS: [&str; 30] = [
+    "-liga", "dlig", "hlig", "-calt", "lnum", "onum", "pnum", "tnum", "swsh", "salt", "ss01", "ss02", "ss03", "ss04", "ss05", "ss06", "ss07", "ss08", "ss09", "ss10", "ss11", "ss12",
+    "ss13", "ss14", "ss15", "ss16", "ss17", "ss18", "ss19", "ss20",
+];
+
+/// The names in a run's `letters` that are known ones.
+pub fn letters_of(letters: Option<&str>) -> Vec<&'static str> {
+    let Some(s) = letters else { return Vec::new() };
+    LETTERS.into_iter().filter(|t| s.split(',').any(|x| x == *t)).collect()
+}
+
+/// Small text above words (`Run::guide`).
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Guide {
+    pub text: String,
+    pub font: String,
+    pub size: f64,
+    /// How far above the words, in points: from their baseline plus their size to its baseline.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub raise: f64,
+    /// 0 centred, 1 and 2 letters spread over the words (2: with half a gap at each end), 4 left,
+    /// 5 right (Publisher's numbers; its 3 is centred as well)
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub align: u8,
+    /// Its colour, where not the words' own
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
