@@ -5,6 +5,15 @@ const sentence = 'The quick brown fox jumps';
 const plain = () => document.activeElement.textContent.replace(/[\u00ad\u200b]/g, '');
 const runOf = (s, w) => s.text.paras.flatMap((p) => p.runs).find((r) => r.text.includes(w));
 suite([
+  ['text that does not fit its box', async () => {
+    T.addText(); await wait(150); await type('One'); for (let i = 1; i < 7; i++) { await press('Enter'); await type('Line ' + i); } T.commitEdit(); await wait(80);
+    const s = shapes()[shapes().length - 1], words = () => live(s).text.paras.map((q) => q.runs.map((r) => r.text).join('')).join('/'), hidden = () => [...el(s).querySelectorAll('.op-para')].filter((q) => getComputedStyle(q).visibility === 'hidden').length;
+    T.select(page(), null); await wait(600); check('lines past the bottom are hidden on the page', hidden() > 0, hidden());
+    await dbl(letter(live(s), 'One', 1)); await wait(150); check('and seen while typing', hidden() === 0, hidden());
+    await press('End', CTRL); await type('!'); T.commitEdit(); await wait(80); check('Ctrl+End and typing go to the very end', words() === 'One/Line 1/Line 2/Line 3/Line 4/Line 5/Line 6!', words());
+    T.select(page(), null); await wait(600); await dbl(letter(live(s), 'One', 1)); await wait(150); for (let i = 0; i < 6; i++) await press('ArrowDown'); await press('End'); await type('?'); T.commitEdit(); await wait(80); check('so do the arrows', words().endsWith('Line 6!?'), words());
+    check('hidden again afterwards', hidden() > 0, hidden()); await press('z', CTRL); await press('z', CTRL); await press('z', CTRL); T.select(page(), null); T.doc().pages[page()].shapes = T.doc().pages[page()].shapes.filter((q) => q.seq !== s.seq); T.rerender(page()); await wait(600);
+  }],
   ['draw and type', async () => {
     await tap('addtext');
     if (!S().editing) await drag(at(80, 80), at(500, 280));
@@ -217,7 +226,7 @@ suite([
   }],
   ['WordArt', async () => {
     const n = shapes().length;
-    await tap('addwa'); await wait(250);
+    await tap('addwa'); await wait(250); await click(mid(document.querySelector('#wapop button[data-wa="0"]'))); await wait(250);
     const w = shapes()[n];
     check('WordArt is added', !!w && !!w.wordart);
     const ta = () => document.activeElement && document.activeElement.tagName === 'TEXTAREA';

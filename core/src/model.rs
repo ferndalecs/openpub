@@ -124,7 +124,8 @@ pub struct FontScheme {
 ///  17  (0.4.2) glow and bevelled edges (`Shape::glow`, `Shape::bevel`)
 ///  18  (0.4.3) letter shapes and small text above words (`Run::letters`, `Run::guide`)
 ///  19  (0.4.5) a picture cut to the shape it fills (`Fill::crop`)
-pub const OPUB_FORMAT: u32 = 19;
+///  20  (0.4.10) a page's background with a texture, or a picture cut to the page or seen through
+pub const OPUB_FORMAT: u32 = 20;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -659,6 +660,10 @@ pub struct Fill {
     /// top, right, bottom, as in `Shape::crop` (0.4.5). Not with `tile`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub crop: Option<[f64; 4]>,
+    /// Behind a page: the part of `crop` that the user had cut off the picture before it was cut to the
+    /// page as well, so that a page of another size is cut from that again (0.4.10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<[f64; 4]>,
     /// A two-colour pattern: 8 × 8 dots, row by row from the top, as 16 hex digits; a set bit is
     /// drawn in `color`, a clear one in `back`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -721,7 +726,7 @@ pub fn mix_light(a: &str, b: &str, k: f64) -> Option<String> {
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, crop: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
+        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, crop: None, own: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
     }
 }
 

@@ -53,7 +53,7 @@ const check = (name, cond, detail) => { if (cond) okN++; else failN++; log((cond
     const words = (s) => T.shapeEl(0, now(s)).querySelector('.op-flow').innerText.replace(/[\u00AD\u200B\u2060]/g, '').trim();
     check('a field goes in at the end of the box', now(a).text.paras[0].runs.some((r) => r.field === 'merge:First name') && words(a) === 'Well done «First name»', words(a));
     $('mailprev').click(); await wait(200);
-    check('Preview shows the first person', words(a) === 'Well done Siân' && $('mailwho').textContent === '1 of 3', words(a));
+    check('Preview shows the first person', words(a) === 'Well done Siân' && $('mailwho').textContent === 'of 3' && $('mailno').value === '1', words(a));
     $('mailnext').click(); $('mailnext').click(); await wait(200);
     check('...and the others', words(a) === 'Well done Bo' && $('mailnext').disabled, words(a));
     $('mailprev').click(); await wait(200);

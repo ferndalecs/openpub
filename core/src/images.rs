@@ -2,16 +2,33 @@
 
 use crate::model::Image;
 
+/// A WebP picture turned as its camera said (a JPEG keeps that mark itself; what this becomes doesn't).
+fn upright_webp(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::WebP).into_decoder()?;
+    let turn = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
 /// Turns the bytes of a picture file into an [`Image`] a browser can show (PNG, JPEG or GIF;
 /// other formats are converted to PNG), with its size in pixels.
 pub fn prepare(bytes: Vec<u8>) -> Result<(Image, u32, u32), String> {
     let format = image::guess_format(&bytes).map_err(|_| "This file isn't a picture format OpenPub can read.".to_string())?;
-    let img = image::load_from_memory(&bytes).map_err(|e| format!("The picture couldn't be read: {e}"))?;
+    use image::GenericImageView;
+    let img = if format == image::ImageFormat::WebP { upright_webp(&bytes) } else { image::load_from_memory(&bytes) }.map_err(|e| format!("The picture couldn't be read: {e}"))?;
     let (w, h) = (img.width(), img.height());
     let (mime, bytes) = match format {
         image::ImageFormat::Png => ("image/png", bytes),
         image::ImageFormat::Jpeg => ("image/jpeg", bytes),
         image::ImageFormat::Gif => ("image/gif", bytes),
+        // (a photograph from the web, 0.4.10: as a PNG it would be many times the size)
+        image::ImageFormat::WebP if img.pixels().all(|(_, _, p)| p.0[3] == 255) => {
+            let mut jpg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 92).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
+            ("image/jpeg", jpg)
+        }
         _ => {
             let mut png = Vec::new();
             img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
@@ -94,7 +111,8 @@ pub fn fit_turned(bytes: &[u8], max: u32, turn: bool) -> Option<(&'static str, V
     let mut img = image::load_from_memory(bytes).ok()?;
     let shrink = img.width().max(img.height()) > max;
     // (a JPEG already the right size: as it is)
-    if !shrink && format == image::ImageFormat::Jpeg {
+    let turned = turn && format == image::ImageFormat::Jpeg && jpeg_orientation(bytes) > 1;
+    if !shrink && format == image::ImageFormat::Jpeg && !turned {
         return None;
     }
     if turn && format == image::ImageFormat::Jpeg {
@@ -140,7 +158,8 @@ pub fn fit_turned(bytes: &[u8], max: u32, turn: bool) -> Option<(&'static str, V
     };
     // (a PDF keeps a JPEG as it is, but stores a PNG's pixels compressed afresh - usually
     // larger than the PNG file: any saving on the file is a bigger one in the PDF)
-    (out.len() < bytes.len()).then_some((mime, out))
+    // (one that had to be turned is wanted whatever its size: Word wouldn't turn the file itself)
+    (turned || out.len() < bytes.len()).then_some((mime, out))
 }
 
 /// A picture with see-through parts (a painting cut out from its background, a photo with soft
@@ -315,6 +334,48 @@ mod tests {
     }
 
     #[test]
+    fn webp_pictures_are_read() {
+        // a photo becomes a JPEG, one that can be seen through a PNG (Word shows neither as WebP)
+        let photo = image::RgbaImage::from_fn(60, 40, |x, y| image::Rgba([x as u8 * 4, y as u8 * 6, 90, 255]));
+        let mut faint = photo.clone();
+        faint.put_pixel(3, 3, image::Rgba([0, 0, 0, 0]));
+        for (picture, mime) in [(photo, "image/jpeg"), (faint, "image/png")] {
+            let webp = encode(&image::DynamicImage::ImageRgba8(picture), image::ImageFormat::WebP);
+            let (made, w, h) = prepare(webp).unwrap();
+            assert_eq!((made.mime.as_str(), w, h), (mime, 60, 40));
+            let back = image::load_from_memory(&made.bytes).unwrap().to_rgba8();
+            let p = back.get_pixel(30, 20).0;
+            assert!((p[0] as i32 - 120).abs() < 12 && (p[1] as i32 - 120).abs() < 12 && p[3] == 255, "{p:?}");
+        }
+        // half a file is an error, not a crash
+        let webp = encode(&image::DynamicImage::ImageRgb8(image::RgbImage::new(20, 20)), image::ImageFormat::WebP);
+        assert!(prepare(webp[..webp.len() / 2].to_vec()).is_err());
+    }
+
+    /// A phone's portrait photo turned into a WebP with its mark kept: it stands upright.
+    #[test]
+    fn turned_webp_is_turned() {
+        let side = image::RgbImage::from_fn(60, 40, |x, _| if x < 30 { image::Rgb([250, 0, 0]) } else { image::Rgb([0, 0, 250]) });
+        let plain = encode(&image::DynamicImage::ImageRgb8(side), image::ImageFormat::WebP);
+        // (the simple file made into an extended one: VP8X with its EXIF flag, the picture, EXIF)
+        let exif: Vec<u8> = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec();
+        let mut body = b"WEBPVP8X\x0a\0\0\0\x08\0\0\0".to_vec();
+        body.extend_from_slice(&[59, 0, 0, 39, 0, 0]);
+        body.extend_from_slice(&plain[12..]);
+        body.extend_from_slice(b"EXIF");
+        body.extend_from_slice(&(exif.len() as u32).to_le_bytes());
+        body.extend_from_slice(&exif);
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        webp.extend_from_slice(&body);
+        let (made, w, h) = prepare(webp).unwrap();
+        assert_eq!((w, h), (40, 60));
+        let back = image::load_from_memory(&made.bytes).unwrap().to_rgb8();
+        // (6: a quarter turn to the right, so what was on the left is at the top)
+        assert!(back.get_pixel(20, 8)[0] > 200 && back.get_pixel(20, 52)[2] > 200);
+    }
+
+    #[test]
     fn turned_photos_stay_turned() {
         // a 400 x 200 JPEG whose EXIF says "turn a quarter right" (6): a browser shows it 200 x 400
         let mut seed = 3u32;
@@ -335,6 +396,9 @@ mod tests {
         let back = image::load_from_memory(&small).unwrap();
         assert_eq!((back.width(), back.height()), (50, 100));
         assert_eq!(jpeg_orientation(&small), 1);
+        // one that is small enough already is turned too, and only then made again
+        assert_eq!(image::load_from_memory(&fit(&with, 5000).unwrap().1).unwrap().height(), 400);
+        assert!(fit_turned(&with, 5000, false).is_none() && fit(&jpg, 5000).is_none());
         // for Word: the pixels as stored (Publisher doesn't turn photos), still without EXIF
         let (_, stored) = fit_turned(&with, 100, false).unwrap();
         let back = image::load_from_memory(&stored).unwrap();

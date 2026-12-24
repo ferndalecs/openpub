@@ -223,14 +223,15 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
 
     // pictures that are actually used, with their file extension; each no larger than it needs to
     // be for the largest size it is shown at (220 dpi: a booklet of camera photos was 30 MB),
-    // photos as JPEG. Its pixels as stored, as Publisher shows them (no EXIF turn).
+    // photos as JPEG. Its pixels as stored, as Publisher shows them (no EXIF turn) - but turned when it was
+    // added in OpenPub, where it is shown upright and its crop is for that (0.4.10).
     let need = crate::images::picture_pixels(doc, 220.0);
     let mut smaller: std::collections::HashMap<usize, (&'static str, Vec<u8>)> = std::collections::HashMap::new();
     let mut media: Vec<(usize, &'static str)> = Vec::new();
     for (i, img) in doc.images.iter().enumerate() {
         if ex.used[i] {
             if need[i] > 0 {
-                if let Some((mime, bytes)) = crate::images::fit_turned(&img.bytes, need[i], false) {
+                if let Some((mime, bytes)) = crate::images::fit_turned(&img.bytes, need[i], img.orientation <= 1) {
                     let e = if mime == "image/jpeg" { "jpg" } else { "png" };
                     smaller.insert(i, (e, bytes));
                     media.push((i, e));
@@ -3557,6 +3558,31 @@ mod tests {
         let run = Run { text: words.into(), font: font.into(), size: 12.0, color: "#000000".into(), ..Default::default() };
         let para = Para { align: "left".into(), spacing: 1.0, runs: vec![run], ..Default::default() };
         Shape { kind: "text".into(), shape_type: 202, x: 50.0, y: 50.0, w: 200.0, h: 60.0, text: Some(TextBody { margins: [2.88; 4], valign: "top".into(), columns: 1, paras: vec![para], ..Default::default() }), ..Default::default() }
+    }
+
+    /// A page's texture, or a picture cut to the page and seen through, goes to Word as it looks.
+    #[test]
+    fn page_backgrounds_go_to_word() {
+        use crate::model::Fill;
+        let dir = std::env::temp_dir().join(format!("opub-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let fill = Fill { color: "#eeeeee".into(), opacity: 1.0, image: Some(0), ..Default::default() };
+        for (fill, wanted) in [
+            (Fill { tile: Some([96.0, 96.0]), ..fill.clone() }, vec!["<a:tile "]),
+            (Fill { opacity: 0.4, crop: Some([0.0, 0.25, 0.0, 0.25]), ..fill }, vec!["<a:alphaModFix amt=\"40000\"", "t=\"25000\"", "b=\"25000\""]),
+        ] {
+            let page = Page { background_fill: Some(fill), shapes: vec![text_box("Arial", "Hello")], ..Default::default() };
+            let doc = Document { width: 595.0, height: 842.0, pages: vec![page], images: vec![Image { mime: "image/png".into(), bytes: png.clone(), orientation: 1 }], ..Default::default() };
+            let out = dir.join("back.docx");
+            export_docx(&doc, &out).unwrap();
+            let xml = part(&out, "word/document.xml").unwrap();
+            for w in wanted {
+                assert!(xml.contains(w), "{w} not in {}", &xml[..xml.len().min(3000)]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

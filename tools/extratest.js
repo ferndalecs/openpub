@@ -24,6 +24,8 @@ const change = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event('chan
   // ---- WordArt
   T.showTab('insert');
   $('addwa').click();
+  await wait(200);
+  document.querySelector('#wapop button[data-wa="0"]').click();
   await wait(300);
   const waBox = document.querySelector('.waedit');
   check('WordArt is added and the box for its words has the focus', last().wordart && last().wordart.text === 'Your text' && !$('wagrp').hidden && document.activeElement === waBox);

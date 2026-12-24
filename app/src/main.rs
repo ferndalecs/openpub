@@ -209,7 +209,8 @@ enum UserEvent {
     ConvertTimeout(usize),
     /// Converting to PDF: the page couldn't make the PDF of the file it was given.
     ConvertError(String),
-    AddPicture,
+    /// (true: several may be chosen, 0.4.10)
+    AddPicture(bool),
     /// A picture the person chose has been read (or couldn't be).
     PictureReady(Result<(Image, u32, u32), String>),
     /// The page sent the publication for a recovery copy.
@@ -276,9 +277,11 @@ enum UserEvent {
 }
 
 /// Picture files OpenPub can add.
+/// The kinds of picture file OpenPub adds (0.4.10: WebP, as many pictures on web pages are).
+const PICTURES: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "bmp", "tif", "tiff", "webp"];
 fn is_picture(p: &Path) -> bool {
     let e = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    matches!(e.as_str(), "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "tif" | "tiff")
+    PICTURES.contains(&e.as_str())
 }
 /// Files dropped on the window: pictures to add when they are all pictures, else a file to open.
 fn dropped(paths: &[PathBuf]) -> u8 {
@@ -1319,10 +1322,15 @@ fn main() -> wry::Result<()> {
                 }
             }
             // (a test run never opens a file window on somebody's screen)
-            Event::UserEvent(UserEvent::AddPicture) if testing => println!("[runner] a file window would open here"),
-            Event::UserEvent(UserEvent::AddPicture) => {
-                let picked = rfd::FileDialog::new().set_title("Add a picture").add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"]).set_parent(&window).pick_file();
-                let Some(p) = picked else { return };
+            Event::UserEvent(UserEvent::AddPicture(_)) if testing => println!("[runner] a file window would open here"),
+            Event::UserEvent(UserEvent::AddPicture(many)) => {
+                let dlg = rfd::FileDialog::new().set_title(if many { "Add pictures (hold Ctrl to choose several)" } else { "Add a picture" }).add_filter("Pictures", PICTURES).set_parent(&window);
+                let mut picked = if many { dlg.pick_files().unwrap_or_default() } else { dlg.pick_file().into_iter().collect() };
+                if picked.len() > 1 {
+                    let _ = proxy.send_event(UserEvent::AddPictures { paths: picked, at: None });
+                    return;
+                }
+                let Some(p) = picked.pop() else { return };
                 let proxy = proxy.clone();
                 std::thread::spawn(move || {
                     let _ = proxy.send_event(UserEvent::PictureReady(read_picture(&p)));
@@ -1516,7 +1524,7 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     if paths.len() > 20 {
-                        errors.push(format!("Only 20 pictures can be added at once ({} were dropped).", paths.len()));
+                        errors.push(format!("Only 20 pictures can be added at once ({} were chosen).", paths.len()));
                     }
                     let _ = proxy.send_event(UserEvent::PicturesReady { items, errors, at });
                 });
@@ -1892,10 +1900,13 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         Some("addImages") => {
             use base64::Engine;
             let token: String = msg["token"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
-            // small PNG pictures only (at most 16, 1 MB each)
+            // small PNG pictures (at most 16, 1 MB each), or one picture, a photo too, as large as one that
+            // is pasted (0.4.10: a photo turned to go behind the page)
+            let alone = msg["list"].as_array().is_some_and(|a| a.len() == 1);
+            let most = if alone { 70 * 1024 * 1024 } else { 1_400_000 };
             let list: Vec<Vec<u8>> = msg["list"]
                 .as_array()
-                .map(|a| a.iter().take(16).filter_map(|v| v.as_str()).filter(|s| s.len() < 1_400_000).filter_map(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G'])).collect())
+                .map(|a| a.iter().take(16).filter_map(|v| v.as_str()).filter(|s| s.len() < most).filter_map(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G']) || (alone && b.starts_with(&[0xff, 0xd8, 0xff]))).collect())
                 .unwrap_or_default();
             if list.is_empty() {
                 return;
@@ -2021,7 +2032,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             UserEvent::ConvertFolder { to, forced }
         }
         Some("convertError") => UserEvent::ConvertError(msg["text"].as_str().unwrap_or("the publication couldn't be shown").chars().take(300).collect()),
-        Some("addPicture") => UserEvent::AddPicture,
+        Some("addPicture") => UserEvent::AddPicture(msg["many"].as_bool() == Some(true)),
         Some("associate") => UserEvent::Associate,
         Some("option") => UserEvent::Option(msg.clone()),
         Some("optionFolder") => UserEvent::OptionFolder,

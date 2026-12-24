@@ -138,8 +138,19 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 20) a page's background with a texture, or a picture seen through or cut to the page
+    let textured_page = |d: &serde_json::Value| {
+        d.get("pages").and_then(|p| p.as_array()).is_some_and(|p| {
+            p.iter().filter_map(|p| p.get("background_fill")).any(|f| {
+                let faint = f.get("opacity").and_then(|o| o.as_f64()).is_some_and(|o| o < 1.0);
+                f.get("image").is_some_and(|x| x.is_number()) && (faint || ["tile", "crop"].iter().any(|k| f.get(*k).is_some_and(|x| x.is_array())))
+            })
+        })
+    };
     // (format 7) no page number on the first page
-    let needed = if cut_fill(doc) {
+    let needed = if textured_page(doc) {
+        20
+    } else if cut_fill(doc) {
         19
     } else if lettering(doc) {
         18
@@ -433,6 +444,34 @@ mod tests {
         let back = read(&path).unwrap();
         assert_eq!(back.format, 19);
         assert_eq!(back.pages[0].shapes[0].fill.as_ref().unwrap().crop, Some([0.1, 0.0, 0.1, 0.0]));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A texture, or a picture cut to the page or seen through, behind a page (0.4.10): older
+    /// versions would stretch it over the page, or draw it at full strength.
+    #[test]
+    fn page_backgrounds_are_kept() {
+        use openpub_core::model::Fill;
+        let path = std::env::temp_dir().join(format!("opub-back-{}.opub", std::process::id()));
+        let plain = Fill { color: "#eeeeee".into(), opacity: 1.0, image: Some(0), ..Default::default() };
+        let mut doc = doc_with_wordart(136);
+        doc.images.push(openpub_core::model::Image { mime: "image/png".into(), bytes: vec![1, 2, 3], orientation: 1 });
+        for (fill, format) in [
+            (Fill { tile: Some([96.0, 96.0]), ..plain.clone() }, 20),
+            (Fill { crop: Some([0.0, 0.2, 0.0, 0.2]), ..plain.clone() }, 20),
+            (Fill { opacity: 0.4, ..plain.clone() }, 20),
+        ] {
+            doc.pages[0].background_fill = Some(fill.clone());
+            write(&doc, &path).unwrap();
+            let back = read(&path).unwrap();
+            assert_eq!((back.format, back.newer), (format, None));
+            let got = back.pages[0].background_fill.clone().unwrap();
+            assert_eq!((got.tile, got.crop, got.opacity, got.image), (fill.tile, fill.crop, fill.opacity, Some(0)));
+        }
+        // (a picture stretched over the page was there before, and needs no newer version)
+        doc.pages[0].background_fill = Some(plain);
+        write(&doc, &path).unwrap();
+        assert!(read(&path).unwrap().format < 20);
         let _ = std::fs::remove_file(&path);
     }
 

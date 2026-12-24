@@ -103,6 +103,8 @@ const LONG = 'Our class trip to the science museum was the best day of the year.
     // ---- WordArt: the words are typed on the page
     T.showTab('insert');
     $('addwa').click();
+    await wait(200);
+    document.querySelector('#wapop button[data-wa="0"]').click();
     await wait(400);
     let ta = document.querySelector('.waedit');
     const wa = last();

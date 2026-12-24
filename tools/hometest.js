@@ -91,7 +91,7 @@ suite([
   ['the background on every page', async () => {
     const d = T.doc(), here = d.pages[S().current];
     here.background_fill = { color: '#ffffff', color2: '#88bbee', angle: 90 }; T.rerender(S().current);
-    await tap('t-page'); await tap('pgbgall'); await wait(300);
+    await tap('t-page'); await tap('bgbtn'); await wait(150); $('pgbgall').scrollIntoView({ block: 'nearest' }); await click(mid($('pgbgall'))); await wait(300);
     check('Apply to all pages takes a gradient with it', d.pages.every((p) => p.background_fill && p.background_fill.color2 === '#88bbee') && d.pages[0].background_fill !== d.pages[1].background_fill, d.pages.map((p) => !!p.background_fill));
     await tap('undo'); await wait(200); check('and one Undo takes it off again', T.doc().pages.filter((p) => p.background_fill).length === 1);
   }],

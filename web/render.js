@@ -560,9 +560,25 @@
     };
   }
 
+  /** A paragraph of nothing but words from a list (and signs and spaces between them) with none
+   * of them there: `value(name)` is what the list has, undefined when it has no such column. */
+  function emptyLine(p, value) {
+    let any = false;
+    for (const r of p.runs) {
+      if (r.object) return false;
+      const m = /^merge:(.+)$/.exec(r.field || '');
+      if (m) { const v = value(m[1]); if (v == null || String(v).trim()) return false; any = true; }
+      else if (r.field || /[\p{L}\p{N}]/u.test(r.text || '')) return false;
+    }
+    return any;
+  }
+  /** In the preview of a person's page: a line of words from the list that they have none of. */
+  const notThere = (p) => !!window.OpenPub.mergeRow && emptyLine(p, (name) => window.OpenPub.mergeRow[name]);
   function renderPara(p, ctx) {
     const d = el('div', 'op-para');
     if (ctx.editable) d.dataset.p = paraKey(p);
+    // (a line of an address this person hasn't got takes no room, 0.4.10: as in the finished copies)
+    if (notThere(p)) d.style.display = 'none';
     if (p.style) d.opStyle = p.style; // (headings in a PDF: pdftags.js)
     const s = d.style;
     s.textAlign = p.align;
@@ -1004,12 +1020,20 @@
 
   function renderFlow(paras, ctx) {
     const flow = el('div', 'op-flow');
-    let prev = null, last = null;
+    let prev = null, last = null, start = null;
     for (const p of paras) {
       const b = p.bullet;
+      // (a line this person has nothing for isn't counted: the finished copy hasn't got it)
+      if (notThere(p)) {
+        if (b && b.number != null && b.start != null) start = [b.number, b.start];
+        flow.appendChild(renderPara(p, ctx));
+        continue;
+      }
       if (b && b.number != null) {
-        const cont = prev && prev.number === b.number && prev.left === p.left && b.start == null;
-        ctx.listNo = cont ? ctx.listNo + 1 : (b.start || 1);
+        const from = b.start != null ? b.start : start && start[0] === b.number ? start[1] : null;
+        const cont = prev && prev.number === b.number && prev.left === p.left && from == null;
+        start = null;
+        ctx.listNo = cont ? ctx.listNo + 1 : (from || 1);
         prev = { number: b.number, left: p.left };
       } else if (p.runs.some((r) => r.text || r.object)) {
         prev = null; // an empty paragraph doesn't end a list
@@ -4807,11 +4831,13 @@
     // (only a plain colour: this goes into a style)
     const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
     const bf = page.background_fill;
-    let back = fillCss(bf && Object.assign({}, bf, { tile: null }), (i) => ctx.images[i] && ctx.imageUrl(i));
+    // (a texture is repeated, as in Publisher: 0.4.10)
+    let back = fillCss(bf, (i) => ctx.images[i] && ctx.imageUrl(i));
     if (!back && hex(page.background)) back = page.background;
     if (back) {
       const bg = el('div', 'op-pagebg');
       bg.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%;background:${back};-webkit-print-color-adjust:exact;print-color-adjust:exact`;
+      if (bf && Number.isInteger(bf.image) && bf.opacity < 1) bg.style.opacity = Math.max(0, bf.opacity);
       pg.appendChild(bg);
     }
     for (const s of page.shapes) {
@@ -4847,5 +4873,5 @@
     return span;
   }
 
-  window.OpenPub = { lettersOf, featureCss, solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

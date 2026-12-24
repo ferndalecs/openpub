@@ -161,6 +161,11 @@
    * nothing to take (the plain text is pasted then).
    */
   function fromHtml(html, opts) {
+    const src = load(html, opts);
+    return src && read(src, null);
+  }
+  /** The clipboard's HTML in a document of its own, with the source's style rules. */
+  function load(html, opts) {
     opts = Object.assign({}, opts);
     html = String(html || '');
     if (!html.trim() || html.length > MAX_HTML) return null;
@@ -171,8 +176,14 @@
     if (!doc || !doc.body) return null;
     const rules = sheetRules(doc);
     const useRules = rules.length && rules.length * doc.body.getElementsByTagName('*').length <= MAX_MATCHES;
+    return { doc, rules, useRules, opts, marked: /<!--\s*StartFragment\s*-->/i.test(html) };
+  }
+  /** The paragraphs of a clip; or (`only`: { cell, st, pa, light }) of one cell of its table, which has the look
+   * `st` and `pa` from the table and row round it. `light`: its words stand on a dark colour. */
+  function read(src, only) {
+    const { doc, rules, useRules, opts } = src;
     // only what lies between the clipboard's own markers, when it has them
-    let inside = !/<!--\s*StartFragment\s*-->/i.test(html);
+    let inside = !!only || !src.marked;
 
     const paras = [];
     let para = null;     // the paragraph being filled
@@ -195,7 +206,7 @@
       const look = {};
       for (const k of ['bold', 'italic', 'underline', 'strike', 'script', 'size', 'color', 'font', 'highlight', 'link']) if (st[k] != null) look[k] = st[k];
       // (near-white words from a dark page would be lost on paper: they take the colour of the text they join)
-      if (look.color && !look.highlight && light(look.color) > 0.85) delete look.color;
+      if (look.color && !look.highlight && !(only && only.light) && light(look.color) > 0.85) delete look.color;
       const last = p.runs[p.runs.length - 1];
       if (last && JSON.stringify(last.look) === JSON.stringify(look)) last.text += text;
       else p.runs.push({ text, look });
@@ -231,7 +242,8 @@
         const raw = c.getAttribute('style') || '';
         // Word's own list markers ("·", "1.") stand in front of each list paragraph: left out
         if (/mso-list:\s*ignore/i.test(raw)) continue;
-        const s2 = Object.assign({}, st), p2 = BLOCK.has(tag) ? Object.assign({}, pa) : null;
+        const root = !!only && c === only.cell;
+        const s2 = Object.assign({}, st), p2 = BLOCK.has(tag) || root ? Object.assign({}, pa) : null;
         if (tag === 'B' || tag === 'STRONG') s2.bold = true;
         else if (tag === 'I' || tag === 'EM' || tag === 'CITE' || tag === 'VAR' || tag === 'DFN') s2.italic = true;
         else if (tag === 'U' || tag === 'INS') s2.underline = true;
@@ -319,7 +331,8 @@
     };
     try {
       start({});
-      walk(doc.body, {}, {}, 0, false);
+      if (only) walk({ childNodes: [only.cell] }, only.st || {}, only.pa || {}, 0, false);
+      else walk(doc.body, {}, {}, 0, false);
     } catch (e) {
       return null;
     }
@@ -338,6 +351,104 @@
     if (!paras.length) return null;
     const plain = paras.map((p) => p.runs.map((r) => r.text).join('')).join('\n');
     return { paras, plain };
+  }
+
+  /**
+   * Cells copied in Excel, Google Sheets or Word (0.4.10): when a clip is one table and nothing
+   * else, { rows, cols, widths: [points] | null, cells: [{ r0, r1, c0, c1, fill?, valign?, paras }] }; else
+   * null. At most `most` = [rows, columns] are read (`cut`: there were more). A table inside
+   * another, or words round it, is a web page's layout: that is pasted as words.
+   */
+  function tableOf(html, opts, most) {
+    const src = load(html, opts);
+    if (!src) return null;
+    const { doc, rules, useRules } = src, all = doc.body.querySelectorAll('table');
+    if (all.length !== 1) return null;
+    const table = all[0], words = (e) => { const c = e.cloneNode(true); c.querySelectorAll('style, script, title, meta').forEach((x) => x.remove()); return c.textContent.replace(/[\s\u00a0]+/g, ''); };
+    if (words(doc.body) !== words(table)) return null;
+    /** What an element and the source's rules for it say. */
+    const css = (el) => {
+      const out = [];
+      if (useRules) for (const r of rules) { try { if (el.matches(r.selectorText)) out.push(r.style); } catch (e) { /* not a selector for here */ } }
+      if (el.style) out.push(el.style);
+      return out;
+    };
+    const gone = (el) => css(el).some((c) => c.display === 'none');
+    const back = (el, list) => { let v = colour(el.getAttribute('bgcolor')); for (const c of list) { const b = c.backgroundColor || c.background; if (b) v = colour(b); } return v; };
+    const points = (el) => { const s = el.style && /^([\d.]+)(pt|px)$/.exec(el.style.width || ''), n = parseFloat(el.getAttribute('width')); return s ? +s[1] * (s[2] === 'px' ? 0.75 : 1) : n > 0 && !/%/.test(el.getAttribute('width')) ? n * 0.75 : 0; };
+    // (the look round the cells: Excel says the font for the whole table)
+    const st0 = {}, pa0 = {};
+    for (const e of [doc.body, table]) for (const c of css(e)) fromCss(c, st0, null, false, src.opts);
+    const taken = new Map(), cells = [], given = [];
+    // (places are counted with the rows Excel has hidden or filtered out, which a merged cell can run
+    // through; `seen` says which row of the pasted table each is. Word ends a table whose columns don't
+    // line up with a row of no height that only says how wide they are)
+    const seen = [], first = table.caption && !gone(table.caption) && words(table.caption) ? table.caption : null;
+    let r = -1, shown = first ? 1 : 0, cols = 0, cut = false;
+    for (const tr of table.rows) {
+      const hidden = gone(tr) || (tr.getAttribute('height') === '0' && !words(tr));
+      if (!hidden && shown >= most[0]) { cut = true; break; }
+      r++;
+      seen.push(hidden ? -1 : shown++);
+      const st1 = Object.assign({}, st0), pa1 = Object.assign({}, pa0), look = css(tr), al = (tr.getAttribute('align') || '').toLowerCase();
+      if (/^(left|center|right)$/.test(al)) pa1.align = al;
+      for (const c of look) fromCss(c, st1, pa1, false, src.opts);
+      const rowBack = back(tr, look);
+      let c = 0;
+      for (const td of tr.cells) {
+        const own = css(td);
+        if (own.some((x) => x.display === 'none')) continue;
+        while (taken.has(r + ',' + c)) c++;
+        if (c >= most[1]) { cut = cut || !hidden; break; }
+        // (words that ran on over empty cells in Excel: those cells are still there)
+        const ran = /mso-ignore:\s*colspan/i.test(td.getAttribute('style') || '');
+        const wide = Math.max(1, Math.min(most[1] - c, td.colSpan || 1)), high = Math.max(1, Math.min(table.rows.length - r, td.rowSpan || 1));
+        const fill = back(td, own) || rowBack, cell = { r0: r, r1: r + (ran ? 0 : high - 1), c0: c, c1: c + (ran ? 0 : wide - 1) };
+        if (fill && fill !== '#ffffff') cell.fill = fill;
+        let va = (td.getAttribute('valign') || tr.getAttribute('valign') || '').toLowerCase();
+        for (const x of own) if (x.verticalAlign) va = x.verticalAlign;
+        cell.valign = va === 'middle' || va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : 'top';
+        const got = read(src, { cell: td, st: st1, pa: pa1, light: !!fill && light(fill) < 0.6 });
+        cell.paras = got ? got.paras : [];
+        // (Excel puts numbers on the right without saying so)
+        if (/^x:num|\sx:num/i.test(td.outerHTML.slice(0, 400)) || (/xl\d+/.test(td.className) && td.getAttribute('align') === 'right')) for (const p of cell.paras) if (!p.align) p.align = 'right';
+        cells.push(cell);
+        const w = points(td);
+        if (w && wide === 1 && !given[c]) given[c] = w;
+        for (let i = 0; i < wide; i++) {
+          if (ran && i) cells.push({ r0: r, r1: r, c0: c + i, c1: c + i, valign: 'top', paras: [], ...(cell.fill ? { fill: cell.fill } : {}) });
+          for (let j = 0; j < (ran ? 1 : high); j++) taken.set((r + j) + ',' + (c + i), true);
+        }
+        c += wide;
+        cols = Math.max(cols, c);
+      }
+    }
+    // (a short row still has all its cells)
+    for (let i = 0; i < seen.length; i++) if (seen[i] >= 0) for (let j = 0; j < cols; j++) if (!taken.has(i + ',' + j)) cells.push({ r0: i, r1: i, c0: j, c1: j, valign: 'top', paras: [], none: true });
+    // the rows that are seen, of those each cell runs through
+    for (let i = cells.length - 1; i >= 0; i--) {
+      const x = cells[i], at = seen.slice(x.r0, x.r1 + 1).filter((v) => v >= 0);
+      if (at.length) { x.r0 = at[0]; x.r1 = at[at.length - 1]; } else cells.splice(i, 1);
+    }
+    // the widths Excel's columns had
+    let at = 0;
+    for (const col of table.querySelectorAll('col')) { const n = Math.max(1, col.span || 1), w = points(col); for (let i = 0; i < n && at < cols; i++, at++) if (w) given[at] = w; }
+    let widths = [];
+    for (let i = 0; i < cols; i++) widths.push(given[i] || 0);
+    if (!cells.some((x) => x.paras.length)) return null;
+    // (columns at the right that only a wide cell reaches, as with "all 100 columns" on a web page, are
+    // part of the last one)
+    const last = Math.max(0, ...cells.filter((x) => !x.none).map((x) => x.c0));
+    if (last < cols - 1) {
+      const w = widths.slice(last);
+      widths = widths.slice(0, last).concat(w.every((v) => v > 0) ? w.reduce((t, v) => t + v, 0) : w[0]);
+      cols = last + 1;
+    }
+    for (let i = cells.length - 1; i >= 0; i--) { const x = cells[i]; delete x.none; if (x.c0 >= cols) cells.splice(i, 1); else x.c1 = Math.min(x.c1, cols - 1); }
+    if (shown < 1 || cols < 2) return null; // (one column, or one cell: better as lines)
+    // (a table's caption is its first row)
+    if (first) { const got = read(src, { cell: first, st: st0, pa: Object.assign({ align: 'center' }, pa0) }); cells.unshift({ r0: 0, r1: 0, c0: 0, c1: cols - 1, valign: 'middle', paras: got ? got.paras : [] }); }
+    return { rows: shown, cols, cut, widths: widths.every((w) => w > 2) ? widths : null, cells };
   }
 
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -371,5 +482,5 @@
     return out.join('');
   }
 
-  window.OpenPubPaste = { fromHtml, toHtml, linkOf };
+  window.OpenPubPaste = { fromHtml, tableOf, toHtml, linkOf };
 })();

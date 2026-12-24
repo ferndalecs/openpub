@@ -514,6 +514,8 @@ body.master-mode .sheet.park { display: none; }
 .sheet.blank { visibility: hidden; }
 .sheet .op-flow[contenteditable=true] { outline: none; cursor: text; user-select: text; }
 .sheet .op-text.editing { overflow: visible; }
+/* (0.4.10: whole lines that don't fit are hidden, and the cursor could not get to them) */
+.sheet .op-text.editing .op-para { visibility: visible !important; }
 /* (while typing, the lines a box can't show aren't cut off: render.js cutLines) */
 .sheet .op-text.editing > .op-flow.op-cut { height: auto; overflow: visible; }
 
@@ -666,7 +668,26 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 #sheetbox { display: block; margin: 0 0 8px; }
 #sheetbox[hidden] { display: none; }
 .op-named { background: rgba(255,255,255,.88); font-weight: 600; }
-#mailwho { min-width: 92px; text-align: center; }
+#mailwho { min-width: 40px; text-align: left; white-space: nowrap; }
+#bar #mailno { width: 46px; height: 26px; padding: 0 4px; text-align: right; }
+#bar #mailfindpop input { width: 230px; }
+#mailfindlist { max-height: 46vh; overflow-y: auto; }
+#mailfindlist p { margin: 4px 8px; color: var(--muted); max-width: 230px; }
+#bar #mailfindlist button { max-width: 300px; overflow: hidden; text-overflow: ellipsis; display: block; text-align: left; }
+#bar #inspagepop .popfield select { margin-left: auto; }
+#wapop .partcells { grid-template-columns: repeat(4, 1fr); }
+#wapop .partpic { height: 56px; }
+#wapop .op-page-wrap { zoom: .8; }
+#bar #wapop button.part, #bar #bgpop button.part { padding: 3px 2px 2px; gap: 2px; }
+#bgpop .partcells { grid-template-columns: repeat(6, 1fr); }
+#bgpop .partpic { width: 46px; height: 46px; border: 1px solid rgba(0,0,0,.25); border-radius: 3px; }
+#bar #bgpop button.part { font-size: 11px; }
+#bgpop > button { width: 100%; flex: none; }
+#bglist { margin-bottom: 6px; }
+#glayouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 2px 6px; }
+#bar #glayouts button { height: auto; min-width: 0; flex-direction: column; align-items: center; justify-content: flex-start; gap: 3px; padding: 5px 3px 4px; font-size: 11.5px; line-height: 1.2; white-space: normal; text-align: center; }
+#glayouts svg { width: 30px; height: 40px; fill: #fff; stroke: #8f8a80; stroke-width: 1; }
+#glayouts svg path { stroke: #2a7fd4; }
 .askbox p.bad { color: #a4262c; font-weight: 600; }
 .askfield { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; font-size: 13.5px; color: var(--ink); }
 .askfield[hidden], .popfield[hidden] { display: none; }

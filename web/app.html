@@ -87,6 +87,10 @@
     <symbol id="i-ellipse" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="6.5" ry="5"/></symbol>
     <symbol id="i-line" viewBox="0 0 16 16"><path d="M2 14 14 2"/></symbol>
     <symbol id="i-page" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/></symbol>
+    <symbol id="i-first" viewBox="0 0 16 16"><path d="M11.5 3.5L7 8l4.5 4.5M4.5 3.5v9"/></symbol>
+    <symbol id="i-last" viewBox="0 0 16 16"><path d="M4.5 3.5L9 8l-4.5 4.5M11.5 3.5v9"/></symbol>
+    <symbol id="i-leave" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M3.8 12.2l8.4-8.4"/></symbol>
+    <symbol id="i-pagebg" viewBox="0 0 16 16"><path d="M3 1.5h10v13H3z"/><path d="M3 6l4-4.5M3 10.5l8-9M3.3 14.3L13 3.5M7.5 14.5L13 8.3M11.5 14.5l1.5-1.7" stroke-width=".9"/></symbol>
     <symbol id="i-pageadd" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M8 7v5M5.5 9.5h5"/></symbol>
     <symbol id="i-pagedup" viewBox="0 0 16 16"><path d="M5.5 3.5h5.5l2.5 2.5v8.5h-8z"/><path d="M3.5 12V1.5h6"/></symbol>
     <symbol id="i-pagedel" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M5.8 7.3l4.4 4.4M10.2 7.3l-4.4 4.4"/></symbol>
@@ -422,7 +426,15 @@
     <!-- Insert -->
     <div class="panel" role="tabpanel" id="p-insert" aria-labelledby="t-insert" hidden>
       <div class="grp" role="group" aria-label="Pages">
-        <div class="gb"><button id="inspage" class="big" title="Add a page after this one"><svg class="i"><use href="#i-pageadd"/></svg>Page</button></div>
+        <div class="gb"><span class="split tall"><button id="inspage" class="big" title="Add a blank page after this one"><svg class="i"><use href="#i-pageadd"/></svg>Page</button><div class="menu"><button id="inspagemenu" class="drop" title="More ways to add pages" aria-label="More ways to add pages" aria-haspopup="true" aria-expanded="false" aria-controls="inspagepop">▾</button>
+          <div class="pop" id="inspagepop" hidden>
+            <button id="insblank" title="A page after this one, with this page's master page">Blank page</button>
+            <button id="insdup" title="A copy of this page, with everything on it">Duplicate this page</button>
+            <hr>
+            <label class="popfield">How many <input id="inscount" type="number" min="1" max="50" value="2" aria-label="How many pages to add"></label>
+            <label class="popfield">Where <select id="inswhere" aria-label="Where to add the pages"><option value="after">After this page</option><option value="before">Before this page</option></select></label>
+            <button id="insmany" class="primary" title="Add this many blank pages">Add pages</button>
+          </div></div></span></div>
         <div class="gl">Pages</div>
       </div>
       <div class="grp" role="group" aria-label="Tables">
@@ -442,7 +454,7 @@
       </div>
       <div class="grp" role="group" aria-label="Illustrations">
         <div class="gb">
-          <button id="addpic" class="big" title="Add a picture from a file"><svg class="i"><use href="#i-pic"/></svg>Picture…</button>
+          <button id="addpic" class="big" title="Add a picture from a file, or several: hold Ctrl to choose more than one"><svg class="i"><use href="#i-pic"/></svg>Picture…</button>
           <div class="menu"><button id="shapesbtn" class="big" title="Add a shape" aria-haspopup="true" aria-expanded="false" aria-controls="shapepop"><svg class="i"><use href="#i-shapes"/></svg>Shapes ▾</button>
             <div class="pop gallery" id="shapepop" hidden></div>
           </div>
@@ -477,7 +489,9 @@
       <div class="grp" role="group" aria-label="Text">
         <div class="gb">
           <button id="addtext" class="big" title="Draw a text box: click on the page, or drag to choose its size"><svg class="i"><use href="#i-text"/></svg>Text box</button>
-          <button id="addwa" class="big" title="Add WordArt: decorative text stretched to its box"><svg class="i"><use href="#i-wa"/></svg>WordArt</button>
+          <div class="menu"><button id="addwa" class="big" title="Add WordArt: large decorative words. Choose a look, then type" aria-haspopup="true" aria-expanded="false" aria-controls="wapop"><svg class="i"><use href="#i-wa"/></svg>WordArt ▾</button>
+            <div class="pop parts" id="wapop" hidden role="group" aria-label="WordArt looks"></div>
+          </div>
           <div class="col">
             <div class="r">
             <div class="menu">
@@ -578,7 +592,13 @@
             <button id="pgbgnone" title="No background colour on this page">None</button>
           </div>
           <div class="r">
-            <button id="pgbgall" title="Give every page this page's background">Apply to all pages</button>
+            <div class="menu"><button id="bgbtn" class="ib" title="Ready-made backgrounds: pale colours, blends, textures or a picture" aria-haspopup="true" aria-expanded="false" aria-controls="bgpop"><svg class="i"><use href="#i-pagebg"/></svg>Background ▾</button>
+              <div class="pop parts" id="bgpop" hidden role="group" aria-label="Page backgrounds"><div id="bglist"></div>
+                <button id="bgfile" title="The picture is cut to fill the page, behind everything on it">A picture from a file…</button>
+                <button id="bgsel" title="Moves the picture you have selected behind everything on this page">The selected picture</button>
+                <button id="pgbgall" title="Give every page this page's background">Apply to all pages</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="gl">Background</div>
@@ -628,10 +648,15 @@
           <div class="r">
             <button id="guidebtn" class="ib" aria-haspopup="true" aria-expanded="false" title="Guides: lines on this page that objects snap to. Drag them out of the rulers too"><svg class="i"><use href="#i-guides"/></svg>Guides ▾</button>
             <div class="pop ticks" id="guidepop" hidden>
+              <div class="ph" id="glayhead">Ready-made guides</div>
+              <div id="glayouts" role="group" aria-labelledby="glayhead"></div>
+              <hr>
               <button id="guideh" title="A line across the middle of the page: drag it where you want it">Add a guide across</button>
               <button id="guidev" title="A line down the middle of the page: drag it where you want it">Add a guide down</button>
               <button id="guideclear" title="Take the guides off this page (not the ones on the master page)">Clear guides on this page</button>
               <button id="guideshow" title="Margins and guides are never printed, shown or not" role="menuitemcheckbox" aria-checked="true">Show margins and guides</button>
+              <button id="snapguides" title="What you drag or resize jumps to the guides, margins and page edges when it is near. Hold Alt to place it freely" role="menuitemcheckbox" aria-checked="true">Snap to guides</button>
+              <button id="snapobjects" title="What you drag or resize lines up with other objects when it is near. Hold Alt to place it freely" role="menuitemcheckbox" aria-checked="true">Snap to other objects</button>
             </div>
           </div>
         </div>
@@ -664,13 +689,17 @@
       </div>
       <div class="grp" role="group" aria-label="Preview">
         <div class="gb col">
-          <div class="r"><button id="mailprev" class="tog ib" title="Show the page as one person will get it" disabled><svg class="i"><use href="#i-eye"/></svg>Preview</button></div>
-          <div class="r"><button id="mailback" class="ib" title="The person before" aria-label="Previous person" disabled><svg class="i"><use href="#i-prev"/></svg></button><span id="mailwho" role="status"></span><button id="mailnext" class="ib" title="The next person" aria-label="Next person" disabled><svg class="i"><use href="#i-next"/></svg></button></div>
+          <div class="r"><button id="mailprev" class="tog ib" title="Show the page as one person will get it" disabled><svg class="i"><use href="#i-eye"/></svg>Preview</button>
+            <div class="menu"><button id="mailfind" class="ib" title="Find somebody (or something) on the list and show their page" aria-haspopup="true" aria-expanded="false" aria-controls="mailfindpop" disabled><svg class="i"><use href="#i-find"/></svg>Find person ▾</button>
+              <div class="pop" id="mailfindpop" hidden><label class="popfield wide">Any word on their row<input id="mailfindq" type="search" autocomplete="off" spellcheck="false" aria-label="Find on the list" aria-controls="mailfindlist"></label><div id="mailfindlist" role="group" aria-label="Found"></div></div>
+            </div>
+            <button id="mailskip" class="tog ib" aria-pressed="false" title="Make no copy for the person shown. Click again to put them back" disabled><svg class="i"><use href="#i-leave"/></svg>Leave out</button></div>
+          <div class="r"><button id="mailfirst" class="ib" title="The first person" aria-label="First person" disabled><svg class="i"><use href="#i-first"/></svg></button><button id="mailback" class="ib" title="The person before" aria-label="Previous person" disabled><svg class="i"><use href="#i-prev"/></svg></button><input id="mailno" type="text" inputmode="numeric" title="Type a number to go to that person" aria-label="Number of the person shown" disabled><span id="mailwho" role="status"></span><button id="mailnext" class="ib" title="The next person" aria-label="Next person" disabled><svg class="i"><use href="#i-next"/></svg></button><button id="mailend" class="ib" title="The last person" aria-label="Last person" disabled><svg class="i"><use href="#i-last"/></svg></button></div>
         </div>
         <div class="gl">Preview</div>
       </div>
       <div class="grp" role="group" aria-label="Finish">
-        <div class="gb"><div class="menu"><button id="mailgo" class="big" title="Make the finished copies, in a new window, ready to print or save as a PDF" aria-haspopup="true" aria-expanded="false" aria-controls="mailpop" disabled><svg class="i"><use href="#i-dup"/></svg><span>Make copies ▾</span></button>
+        <div class="gb"><div class="menu"><button id="mailgo" class="big" title="Finish and merge: make the finished copies, in a new window, ready to print or save as a PDF" aria-haspopup="true" aria-expanded="false" aria-controls="mailpop" disabled><svg class="i"><use href="#i-dup"/></svg><span>Make copies ▾</span></button>
           <div class="pop" id="mailpop" hidden>
             <button id="mailone" title="Certificates, letters: every person gets the whole publication">A copy for each person</button>
             <button id="mailfill" title="Badges, tickets, labels: when a page holds the same field in several places, each place gets the next person">Fill each page with people</button>
@@ -1446,9 +1475,9 @@
       <div class="howto">
         <div><h3>Add text</h3><p><b>Home</b> &gt; <b>Draw text box</b> (or <b>Insert</b> &gt; <b>Text box</b>), then click on the page (or drag to choose the size) and type.</p></div>
         <div><h3>Change text</h3><p>Double-click where you want to type. Or click the box once to select it, then click again in the text - or just start typing to add to the end. While typing, double-click a word to select it. <kbd>Esc</kbd> when done.</p></div>
-        <div><h3>Add a picture</h3><p>Drag a picture from File Explorer onto the page, paste one with <kbd>Ctrl+V</kbd> (a screenshot works too), or use <b>Insert</b> &gt; <b>Picture</b>.</p></div>
+        <div><h3>Add a picture</h3><p>Drag a picture from File Explorer onto the page, paste one with <kbd>Ctrl+V</kbd> (a screenshot works too), or use <b>Insert</b> &gt; <b>Picture</b>. To add several at once, hold <kbd>Ctrl</kbd> while you choose them.</p></div>
         <div><h3>Add a shape or a line</h3><p><b>Insert</b> &gt; <b>Shapes</b> (or Rectangle, Ellipse, Line), then click on the page or drag to draw it. Hold <kbd>Shift</kbd> for a square, a circle or a straight line.</p></div>
-        <div><h3>Add WordArt</h3><p><b>Insert</b> &gt; <b>WordArt</b>, type your words in the box that appears, then press <kbd>Esc</kbd>. Double-click WordArt to change its words. <b>Shape Format</b> &gt; <b>WordArt shape</b> bends it into an arch, a circle or a wave - make the box square for a round circle.</p></div>
+        <div><h3>Add WordArt</h3><p><b>Insert</b> &gt; <b>WordArt</b>, type your words in the box that appears, then press <kbd>Esc</kbd>. Double-click WordArt to change its words. <b>Shape Format</b> &gt; <b>WordArt shape</b> bends it into an arch, a circle or a wave - make the box square for a round circle. The menu shows ready-made looks to start from.</p></div>
         <div><h3>Change how OpenPub works</h3><p><b>File</b> &gt; <b>Options</b>: measure in inches or millimetres, choose what shows when OpenPub starts, the language of new text, the folder to save in, and more. Each change is kept straight away.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>
@@ -1504,16 +1533,18 @@
       <h2>Tables and calendars</h2>
       <div class="howto">
         <div><h3>Make a table look good</h3><p>Click in the table, then <b>Table</b> &gt; <b>Styles</b>: choose a colour, then a look. Undo takes it back.</p></div>
+        <div><h3>Cells from Excel</h3><p>Copy the cells in Excel, click on the page (not in a text box) and press <kbd>Ctrl+V</kbd>: they become a table you can change here.</p></div>
         <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing. For a line across a corner cell, use <b>Table</b> &gt; <b>Diagonal line</b> (in Borders): click it again for a line the other way.</p></div>
         <div><h3>Change a calendar to another month</h3><p>Click the calendar, then <b>Table</b> &gt; <b>Next month</b>, <b>Month before</b> or <b>Another month…</b>, or right-click it. It keeps its colours, fonts and size. Words typed in the days are taken out with the month; <b>Undo</b> brings them back. Calendars from Publisher files can be changed too.</p></div>
       </div>
       <h2>Pages, headers and page numbers</h2>
       <div class="howto">
-        <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page.</p></div>
+        <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page. For several blank pages at once: <b>Insert</b> &gt; the arrow by <b>Page</b>.</p></div>
+        <div><h3>A background for the page</h3><p><b>Page Design</b> &gt; <b>Background</b>: a pale colour, a blend, a texture or a picture of your own, faint enough to read over. <b>Apply to all pages</b> is in the same menu. A picture already on the page: right-click it and choose <b>Make it the page background</b>.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Start the page numbers again</h3><p>For a cover or contents page with its own numbers (i, ii, iii): go to the page where the numbers should change, <b>Insert</b> &gt; <b>Page number</b> &gt; <b>Start a new section on this page</b>. Then untick <b>Carry on from the page before</b> or choose another style. Right-clicking a page in the list on the left does it too.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page Design</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
-        <div><h3>Margins, columns and guides</h3><p><b>Page Design</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page Design</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>
+        <div><h3>Margins, columns and guides</h3><p><b>Page Design</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page Design</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed. The <b>Guides</b> menu has ready-made layouts, such as thirds or a heading over two columns, and turns the snapping on and off. Hold <kbd>Alt</kbd> while dragging to place something freely.</p></div>
       </div>
       <h2>Ready-made looks and parts</h2>
       <div class="howto">
@@ -1538,6 +1569,7 @@
       <div class="howto">
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p><b>Mailings</b> &gt; <b>Choose list</b>: open the Excel or CSV file, or paste the cells with their headings. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
         <div><h3>A different picture for each person or thing</h3><p>Put the pictures in one folder, and their file names in a column of the list. Then <b>Mailings</b> &gt; <b>Insert field</b>, choose the column under <b>A picture for each</b>, and show OpenPub the folder with <b>Pictures folder</b>.</p></div>
+        <div><h3>Addresses, and leaving somebody out</h3><p><b>Mailings</b> &gt; <b>Insert field</b> &gt; <b>Address, a line for each part</b> puts in the name and address together; a line somebody has nothing for is left out of their copy. <b>Find person</b> goes to somebody's page, and <b>Leave out</b> makes no copy for the person shown. For a letter, type <b>Dear</b> and then insert the name.</p></div>
         <div><h3>A catalogue or price list from a list</h3><p>Lay out one item at the top of the page with its fields and picture. Then <b>Mailings</b> &gt; <b>Make copies</b> &gt; <b>Repeat the block for each row</b>. As many as fit go on each page.</p></div>
       </div>
       <h2>Keyboard shortcuts</h2>
@@ -1661,7 +1693,7 @@
 <div id="listask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="listq" aria-describedby="listd">
     <h2 id="listq">The list</h2>
-    <p id="listd">Open the Excel file with the list, or copy its cells in Excel and paste them here. The first row must be headings (First name, Form...).</p>
+    <p id="listd">Open the Excel file with the list, or copy its cells in Excel and paste them here. The first row must be headings. If you type the list here, put a comma between the parts: First name, Form.</p>
     <textarea id="listtext" spellcheck="false" autocomplete="off" aria-label="The list: headings, then a person or a thing on each row"></textarea>
     <label id="sheetbox" hidden>Sheet <select id="listsheet" title="Which sheet of the workbook the list is on"></select></label>
     <p id="listsay" role="status"></p>

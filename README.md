@@ -305,6 +305,15 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     the real size and back). *Home*: paste text only, clear formatting, columns, first-line indent,
     exact letter spacing, and menus for order, alignment and turning. Cut, Copy and Paste on the
     ribbon work on the words while typing. Suites `hometest` and `viewtest`.
+  * **Insert, Page Design and Mailings filled out** (0.4.10), as in Publisher. *Insert*: several blank pages
+    at once, before or after this one; several pictures at once, WebP pictures too; a gallery of 16
+    WordArt looks; Greek and science symbols; cells copied from Excel pasted as a table (`tableOf` in
+    `web/paste.js`). *Page Design*: a Background menu (pale colours, blends, textures, a picture cut to
+    the page; `fillBackgrounds`), ready-made guides (`GUIDE_LAYOUTS`) and switches for snapping.
+    *Mailings*: find a person, leave one out, first and last, and the address put in all at once; a line
+    with nothing in it is left out of that person's copy (`emptyLine` in `web/render.js`). A page
+    background with a texture, or a picture cut to the page or seen through, needs file format 20.
+    Suites `inserttest`, `backtest` and `mail2test`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

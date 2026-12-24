@@ -55,7 +55,8 @@
     try {
       const q = [...pdfMax].filter(([, m]) => m > 0).map(([i, m]) => i + ':' + m).join(',');
       const list = q ? await (await fetch('split.json?q=' + q)).json() : [];
-      pdfSplit = new Set(Array.isArray(list) ? list : []);
+      // (one behind a page or filling a shape has no mask to go with it: it goes whole, 0.4.10)
+      pdfSplit = new Set((Array.isArray(list) ? list : []).filter((i) => !pdfMax.fills.has(i)));
       await Promise.all([...pdfSplit].map((i) => {
         const im = new Image();
         im.src = imageMask(i);
@@ -485,11 +486,12 @@
     droppedAt = null;
     const vr = view.getBoundingClientRect();
     const mid = vr.top + vr.height * 0.35;
-    let best = current, bd = Infinity;
+    const off = (s) => { const r = s.el.getBoundingClientRect(); return mid < r.top ? r.top - mid : mid > r.bottom ? mid - r.bottom : 0; };
+    // (of two pages side by side the current one stays current, 0.4.10: it was always the left one)
+    let best = current, bd = sheets[current] ? off(sheets[current]) : Infinity;
     for (const s of sheets) {
       if (!s) continue;
-      const r = s.el.getBoundingClientRect();
-      const d = mid < r.top ? r.top - mid : mid > r.bottom ? mid - r.bottom : 0;
+      const d = off(s);
       if (d < bd) { bd = d; best = s.index; }
     }
     if (best !== current) setCurrent(best, true);
@@ -883,6 +885,39 @@
     return setGuideList(current, masterMode, g);
   }
   /** Takes every guide off the current page (or off the master page, while it is open). */
+  // Guides ▾ > Ready-made guides (0.4.10): columns between the margins, a line under a heading
+  const GUIDE_LAYOUTS = [['two', 'Two columns', 2, 0], ['three', 'Three columns', 3, 0], ['thirds', 'Thirds', 0, 0], ['head2', 'Heading, two columns', 2, 1], ['head3', 'Heading, three columns', 3, 1], ['centre', 'Centre lines', 0, 0]];
+  function guideLayout(id, L, W, H) {
+    const g = { h: [], v: [] }, [, , n, head] = GUIDE_LAYOUTS.find((x) => x[0] === id) || ['', '', 0, 0], GAP = 0.5 * CM;
+    if (id === 'thirds') return { h: [H / 3, H * 2 / 3], v: [W / 3, W * 2 / 3] };
+    if (id === 'centre') return { h: [H / 2], v: [W / 2] };
+    const one = (W - L.left - L.right - GAP * (n - 1)) / n;
+    for (let i = 1; i < n; i++) { const x = L.left + i * one + (i - 1) * GAP; g.v.push(x, x + GAP); }
+    if (head) g.h.push(L.top + (H - L.top - L.bottom) * 0.18);
+    return g;
+  }
+  function applyGuideLayout(id) {
+    if (!doc || !GUIDE_LAYOUTS.some((x) => x[0] === id)) return;
+    commitEdit();
+    if (!guidesOn()) setGuidesShown(true);
+    const g = guideLayout(id, layoutOf(current), doc.width, doc.height);
+    for (const q of ['h', 'v']) g[q] = g[q].map((v) => Math.round(v * 100) / 100);
+    setGuideList(current, masterMode, g);
+  }
+  function fillGuideLayouts() {
+    const box = $('glayouts');
+    if (box.firstChild) return;
+    for (const [id, name] of GUIDE_LAYOUTS) {
+      const b = mk('button', ''), g = guideLayout(id, { left: 3, right: 3, top: 4, bottom: 4 }, 30, 40);
+      if (g.v.length > 2 || (g.v.length === 2 && id !== 'thirds')) { g.v = g.v.filter((_, i) => i % 2 === 0).map((x, i, l) => 3 + 24 * (i + 1) / (l.length + 1)); }
+      b.dataset.guides = id;
+      b.title = name + ": in place of the guides on this page now. They are never printed";
+      b.innerHTML = `<svg viewBox="0 0 30 40" aria-hidden="true"><rect x=".5" y=".5" width="29" height="39"/><path d="${g.v.map((x) => `M${x.toFixed(1)} 1v38`).join('')}${g.h.map((y) => `M1 ${y.toFixed(1)}h28`).join('')}"/></svg>`;
+      b.appendChild(mk('span', '', name));
+      b.addEventListener('click', () => { closeMenus(); applyGuideLayout(id); });
+      box.appendChild(b);
+    }
+  }
   function removeAllGuides() {
     const g = guidesOf(current, masterMode);
     if (!g.h.length && !g.v.length) return false;
@@ -2626,7 +2661,11 @@
       if (SYMBOL.test(st.font)) text = text.replace(/[-]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000));
       const last = runs[runs.length - 1];
       if (last && !last.object && !last.field && sameStyle(last, st)) last.text += text;
-      else runs.push(Object.assign({}, st, { text }));
+      else { // (words never are a field: one can come from the line before, when a line was emptied)
+        const run = Object.assign({}, st, { text });
+        delete run.field;
+        runs.push(run);
+      }
     };
     const walk = (n, style) => {
       for (const c of n.childNodes) {
@@ -2687,11 +2726,11 @@
         tail.text = tail.text.slice(0, -1);
         if (!tail.text && runs.length > 1) runs.pop();
       }
-      if (!runs.length) runs = [Object.assign({}, lastRun, { text: '' })];
+      if (!runs.length) runs = [Object.assign({}, lastRun, { text: '', field: undefined })]; // (not a second name or page number, 0.4.10)
       lastRun = runs[runs.length - 1];
       paras.push(Object.assign({}, lastStyle, { runs: runs.map(cleanRun) }));
     }
-    if (!paras.length) paras.push(Object.assign({}, lastStyle, { runs: [cleanRun(Object.assign({}, lastRun, { text: '' }))] }));
+    if (!paras.length) paras.push(Object.assign({}, lastStyle, { runs: [cleanRun(Object.assign({}, lastRun, { text: '', field: undefined }))] }));
     return paras;
   }
 
@@ -2762,8 +2801,12 @@
    * cursor in its text. Null if the text has nowhere to put it. */
   function caretInFlow(flow, x, y) {
     if (!document.caretRangeFromPoint) return null;
+    // (the handles of the box lie over small words in its corners: the words under them count, 0.4.10)
     const at = (cx, cy) => {
+      const over = [...document.querySelectorAll('.selbox .h')];
+      for (const h of over) h.style.pointerEvents = 'none';
       const r = document.caretRangeFromPoint(cx, cy);
+      for (const h of over) h.style.pointerEvents = '';
       return r && flow.contains(r.startContainer) ? r : null;
     };
     const hit = at(x, y);
@@ -2827,6 +2870,29 @@
   const typesOnClick = (page, shape) => !!sel && sel.page === page && single() === shape && !cropMode && !shape.wordart
     && (shape.kind === 'text' || (shape.kind === 'shape' && !!shape.text));
 
+  /** Gives the cursor an empty piece of text to stand in after a tab or a field that has no words
+   * straight after it; says which piece of text that is (null: there are words). */
+  function holdAfter(t) {
+    while (t.nextSibling && t.nextSibling.nodeType === 3 && !t.nextSibling.nodeValue) t.nextSibling.remove();
+    const nx = t.nextSibling;
+    if (nx && nx.nodeType === 1 && nx.classList.contains('op-hold')) return nx.firstChild;
+    if (nx && !(nx.nodeType === 1 && (nx.tagName === 'BR' || nx.classList.contains('op-tab') || nx.dataset.field || nx.querySelector('br')))) return null;
+    const hold = document.createElement('span');
+    hold.className = 'op-hold';
+    hold.style.cssText = t.style.cssText;
+    hold.style.width = '';
+    if (t.dataset.r) hold.dataset.r = JSON.stringify(Object.assign(JSON.parse(t.dataset.r), { field: undefined }));
+    hold.textContent = '\u200B';
+    t.after(hold);
+    return hold.firstChild;
+  }
+  /** The tab or field straight before the cursor, with only such an empty piece between them. */
+  function heldBefore() {
+    const s = window.getSelection(), n = s.anchorNode;
+    if (!s.isCollapsed || !n || n.nodeType !== 3 || /[^\u200b]/.test(n.nodeValue.slice(0, s.anchorOffset))) return null;
+    const hold = n.parentElement.closest('.op-hold'), t = hold && !n.previousSibling && hold.previousSibling;
+    return t && t.nodeType === 1 && (t.dataset.field || t.classList.contains('op-tab')) ? t : null;
+  }
   function startEdit(page, shape, flow, ev, restoreSel) {
     const owner = flow.opOwner;
     commitEdit();
@@ -2845,16 +2911,8 @@
     // a tab with no words after it (the end of a paragraph, another tab) leaves the cursor
     // nowhere to sit behind it - the browser puts it in front, and what is typed goes there.
     // It is given an empty piece of text of its own (in the tab's look) to type into.
-    for (const t of flow.querySelectorAll('.op-tab')) {
-      const nx = t.nextSibling;
-      if (nx && !(nx.nodeType === 1 && (nx.classList.contains('op-tab') || nx.querySelector('br')))) continue;
-      const hold = document.createElement('span');
-      hold.style.cssText = t.style.cssText;
-      hold.style.width = '';
-      if (t.dataset.r) hold.dataset.r = t.dataset.r;
-      hold.textContent = '\u200B';
-      t.after(hold);
-    }
+    // (0.4.10: a field the same. Enter straight after a name at the end of a line did nothing.)
+    for (const t of flow.querySelectorAll('.op-tab, [data-field]')) holdAfter(t);
     flow.contentEditable = 'true';
     flow.spellcheck = prefs.spelltype;
     const box = flow.closest('.op-text');
@@ -2871,6 +2929,9 @@
         s.addRange(r);
       }
     }
+    // (a line hidden in the preview, as this person has nothing for it, is there while typing: Backspace
+    // in the line after it would take it out unseen)
+    for (const p of paraDivs(flow)) if (p.style.display === 'none') p.style.display = '';
     // what reading the text back gives before anything is typed: the test for "was it changed?"
     editing.read = JSON.stringify(readFlow(flow, flow.opOwner.paras));
     editing.sel0 = caretNow();
@@ -2957,6 +3018,8 @@
     if (!s.rangeCount || !e.clipboardData) return;
     // (nothing selected: what was copied before stays, and Cut takes nothing away)
     if (s.isCollapsed) { e.stopPropagation(); return; }
+    const real = caretNow();
+    if (real && real.a.p === real.b.p && real.a.o === real.b.o) { e.stopPropagation(); e.preventDefault(); return; }
     e.preventDefault();
     e.clipboardData.setData('text/plain', plainOf(String(s)));
     // with its look: for OpenPub itself (this window or another) and, as HTML, for Word
@@ -3049,6 +3112,7 @@
     ['Other letters', 'ç ñ ß æ ø å œ Ç Ñ Æ Ø Å'],
     ['Punctuation', '‘ ’ “ ” – — … • · « » ¡ ¿'],
     ['Money and maths', '£ € $ ¢ ¥ ° ± × ÷ ≈ ≠ ≤ ≥ ½ ¼ ¾ ² ³ √ ∞ π µ'],
+    ['Greek and science', 'α β γ δ ε θ λ σ φ ω Δ Σ Ω ₀ ₁ ₂ ₃ ₄ ⁰ ⁴ ⁻ ⁺ ⇌ ∝ ∴ ∠ ∥ ⅓ ⅔'],
     ['Signs', '© ® ™ § ¶ † ✓ ✗ ★ ☆ ♥ ☺ ☹ ♪ ☀ ☂ ✈ ☎ ✉ ← → ↑ ↓ ↔'],
   ];
   let recentSymbols = [];
@@ -3114,6 +3178,40 @@
   }
   /** Puts a field (a page number, a date) where the cursor is, shown as `shown`; false when no
    * text is being typed. It is read back as a field when the typing is finished. */
+  // A field («First name», a page number, a date) is one unit: a click on one leaves the cursor
+  // on its nearer side, and a selection takes all of it or none, as in Word (0.4.10: the cursor
+  // could stand inside it, where nothing that was typed went in).
+  let pointerIsDown = false;
+  function keepOutOfFields() {
+    if (!editing || pointerIsDown) return;
+    const s = window.getSelection(), flow = editing.flow;
+    if (!s.rangeCount) return;
+    const around = (n) => { const e = n && (n.nodeType === 1 ? n : n.parentElement), f = e && e.closest('[data-field]'); return f && flow.contains(f) ? f : null; };
+    const from = around(s.anchorNode), to = around(s.focusNode);
+    if (!from && !to) {
+      // (the empty piece after a field or tab is one place for the cursor, not two)
+      const n = s.anchorNode;
+      if (s.isCollapsed && n && n.nodeType === 3 && !s.anchorOffset && n.nodeValue[0] === '\u200b' && flow.contains(n) && n.parentElement.closest('.op-hold')) s.collapse(n, 1);
+      return;
+    }
+    const side = (f, after) => {
+      const n = f.nextSibling;
+      if (after && n && n.nodeType === 1 && n.classList.contains('op-hold') && n.firstChild) return [n.firstChild, Math.min(1, n.firstChild.length || 0)];
+      return [f.parentNode, [...f.parentNode.childNodes].indexOf(f) + (after ? 1 : 0)];
+    };
+    if (s.isCollapsed) {
+      const r = document.createRange();
+      r.selectNodeContents(from);
+      r.setEnd(s.anchorNode, s.anchorOffset);
+      s.collapse(...side(from, String(r).length * 2 >= from.textContent.length));
+      return;
+    }
+    const r = s.getRangeAt(0), forward = r.startContainer === s.anchorNode && r.startOffset === s.anchorOffset;
+    s.setBaseAndExtent(...(from ? side(from, !forward) : [s.anchorNode, s.anchorOffset]), ...(to ? side(to, forward) : [s.focusNode, s.focusOffset]));
+  }
+  document.addEventListener('selectionchange', keepOutOfFields);
+  document.addEventListener('pointerdown', () => { pointerIsDown = true; }, true);
+  for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, () => { pointerIsDown = false; setTimeout(keepOutOfFields, 0); }, true);
   function insertField(field, shown) {
     if (!editing) return false;
     const flow = editing.flow;
@@ -3133,7 +3231,8 @@
     span.contentEditable = 'false';
     span.textContent = shown;
     r.insertNode(span);
-    r.setStartAfter(span);
+    const hold = holdAfter(span);
+    if (hold) r.setStart(hold, hold.nodeValue.length); else r.setStartAfter(span);
     r.collapse(true);
     s.removeAllRanges();
     s.addRange(r);
@@ -3221,6 +3320,11 @@
     if (pasteChip.plain != null && !['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
       if (ctrl && e.altKey && !altGr && key === 'v') { e.preventDefault(); keepTextOnly(); return; }
       hidePasteChip();
+    }
+    if (e.key === 'ArrowLeft' && !e.altKey) {
+      // (past that empty piece first, so that one press takes or passes the field)
+      const s = window.getSelection(), n = s.focusNode;
+      if (n && n.nodeType === 3 && s.focusOffset && n.parentElement.closest('.op-hold') && !plainOf(n.nodeValue.slice(0, s.focusOffset))) { if (e.shiftKey) s.extend(n, 0); else if (s.isCollapsed) s.collapse(n, 0); }
     }
     if (e.key === 'Tab' && !e.altKey) {
       // Tab types a tab, as in Word, instead of leaving the text (Esc leaves it). In a table it
@@ -3390,7 +3494,11 @@
     const got = html ? OpenPubPaste.fromHtml(html, { fonts: systemFonts || [] }) : null;
     if (!got) return null;
     const styled = got.paras.some((p) => p.align || p.list || p.runs.some((r) => Object.keys(r.look).length));
-    const build = (baseRun, basePara) => got.paras.map((p) => {
+    return { build: (baseRun, basePara) => pastedParas(got.paras, baseRun, basePara), plain: got.plain, styled };
+  }
+  /** What web/paste.js read, as OpenPub's own paragraphs. */
+  function pastedParas(list, baseRun, basePara) {
+    return list.map((p) => {
       const st = Object.assign({}, DEFAULT_PARA, styleOf(basePara || {}));
       if (p.align) st.align = p.align;
       if (p.list) {
@@ -3404,7 +3512,6 @@
       const runs = p.runs.map((r) => safeRun(Object.assign({}, base, r.look, { text: r.text }))).filter(Boolean);
       return Object.assign(st, { runs: runs.length ? runs : [safeRun(Object.assign({}, base, { text: '' }))] });
     });
-    return { build, plain: got.plain, styled };
   }
   /** The run at (or just before) a place in a text body: its look is what typing there would get. */
   function runAt(owner, pos) {
@@ -3719,6 +3826,14 @@
     ed.kind = kind;
     ed.moved = false;
     ed.gap = kind === 'type' && !word;
+    // (one Backspace takes the tab or field, not the empty piece of text behind it)
+    const held = t === 'deleteContentBackward' && heldBefore();
+    if (held) {
+      e.preventDefault();
+      const s = window.getSelection();
+      s.setBaseAndExtent(held.parentNode, [...held.parentNode.childNodes].indexOf(held), s.anchorNode, s.anchorOffset);
+      document.execCommand('delete');
+    }
   }
   /** Whether the cursor is at the very end of words with small text above them. */
   function pastGuide() {
@@ -4401,7 +4516,7 @@
     delete run.link; // (a link ends where its words end)
     const span = OpenPub.runSpan(run, div && div.dataset.p ? JSON.parse(div.dataset.p) : DEFAULT_PARA);
     const plain = at && !at.classList.contains('op-tab') && !at.dataset.field && at.childNodes.length === 1 && at.firstChild.nodeType === 3 && at.contains(s.anchorNode);
-    if (plain && !plainOf(at.textContent)) at.replaceWith(span);
+    if (plain && !plainOf(at.textContent)) { if (at.classList.contains('op-hold')) span.classList.add('op-hold'); at.replaceWith(span); }
     else if (plain) {
       const cut = s.anchorNode === at ? (s.anchorOffset ? at.textContent.length : 0) : s.anchorOffset, rest = at.textContent.slice(cut);
       if (rest) {
@@ -4428,7 +4543,10 @@
     const n = editing && editing.next;
     if (!n || (n.isConnected && n.contains(window.getSelection().anchorNode))) return;
     editing.next = null;
-    if (n.isConnected && !plainOf(n.textContent)) n.remove();
+    if (!n.isConnected || plainOf(n.textContent)) return;
+    const t = n.previousSibling;
+    n.remove();
+    if (t && t.nodeType === 1 && (t.dataset.field || t.classList.contains('op-tab'))) holdAfter(t);
   }
   // A list or a box on the ribbon takes the keyboard, and that ends the typing. `typingAway` is the
   // selection it had then; once the choice is made the typing goes on there, as in Publisher.
@@ -4519,7 +4637,9 @@
   // picture from a column, out of a folder the user picks (app/src/merge.rs); and a block can be
   // repeated down the page for each row, as Publisher's catalogue merge does.
   // `pics`: what the list calls a picture -> [number, width, height], or why there is none.
-  const mail = { list: null, text: '', at: null, pics: null, folder: '', asking: null };
+  // `skip`: the rows left out of the copies (0.4.10).
+  const mail = { list: null, text: '', at: null, pics: null, folder: '', asking: null, skip: new Set() };
+  const mailRows = () => (mail.list ? mail.list.rows.filter((r) => !mail.skip.has(r)) : []);
   /** The columns the publication uses: for words, and for pictures. */
   function mergeNames() {
     const words = new Set(), pics = new Set();
@@ -4588,18 +4708,48 @@
     $('listtext').value = await mail.book.read(+$('listsheet').value);
     sayList();
   }
+  /** The same list again, with a change or two: whoever was left out still is, as long as what both
+   * lists have about them is the same and fits nobody else. Says how many of them weren't found. */
+  function keepSkipped(l) {
+    const was = [...mail.skip], key = (f) => f.trim().toLowerCase(), now = l.fields.map(key);
+    mail.skip = new Set();
+    if (!was.length) return 0;
+    const both = (mail.list ? mail.list.fields : []).map((f, i) => [i, now.indexOf(key(f))]).filter(([, j]) => j >= 0);
+    if (!both.length) return was.length;
+    // (what they share has to say who somebody is: a class or a town fits anybody)
+    const who = /^((first|last|given|family|full|middle) ?names?|forenames?|surname|name|enw( llawn| cyntaf)?|cyfenw|pupil|student|child|disgybl|(pupil|student|child|parent|carer)('?s)? name|e-?mail( address)?|upn)$/;
+    const named = both.filter(([i]) => who.test(key(mail.list.fields[i])));
+    if (!named.length && mail.list.fields.some((f) => who.test(key(f)))) return was.length;
+    const said = (r, k) => JSON.stringify(both.map((b) => String(r[b[k]] == null ? '' : r[b[k]]).trim()));
+    const group = (rows, k) => { const m = new Map(); for (const r of rows) { const s = said(r, k); if (m.has(s)) m.get(s).push(r); else m.set(s, [r]); } return m; };
+    const same = (g) => g.every((r) => JSON.stringify(r) === JSON.stringify(g[0]));
+    const before = group(mail.list.rows, 0), after = group(l.rows, 1);
+    for (const [s, g] of group(was, 0)) {
+      const found = after.get(s) || [], all = before.get(s) || g;
+      if (named.length && !named.some(([i]) => String(g[0][i] == null ? '' : g[0][i]).trim())) continue;
+      // (words that fit two different people don't say which of them it was, unless both were left out.
+      // Of rows that are the same throughout, as many as were left out)
+      if ((g.length === all.length && found.length <= g.length) || (same(all) && same(found))) for (const r of found.slice(0, g.length)) mail.skip.add(r);
+    }
+    return was.length - mail.skip.size;
+  }
   function answerList(use) {
     if (use) {
       const l = sayList();
       if (!l.rows) { $('listtext').focus(); return; }
+      const notes = [], lost = keepSkipped(l);
+      if (lost) notes.push(`${lost === 1 ? 'One of those left out before is' : lost + ' of those left out before are'} not on this list as they were. Check that nobody gets a copy who shouldn't.`);
       mail.list = l;
       mail.text = $('listtext').value;
       mail.pics = null;
+      mail.lost = '';
       showPerson(mail.at == null ? null : 0);
       if (mergeNames().pics.size) {
-        if (mail.folder) askPictures(true);
-        else showNotes(['The pictures are named in the list. Now choose Pictures folder, to say where they are.'], 9000);
+        // (what the program says about the pictures comes later, and would take the place of the warning)
+        if (mail.folder) { askPictures(true); if (mail.asking) mail.lost = notes[0] || ''; }
+        else notes.push('The pictures are named in the list. Now choose Pictures folder, to say where they are.');
       }
+      if (notes.length) showNotes(notes, 9000);
     }
     $('listask').hidden = true;
     mail.book = null;
@@ -4628,13 +4778,92 @@
   }
   function syncMail() {
     const l = mail.list, n = l ? l.rows.length : 0;
-    $('mailcount').textContent = l ? `${n} ${n === 1 ? 'row' : 'rows'}` : 'No list yet';
-    for (const id of ['fieldbtn', 'mailprev', 'mailgo', 'mailfolder']) $(id).disabled = !l || busy;
+    const out = l ? n - mailRows().length : 0, off = mail.at != null && mail.skip.has(l.rows[mail.at]);
+    $('mailcount').textContent = l ? `${n} ${n === 1 ? 'row' : 'rows'}${out ? `, ${out} left out` : ''}` : 'No list yet';
+    for (const id of ['fieldbtn', 'mailprev', 'mailgo', 'mailfolder', 'mailfind', 'mailno']) $(id).disabled = !l || busy;
     $('mailprev').classList.toggle('on', mail.at != null);
     $('mailprev').setAttribute('aria-pressed', String(mail.at != null));
     $('mailback').disabled = mail.at == null || mail.at < 1;
     $('mailnext').disabled = mail.at == null || mail.at >= n - 1;
-    $('mailwho').textContent = mail.at == null ? '' : `${mail.at + 1} of ${n}`;
+    $('mailfirst').disabled = !l || busy || mail.at === 0;
+    $('mailend').disabled = !l || busy || mail.at === n - 1;
+    $('mailskip').disabled = mail.at == null || busy;
+    $('mailskip').classList.toggle('on', off);
+    $('mailskip').setAttribute('aria-pressed', String(off));
+    if (document.activeElement !== $('mailno')) $('mailno').value = mail.at == null ? '' : String(mail.at + 1);
+    $('mailwho').textContent = l ? `of ${n}` : '';
+  }
+  /** Goes to the person whose number was typed. */
+  function goPerson(v) {
+    const n = parseInt(v, 10);
+    if (mail.list && n >= 1) showPerson(Math.min(mail.list.rows.length, n) - 1);
+    $('mailno').value = mail.at == null ? '' : String(mail.at + 1);
+  }
+  function leaveOut() {
+    if (!mail.list || mail.at == null) return;
+    const row = mail.list.rows[mail.at];
+    if (!mail.skip.delete(row)) mail.skip.add(row);
+    syncMail();
+  }
+  /** Find person ▾: the rows with these words in any of their cells, 30 at most. */
+  function fillFound() {
+    const box = $('mailfindlist'), plain = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), want = plain($('mailfindq').value).split(/\s+/).filter(Boolean);
+    box.textContent = '';
+    let n = 0;
+    (mail.list ? mail.list.rows : []).forEach((row, at) => {
+      const all = plain(row.join(' '));
+      if (!want.every((w) => all.includes(w)) || ++n > 30) return;
+      const b = mk('button', '', row.filter(Boolean).slice(0, 4).join(', ') + (mail.skip.has(row) ? ' (left out)' : ''));
+      b.title = 'Show the page for row ' + (at + 1);
+      b.dataset.row = at;
+      b.addEventListener('click', () => { closeMenus(); showPerson(at); });
+      box.appendChild(b);
+    });
+    if (!n) box.appendChild(mk('p', '', 'Nobody on the list has those words.'));
+    else if (n > 30) box.appendChild(mk('p', '', `...and ${n - 30} more: type more of the name.`));
+  }
+  /** The columns that make up an address, a list for each line of it; null when the list has none. */
+  const ADDRESS = [[/^(title|teitl)$/, 0, 0], [/^(first ?names?|forenames?|given ?names?|enw cyntaf)$/, 0, 1], [/^(surname|last ?name|family ?name|cyfenw)$/, 0, 2], [/^((full )?name|enw( llawn)?)$/, 0, 3], [/^(parent'?s?|parents'|carer'?s?) name$/, 0, 4],
+    [/^(company|organi[sz]ation|cwmni|sefydliad)$/, 1], [/^(house|building) ?name$|^enw'?r? t[yŷ]$/, 2], [/^(house|building) ?(no\.?|number)$|^rhif( y)? t[yŷ]$/, 3, 0], [/^(home |postal )?address( line)? ?1?$|^(street|stryd|cyfeiriad( ?1)?)$/, 3, 1],
+    ...[2, 3, 4, 5].map((n) => [new RegExp(`^(address( line)?|cyfeiriad) ?${n}$`), n + 2]),
+    [/^(village|pentref)$/, 8], [/^(town|city|town or city|town\/city|tref|dinas)$/, 9], [/^(county|sir)$/, 10], [/^(post ?code|postal code|zip( code)?|cod post)$/, 11], [/^(country|gwlad)$/, 12]];
+  function addressLines() {
+    const lines = [];
+    for (const f of mail.list ? mail.list.fields : []) { const k = ADDRESS.find(([re]) => re.test(f.trim().toLowerCase())); if (k) (lines[k[1]] = lines[k[1]] || []).push([k[2] || 0, f]); }
+    for (const l of lines) if (l) l.sort((a, b) => a[0] - b[0]);
+    // (one name: title, first name, surname; else a whole name; else a parent's)
+    if (lines[0]) {
+      const kinds = lines[0].filter(([k], i, all) => all.findIndex((x) => x[0] === k) === i), has = (k) => kinds.some((x) => x[0] === k);
+      // ("Name" beside a surname is the first name; "Full name" has the surname in it)
+      const whole = kinds.find(([k]) => k === 3), last = kinds.find(([k]) => k === 2);
+      let given = !!whole && !!last && /^(name|enw)$/.test(whole[1].trim().toLowerCase());
+      if (given) {
+        // (a list can have the whole name in "Name" and the surname once more, to sort by)
+        const [n, s] = [whole, last].map((x) => mail.list.fields.indexOf(x[1])), parts = (t) => String(t || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+        const rows = mail.list.rows.filter((r) => parts(r[n]).length && parts(r[s]).length);
+        if (rows.filter((r) => { const w = parts(r[n]); return w.length > 1 && parts(r[s]).every((x) => w.includes(x)); }).length * 2 > rows.length) given = false;
+      }
+      const pick = has(2) && !has(1) && given ? [0, 3, 2] : (has(1) && has(2)) || ((has(1) || has(2)) && !has(3)) ? [0, 1, 2] : has(3) ? [0, 3] : [4];
+      lines[0] = kinds.filter(([k]) => pick.includes(k)).sort((x, y) => pick.indexOf(x[0]) - pick.indexOf(y[0]));
+      if (!lines[0].length) delete lines[0];
+    }
+    if (!(lines.filter((_, i) => i > 0).length > 1 || (lines[0] && lines[3]))) return null;
+    return lines.filter(Boolean).map((l) => l.map((x) => x[1]));
+  }
+  function insertAddress() {
+    const lines = addressLines();
+    if (!doc || !lines) return false;
+    const build = (run, para) => {
+      const base = Object.assign(newRun(), run);
+      for (const k of ['object', 'field', 'link', 'guide', 'inline']) delete base[k];
+      return lines.map((cols) => Object.assign({}, DEFAULT_PARA, styleOf(para || {}), {
+        runs: cols.flatMap((f, j) => [...(j ? [Object.assign({}, base, { text: ' ' })] : []), Object.assign({}, base, { text: '#', field: 'merge:' + f })]),
+      }));
+    };
+    let ok = false;
+    putInText(() => { ok = pasteFormatted({ build }, null); });
+    if (!ok) showNotes(['An address needs a text box of its own: not one that is linked to another, and not on the master page.'], 7000);
+    return ok;
   }
   function fillFields() {
     for (const [id, say, go] of [['fieldlist', (f) => `Each copy gets its own "${f}" here`, insertMergeField], ['fieldpics', (f) => `Each copy gets the picture whose name is in "${f}": in the picture frame that is selected, or a new one`, insertMergePicture]]) {
@@ -4648,6 +4877,14 @@
         b.addEventListener('click', () => { closeMenus(); go(f); });
         box.appendChild(b);
       }
+    }
+    if (addressLines()) {
+      const b = mk('button', 'sep', 'Address, a line for each part');
+      b.id = 'fieldaddr';
+      b.title = 'The name and address, each part on a line of its own. A line that somebody has nothing for is left out of their copy';
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => { closeMenus(); insertAddress(); });
+      $('fieldlist').appendChild(b);
     }
   }
   // ---- pictures from the list
@@ -4712,7 +4949,10 @@
     else if (not.length) notes.push(`${n - not.length} of ${n} pictures found in "${mail.folder}". Not there: ${some(not)}.`);
     else if (!bad.length) notes.push(`${n === 1 ? 'The picture was' : `All ${n} pictures were`} found. Choose Preview to see ${n === 1 ? 'it' : 'them'}.`);
     if (bad.length) notes.push(...[...new Set(bad)].slice(0, 3));
-    showNotes(notes, not.length || bad.length ? 12000 : 6000);
+    const lost = mail.lost;
+    mail.lost = '';
+    if (lost) notes.unshift(lost);
+    showNotes(notes, lost || not.length || bad.length ? 12000 : 6000);
   }
   const insertMergeField = (name) => !!doc && OpenPubMerge.FIELD.test('merge:' + name) && putInText(() => insertField('merge:' + name, OpenPub.fieldText({ field: 'merge:' + name })));
   /** The most places one field has on a page: how many people a page can hold. */
@@ -4741,10 +4981,11 @@
     const fits = (room, size) => Math.max(1, Math.floor((room + gap + 1) / Math.max(1, size + gap)));
     return { list, dx: w + gap, dy: h + gap, across: fits(right - b.x0, w), down: fits(bottom - b.y0, h) };
   }
+  const inTree = (list) => list.flatMap((s) => [s, ...inTree(s.children || [])]);
   /** The pages of the finished copies: the whole publication for each person, or (`fill`) each
    * page over and over, every place on it taking the next person. */
   function mergedPages(how) {
-    const { rows } = mail.list, out = [], fill = how === true;
+    const rows = mailRows(), out = [], fill = how === true;
     const ids = new Map(), firstOf = new Map(), made = [];
     const live = OpenPub.storyChains(doc);
     // copies of objects of page pi, with the words and pictures of the list in their places
@@ -4752,10 +4993,21 @@
     const filled = (pi, list, person) => {
       const src = doc.pages[pi], shapes = clone(list), hit = new Set();
       for (const s of shapes) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
+      // (lines of nothing but words from the list: gone from a copy that has none of them)
+      const lines = [], there = (name) => (mergeColumn(name) >= 0 ? '' : undefined);
+      for (const s of inTree(shapes)) for (const o of owners(s)) for (const p of o.paras) if (OpenPub.emptyLine(p, there)) lines.push([o, p, p.runs.filter((r) => OpenPubMerge.nameOf(r.field) != null)]);
       OpenPubMerge.eachField(shapes, owners, (r, name, nth) => {
         r.text = mergeValue(rows[person(nth)], name);
         delete r.field;
       });
+      for (const [o, p, from] of lines) {
+        if (!from.every((r) => !String(r.text).trim())) continue;
+        const at = o.paras.indexOf(p), next = o.paras[at + 1], b = p.bullet;
+        // (a box or cell keeps one line, with nothing on it)
+        if (o.paras.length === 1) { for (const r of p.runs) r.text = ''; delete p.bullet; continue; }
+        if (b && b.start != null && next && next.bullet && next.bullet.number === b.number && next.bullet.start == null) next.bullet.start = b.start;
+        o.paras.splice(at, 1);
+      }
       OpenPubMerge.eachPicture(shapes, (s, name, nth) => {
         const row = rows[person(nth)];
         // (a picture that wasn't found leaves an empty frame to put one in; a place left over, nothing)
@@ -4835,14 +5087,16 @@
     const places = mergePlaces();
     if (mergeNames().pics.size && !mail.pics) { showNotes(['Some pictures come from the list. Choose Pictures folder first, to say where they are.'], 8000); return; }
     if (!places) { showNotes(['There is no field on the page yet. Click in some text, then choose Insert field.'], 7000); return; }
-    const total = fill === 'catalogue' ? 0 : fill ? doc.pages.reduce((n, p) => { const k = placesOn(p.shapes); return n + (k ? Math.ceil(mail.list.rows.length / k) : 1); }, 0) : doc.pages.length * mail.list.rows.length;
+    const people = mailRows().length, left = mail.list.rows.length - people;
+    if (!people) { showNotes(['Everybody on the list is left out. Choose Preview, then Leave out, to put somebody back.'], 8000); return; }
+    const total = fill === 'catalogue' ? 0 : fill ? doc.pages.reduce((n, p) => { const k = placesOn(p.shapes); return n + (k ? Math.ceil(people / k) : 1); }, 0) : doc.pages.length * people;
     if (total > 1000) { showNotes([`That would make ${total} pages: 1000 at most in one go. Use a shorter list.`], 8000); return; }
     if (masterMode) setMasterMode(false);
     const pages = mergedPages(fill);
     if (sel) showSel();
     send({ cmd: 'merged', doc: JSON.stringify(Object.assign({}, doc, { pages })) });
     const b = sheetsPlan('a4'), many = b.cols * b.rows; // small pages: badges, tickets
-    showNotes([`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} made. They open in a new window, ready to print or save.`]
+    showNotes([`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} made. They open in a new window, ready to print or save.${left ? ` ${left} ${left === 1 ? 'row was' : 'rows were'} left out.` : ''}`]
       .concat(pages.length > 1 && many > 1 ? [`To save paper, use File > Print > Print several to a sheet there: ${many} of these fit on a sheet of A4.`] : []), many > 1 ? 12000 : 7000);
   }
 
@@ -5464,11 +5718,63 @@
     }
   }
 
-  function addWordArt() {
+  // The looks of Insert > WordArt (0.4.10): name, shape, height, font, and the rest made from the
+  // dark, middle and pale colour chosen. The first is what the button used to make.
+  const blendOf = (a, b, angle) => ({ color: a, color2: b, angle, blend: 'soft' });
+  const deep = (i, depth) => ({ dx: 0, dy: 0, view: Object.assign(clone(SOLIDS[i].view), { depth, light_face: false }) });
+  const WA_LOOKS = [
+    ['Plain', 136, 70, 'Arial Black', () => ({ fill: { color: '#0f6e5f' } })],
+    ['Two colours', 136, 70, 'Arial Black', (C) => ({ fill: blendOf(C.m, C.d, 180) })],
+    ['Outline', 136, 70, 'Arial Black', (C) => ({ fill: { color: '#ffffff' }, line: { color: C.d, width: 1.5 } })],
+    ['Pale, outlined', 136, 70, 'Impact', (C) => ({ fill: { color: C.p }, line: { color: C.m, width: 1.5 } })],
+    ['Shadow', 136, 70, 'Arial Black', (C) => ({ fill: { color: C.m }, shadow: { color: '#808080', opacity: 0.6, dx: 3, dy: 3 } })],
+    ['Bright shadow', 136, 70, 'Impact', (C) => ({ fill: { color: C.d }, shadow: { color: C.m, opacity: 1, dx: 2.5, dy: 2.5 } })],
+    ['Arch', 144, 120, 'Arial Black', (C) => ({ fill: { color: C.d } })],
+    ['Bent arch', 148, 130, 'Impact', (C) => ({ fill: blendOf(C.m, C.d, 180), line: { color: C.d, width: 0.75 } })],
+    ['Wave', 156, 90, 'Impact', (C) => ({ fill: blendOf(C.d, C.m, 90) })],
+    ['Slant', 172, 100, 'Arial Black', (C) => ({ fill: { color: C.m }, line: { color: C.d, width: 1 } })],
+    ['Inflated', 160, 90, 'Impact', (C) => ({ fill: blendOf(C.m, C.d, 180), line: { color: C.d, width: 1 } })],
+    ['Fading away', 168, 90, 'Arial Black', (C) => ({ fill: blendOf(C.d, C.m, 90) })],
+    ['Deep letters', 136, 70, 'Arial Black', (C) => ({ fill: { color: C.m }, extrude: deep(0, 24) })],
+    ['Turned block', 136, 80, 'Impact', (C) => ({ fill: { color: C.m }, extrude: deep(5, 30) })],
+    ['Rainbow', 136, 70, 'Arial Black', () => ({ fill: { color: '#d62839', color2: '#6a3fb5', angle: 90, stops: [['#d62839', 0], ['#f28c1b', 0.2], ['#e0b400', 0.4], ['#3f9d3a', 0.6], ['#1f78c8', 0.8], ['#6a3fb5', 1]] } })],
+    ['Handwritten', 136, 80, 'Segoe Print', (C) => ({ fill: { color: C.d }, bold: true })],
+  ];
+  /** One of the looks as a shape: 'Your text', or the words given. */
+  function wordArtOf(i, look, words) {
+    const [, type, h, font, make] = WA_LOOKS[i], C = look.palette || OpenPubParts.COLORS[look.color] || OpenPubParts.COLORS[0], m = make(C);
+    const s = { kind: 'shape', shape_type: type, x: 0, y: 0, w: 320, h, fill: Object.assign({ opacity: 1 }, m.fill), wordart: { text: words || 'Your text', font, size: 36, stretch: true } };
+    for (const key of ['line', 'shadow']) if (m[key]) s[key] = m[key];
+    if (m.bold) s.wordart.bold = true;
+    if (m.extrude) s.wordart.extrude = m.extrude;
+    if (i) dressPart([s], look);
+    return s;
+  }
+  function fillWordArt() {
+    const pop = $('wapop'), look = partLook();
+    pop.textContent = '';
+    pop.appendChild(colourRow(pop, look, fillWordArt));
+    const grid = mk('div', 'partcells');
+    pop.appendChild(grid);
+    WA_LOOKS.forEach(([name], i) => {
+      const b = mk('button', 'part'), pic = mk('span', 'partpic');
+      b.dataset.wa = i;
+      b.title = 'WordArt: ' + name;
+      b.append(pic, mk('span', '', name));
+      b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); addWordArt(i); });
+      grid.appendChild(b);
+      // (room round it for what stands out of its box: the letters of an arch, depth, a shadow)
+      const s = wordArtOf(i, look, 'Abc'), up = [144, 148].includes(s.shape_type) ? 46 : 8, out = s.shape_type === 144 ? 30 : 12;
+      s.w = s.h * 1.9;
+      drawPart(pic, [{ kind: 'shape', shape_type: 1, x: -out, y: -up, w: s.w + 2 * out, h: s.h + up + 10 }, s], false);
+    });
+  }
+  function addWordArt(i) {
     if (!doc) return;
-    const w = Math.min(320, doc.width * 0.6), h = 70;
-    const p = visibleSpot(w, h);
-    addShape({ kind: 'shape', shape_type: 136, x: p.x, y: p.y, w, h, fill: { color: '#0f6e5f', opacity: 1 }, wordart: { text: 'Your text', font: 'Arial Black', size: 36, stretch: true } }, false);
+    const s = wordArtOf(Number.isInteger(i) && WA_LOOKS[i] ? i : 0, partLook()), f = Math.min(1, doc.width * 0.6 / s.w);
+    if (f < 1) { s.w *= f; if (s.h > 70) s.h *= f; }
+    Object.assign(s, visibleSpot(s.w, s.h));
+    addShape(s, false);
     showTab('shape');
     syncToolbar();
     editWordArt(current, sel.shape);
@@ -5918,18 +6224,23 @@
       s.fill = Object.assign({ opacity: s.fill && s.fill.opacity > 0 ? s.fill.opacity : 1 }, fn(s.w, s.h));
     });
   }
+  /** The number of a texture's picture in this publication (put in when it is first used). */
+  async function textureNumber(id) {
+    const t = OpenPubLooks.texture(id), d = doc;
+    if (!t || !doc) return null;
+    if (!textureImages.has(id)) {
+      const got = await addImages([t.url.slice(t.url.indexOf(',') + 1)]);
+      if (!got || !Number.isInteger(got[0])) { showNotes(["The texture couldn't be made."]); return null; }
+      if (doc !== d) return null;
+      textureImages.set(id, got[0]);
+    }
+    return textureImages.get(id);
+  }
   async function setTexture(id, cells) {
     const t = OpenPubLooks.texture(id);
     if (!t || !sel || !doc) return false;
-    const was = sel, d = doc;
-    if (!textureImages.has(id)) {
-      const got = await addImages([t.url.slice(t.url.indexOf(',') + 1)]);
-      if (!got || !Number.isInteger(got[0])) { showNotes(["The texture couldn't be made."]); return false; }
-      if (doc !== d) return false;
-      textureImages.set(id, got[0]);
-      if (sel !== was) return false; // (something else was selected meanwhile)
-    }
-    const image = textureImages.get(id);
+    const was = sel, image = await textureNumber(id);
+    if (image == null || sel !== was) return false; // (something else was selected meanwhile)
     fillWith(() => ({ color: t.color, image, tile: OpenPubLooks.TILE.slice() }), cells);
     return true;
   }
@@ -5950,13 +6261,12 @@
   }
 
   // ---- table styles (0.4.5; looks.js) ---------------------------------------------------------------
-  function fillTableStyles() {
-    const pop = $('tspop'), P = OpenPubParts, L = OpenPubLooks, look = partLook(), mine = schemePart();
-    pop.textContent = '';
-    const colors = mk('div', 'partcolors');
+  /** The colours at the top of a gallery: what is made from it takes the one chosen. */
+  function colourRow(pop, look, again) {
+    const mine = schemePart(), colors = mk('div', 'partcolors');
     colors.setAttribute('role', 'radiogroup');
     colors.setAttribute('aria-label', 'Colour');
-    [...(mine ? [['scheme', mine]] : []), ...P.COLORS.entries()].forEach(([i, c]) => {
+    [...(mine ? [['scheme', mine]] : []), ...OpenPubParts.COLORS.entries()].forEach(([i, c]) => {
       const b = mk('button', '');
       b.title = c.name;
       b.dataset.color = i;
@@ -5964,10 +6274,15 @@
       b.setAttribute('aria-label', c.name);
       b.setAttribute('aria-checked', String(i === look.color));
       b.style.background = `linear-gradient(135deg, ${c.d} 50%, ${c.m} 50%)`;
-      b.addEventListener('click', (e) => { e.stopPropagation(); partOpts.color = i; fillTableStyles(); const f = pop.querySelector(`[data-color="${i}"]`); if (f) f.focus(); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); partOpts.color = i; again(); const f = pop.querySelector(`[data-color="${i}"]`); if (f) f.focus(); });
       colors.appendChild(b);
     });
-    pop.appendChild(colors);
+    return colors;
+  }
+  function fillTableStyles() {
+    const pop = $('tspop'), P = OpenPubParts, L = OpenPubLooks, look = partLook();
+    pop.textContent = '';
+    pop.appendChild(colourRow(pop, look, fillTableStyles));
     const C = look.palette || P.COLORS[look.color] || P.COLORS[0], grid = mk('div', 'partcells');
     for (const s of L.STYLES) {
       const b = mk('button', 'part'), pic = mk('span', 'partpic');
@@ -6105,8 +6420,16 @@
     if (!doc || !(w >= 28 && h >= 28) || (Math.abs(w - doc.width) < 0.01 && Math.abs(h - doc.height) < 0.01)) { syncPageUi(); return; }
     commitEdit();
     pushUndo(); // the size is part of the whole-publication step
+    const cut = doc.pages.map((p) => p.background_fill).filter((f) => f && f.image != null && !f.tile && Array.isArray(f.crop) && f.crop.length === 4)
+      .map((f) => { const [l, t, r, b] = f.crop; return [f, (doc.width / Math.max(0.001, 1 - l - r)) / (doc.height / Math.max(0.001, 1 - t - b)), Math.abs(l - r) < 0.001 && Math.abs(t - b) < 0.001]; });
     doc.width = w;
     doc.height = h;
+    // (a picture behind the page is cut to the new shape, not squashed into it, 0.4.10)
+    // (always from the part the user had left of it: cut from the last cut, it would get smaller each time)
+    for (const [f, ratio, middle] of cut) {
+      if (!middle && !f.own) f.own = f.crop.slice();
+      Object.assign(f, pageCrop(ratio, 1, f.own || null));
+    }
     const page = current;
     buildThumbs();
     relayout(false);
@@ -6127,13 +6450,140 @@
     const bg = doc.pages[current] && doc.pages[current].background;
     $('pgbg').value = isHex(bg) ? bg : '#ffffff';
   }
-  function setPageBackground(color, all, fill) {
+  // Page Design > Background ▾ (0.4.10): pale enough for black words to be read on them
+  const PAGE_BLENDS = [['Morning', '#cfe6fa', '#ffffff', 180], ['Sunrise', '#ffd9b8', '#fff6d6', 180], ['Meadow', '#d3efcf', '#ffffff', 180], ['Lilac', '#e3d8f7', '#ffffff', 135], ['Rose', '#fbd6e2', '#fff5f8', 135], ['Lemon', '#fff2a8', '#ffffff', 135], ['Sea', '#c4ebe8', '#dcebfb', 90], ['Peach', '#ffd8cc', '#ffffff', 90], ['Mint', '#cdf1e1', '#ffffff', 90], ['Silver', '#dfe3e8', '#ffffff', 180], ['Party', '#fbd6ec', '#d5e6fc', 135], ['Autumn', '#f7d9b0', '#f3ead9', 135]];
+  /** This page's background: `fill` as a shape has one (null: none). */
+  function setPageFill(fill) {
+    if (!doc || busy) return;
+    const plain = fill && fill.image == null && !fill.color2;
+    setPageBackground(plain ? fill.color : null, false, plain ? null : fill, plain ? fill.sc : null);
+  }
+  function fillBackgrounds() {
+    const box = $('bglist'), L = OpenPubLooks, S = OpenPubSchemes, colors = doc.scheme && doc.scheme.colors;
+    box.textContent = '';
+    const group = (title, list) => {
+      box.appendChild(mk('h3', '', title));
+      const grid = mk('div', 'partcells');
+      for (const [key, name, css, pick] of list) {
+        const b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.bg = key;
+        b.title = 'Page background: ' + name;
+        pic.style.background = css;
+        b.append(pic, mk('span', '', name));
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); pick(); });
+        grid.appendChild(b);
+      }
+      box.appendChild(grid);
+    };
+    // (the publication's own colours, much lighter, change with its scheme)
+    const own = colors && colors.length >= 8 && colors.every(isHex) ? S.ACCENTS.flatMap((i) => ['+204', '+153'].map((q) => [i + q, S.compute(i + q, colors)])).filter(([, c], i, l) => c !== '#ffffff' && l.findIndex((x) => x[1] === c) === i).slice(0, 6) : [];
+    const pale = own.length >= 3 ? own.map(([ref, c], i) => ['s' + i, 'Scheme ' + (i + 1), c, () => setPageFill({ color: c, sc: ref })])
+      : OpenPubParts.COLORS.slice(0, 6).map((c, i) => ['c' + i, 'Pale ' + c.name.toLowerCase(), c.p, () => setPageFill({ color: c.p })]);
+    group(own.length >= 3 ? "This publication's colours" : 'Pale colours', pale);
+    group('Two colours', PAGE_BLENDS.map(([name, a, b, angle], i) => ['b' + i, name, `linear-gradient(${angle}deg, ${a}, ${b})`, () => setPageFill({ color: a, color2: b, angle, blend: 'soft', opacity: 1 })]));
+    group('Textures', L.TEXTURES.map((t) => ['t-' + t.id, t.name, `url("${L.texture(t.id).url}") 0 0 / 60px 60px`, () => textureBackground(t.id)]));
+    const p = selAnyPicture();
+    $('bgsel').disabled = !canBeBackground(p);
+  }
+  async function textureBackground(id) {
+    const t = OpenPubLooks.texture(id), d = doc, page = current, image = await textureNumber(id);
+    if (image == null || doc !== d || !doc.pages[page]) return;
+    if (current !== page) goTo(page);
+    setPageFill({ color: t.color, image, tile: OpenPubLooks.TILE.slice(), opacity: 1 });
+  }
+  /** Cuts a picture (w by h, or the part of it left by `own`) to fill the page. */
+  function pageCrop(w, h, own) {
+    // (less than nothing cut off: a frame larger than its picture. The page is filled by the picture)
+    const [l, t, r, b] = (own || [0, 0, 0, 0]).map((v) => Math.max(0, v)), cw = Math.max(0.001, 1 - l - r), ch = Math.max(0.001, 1 - t - b), cut = { w: doc.width, h: doc.height };
+    fillCrop(cut, (w * cw) / (h * ch));
+    const c = cut.crop || [0, 0, 0, 0], all = [l + cw * c[0], t + ch * c[1], r + cw * c[2], b + ch * c[3]];
+    // (kept when nothing is cut off too: a page of another shape has to cut it)
+    return { crop: all.map((v) => Math.max(0, Math.round(v * 10000) / 10000)) };
+  }
+  function askBackground() {
+    if (!doc || busy) return;
+    commitEdit();
+    replaceTarget = { background: true, page: current, doc };
+    if (!quiet) send({ cmd: 'addPicture' });
+  }
+  function finishBackground(t, index, w, h) {
+    if (doc !== t.doc || !doc.pages[t.page]) return;
+    if (current !== t.page) goTo(t.page);
+    setPageFill(Object.assign({ color: '#ffffff', image: index, opacity: 1 }, w > 0 && h > 0 ? pageCrop(w, h, null) : {}));
+  }
+  const canBeBackground = (p) => !!p && !!sel && !isPark(sel.page) && !masterMode && !p.locked && !p.from_master && !p.merge_picture && doc.pages[sel.page].shapes.includes(p);
+  /** The part of a picture (w by h as stored) that its frame shows, turned and flipped as it stands on
+   * the page: { data, w, h }, or null. */
+  function standingPicture(img, info, p, w, h, quarters) {
+    const [l, t, r, b] = p.crop || [0, 0, 0, 0], cw = w * Math.max(0.01, 1 - l - r), ch = h * Math.max(0.01, 1 - t - b);
+    const k = Math.min(1, 4000 / Math.max(cw, ch)), odd = quarters % 2 === 1, c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round((odd ? ch : cw) * k));
+    c.height = Math.max(1, Math.round((odd ? cw : ch) * k));
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const jpeg = /jpe?g/.test(info.mime || '');
+    if (jpeg) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); }
+    g.translate(c.width / 2, c.height / 2);
+    g.rotate(quarters * Math.PI / 2);
+    g.scale(p.flip_h ? -k : k, p.flip_v ? -k : k);
+    g.translate(w / 2 - (l * w + cw / 2), h / 2 - (t * h + ch / 2));
+    // (the browser has turned it as the camera said; Publisher shows it as stored: render.js)
+    const [deg, sx, sy] = { 2: [0, -1, 1], 3: [180, 1, 1], 4: [0, 1, -1], 5: [90, 1, -1], 6: [270, 1, 1], 7: [90, -1, 1], 8: [90, 1, 1] }[info.orientation] || [0, 1, 1];
+    g.rotate(deg * Math.PI / 180);
+    g.scale(sx, sy);
+    g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2, img.naturalWidth, img.naturalHeight);
+    const url = jpeg ? c.toDataURL('image/jpeg', 0.92) : c.toDataURL('image/png');
+    return { data: url.slice(url.indexOf(',') + 1), w: c.width, h: c.height };
+  }
+  /** The selected picture leaves the page and becomes its background. */
+  async function pictureToBackground() {
+    const p = selAnyPicture();
+    if (!canBeBackground(p)) return false;
+    const page = sel.page, el = shapeEl(page, p), img = el && el.querySelector('.op-pic img'), info = (doc.images || [])[p.image] || {};
+    if (!img || !img.naturalWidth) { showNotes(['The picture is still being read. Try again in a moment.'], 5000); return false; }
+    const turned = (info.orientation || 1) >= 5, quarters = ((Math.round((p.rotation || 0) / 90) % 4) + 4) % 4;
+    let w = turned ? img.naturalHeight : img.naturalWidth, h = turned ? img.naturalWidth : img.naturalHeight, image = p.image, own = p.crop;
+    commitEdit();
+    // (a background has no turning or flipping of its own: a picture that has is made afresh as it stands)
+    if (quarters || p.flip_h || p.flip_v || (info.orientation || 1) > 1) {
+      const d = doc, made = standingPicture(img, info, p, w, h, quarters), got = made && await addImages([made.data]);
+      if (doc !== d || !doc.pages[page] || !doc.pages[page].shapes.includes(p)) return false;
+      if (!got || !Number.isInteger(got[0])) { showNotes(["The picture couldn't be made into a background."]); return false; }
+      [image, w, h, own] = [got[0], made.w, made.h, null];
+      if (current !== page) goTo(page);
+    }
+    pushUndo(page);
+    const pg = doc.pages[page];
+    pg.shapes.splice(pg.shapes.indexOf(p), 1);
+    fixWraps(page, p, 0, 0, true);
+    delete pg.background;
+    delete pg.background_sc;
+    pg.background_fill = Object.assign({ color: '#ffffff', image, opacity: 1 - (p.transparency || 0) }, pageCrop(w, h, own), own && own.some((v) => v > 0) ? { own: own.map((v) => Math.max(0, v)) } : {});
+    sel = null;
+    textSel = null;
+    cellSel = null;
+    cropMode = false;
+    hideSel();
+    rerender(page);
+    updateButtons();
+    syncToolbar();
+    const lost = [p.recolor || p.gray ? 'its recolouring' : '', p.brightness || p.contrast || p.lum_bright || p.lum_contrast ? 'its brightness and contrast' : '', Math.abs((p.rotation || 0) - Math.round((p.rotation || 0) / 90) * 90) > 0.5 ? 'its slant' : ''].filter(Boolean);
+    showNotes(['The picture is now the background of this page. Undo puts it back.'].concat(lost.length ? [`A background can't keep ${lost.join(' or ')}.`] : []), lost.length ? 8000 : 5000);
+    return true;
+  }
+  function setPageBackground(color, all, fill, sc) {
     if (!doc) return;
     commitEdit();
-    const set = (pg) => { delete pg.background_fill; if (color) pg.background = color; else delete pg.background; if (fill) pg.background_fill = clone(fill); };
+    const set = (pg) => { delete pg.background_fill; delete pg.background_sc; if (color) pg.background = color; else delete pg.background; if (sc && color) pg.background_sc = sc; if (fill) pg.background_fill = clone(fill); };
     if (all) {
       pushUndo();
       doc.pages.forEach((pg, i) => { set(pg); redraw(i); });
+    } else if (masterMode) { // (the bar says: what you put here shows on all of its pages)
+      pushUndo(current);
+      const peers = masterPeers(current);
+      for (const i of peers) set(doc.pages[i]);
+      rerender(current);
+      for (const i of peers) if (i !== current) redraw(i);
     } else {
       pushUndo(current);
       set(doc.pages[current]);
@@ -6964,13 +7414,20 @@
   // Edges and centres snap to the page's edges, centre and margins (1.27 cm) and to other objects'
   // edges and centres when they come within a few pixels; a pink guide shows what lined up. Hold
   // Alt to place freely.
+  /** Guides ▾ > Snap to guides, Snap to other objects (0.4.10), remembered on this computer. */
+  const snapTo = { guides: true, objects: true };
+  try { for (const q of ['guides', 'objects']) snapTo[q] = localStorage.getItem('openpub.snap.' + q) !== '0'; } catch (e) { /* both on */ }
+  function setSnap(what, on) {
+    snapTo[what] = !!on;
+    try { localStorage.setItem('openpub.snap.' + what, on ? '1' : '0'); } catch (e) { /* not remembered */ }
+  }
   function snapTargets(page, skip) {
     const W = doc.width, H = doc.height;
     const L = layoutOf(page);
-    const xs = [0, W / 2, W, L.left, W - L.right], ys = [0, H / 2, H, L.top, H - L.bottom];
+    const xs = snapTo.guides ? [0, W / 2, W, L.left, W - L.right] : [], ys = snapTo.guides ? [0, H / 2, H, L.top, H - L.bottom] : [];
     // (the column guides and those dragged out of the rulers, while they are shown)
-    if (guidesOn()) for (const g of [shownGuides(page), columnGuides(page)]) { xs.push(...g.v); ys.push(...g.h); }
-    for (const s of doc.pages[page].shapes) {
+    if (guidesOn() && snapTo.guides) for (const g of [shownGuides(page), columnGuides(page)]) { xs.push(...g.v); ys.push(...g.h); }
+    if (snapTo.objects) for (const s of doc.pages[page].shapes) {
       if ((skip && skip.includes(s)) || !inMode(s)) continue;
       const b = aabb(s);
       xs.push(b.x, b.x + b.w / 2, b.x + b.w);
@@ -7046,6 +7503,7 @@
         add(ctxItem(y ? 'Next year' : 'Next month', '', () => changeCalendar({ step: 1 })));
         add(ctxItem(y ? 'Another year…' : 'Another month…', '', calAsk));
       }
+      if (pic && canBeBackground(pic)) add(ctxItem('Make it the page background', '', pictureToBackground));
       if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { openRibbonMenu('picture', 'recbtn'); }));
       if (one && fxShapes().length) add(ctxItem('Soft edges, glow, bevel, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
       if (one) add(ctxItem('Alternative text…', '', altCommand));
@@ -7095,6 +7553,7 @@
     const m = $('ctxmenu'), add = (...a) => m.appendChild(ctxItem(...a));
     m.textContent = '';
     add('Add a page after this one', '', addPage);
+    add('Add a page before this one', '', () => insertPages(1, true));
     add('Duplicate this page', '', duplicatePage);
     add('Delete this page', '', deletePage, doc.pages.length > 1);
     m.appendChild(document.createElement('hr'));
@@ -7273,6 +7732,7 @@
 
   // ---- pictures dropped on the page or pasted ----------------------------------------------------
   function pastePicture(file) {
+    replaceTarget = null; // (a file window closed without choosing)
     if (file.size > 50 * 1024 * 1024) { showNotes(['The pasted picture is too large to add (the limit is 50 MB).']); return; }
     const fr = new FileReader();
     fr.onload = () => {
@@ -8764,7 +9224,7 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'pastemenu', 'findbtn', 'spellbtn', 'rv-spell', 'rv-check', 'rv-under', 'marks', 'vnormal', 'vmaster', 'vsingle', 'vtwo', 'vz100', 'vzpage', 'vzwidth', 'vzoom', 'sh-bounds', 'sh-guides', 'sh-rulers', 'sh-fields', 'sh-pages', 'sh-scratch', 'sh-objects', 'sh-marks', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'inspagemenu', 'bgbtn', 'duppage', 'selall', 'mastermode', 'paste', 'pastemenu', 'findbtn', 'spellbtn', 'rv-spell', 'rv-check', 'rv-under', 'marks', 'vnormal', 'vmaster', 'vsingle', 'vtwo', 'vz100', 'vzpage', 'vzwidth', 'vzoom', 'sh-bounds', 'sh-guides', 'sh-rulers', 'sh-fields', 'sh-pages', 'sh-scratch', 'sh-objects', 'sh-marks', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
@@ -9616,18 +10076,56 @@
   function clearCells() {
     tableEdit((t, rg) => { for (const c of rangeCells(rg)) c.paras = [emptyPara(c.paras[0])]; });
   }
+  /** A cell of a new table: `more` says where it is and what is in it. */
+  function newCell(more) {
+    const line = () => ({ color: '#000000', width: 1 });
+    return Object.assign({ margins: [5.4, 2.88, 5.4, 2.88], valign: 'top', borders: [line(), line(), line(), line()], paras: [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: '' }, newRun({ size: 12 }))] })] }, more);
+  }
+  /** Cells copied in Excel (OpenPubPaste.tableOf) as a table of their own (0.4.10): its columns
+   * between the margins, its rows as high as their words need. */
+  function pasteTable(t) {
+    const L = layoutOf(current), room = Math.max(72, doc.width - L.left - L.right);
+    // (Excel's cells have less room beside their words than ours)
+    let cols = t.widths ? t.widths.map((w) => Math.max(20, w + 8)) : new Array(t.cols).fill(Math.min(room / t.cols, 3 * CM));
+    const wide = cols.reduce((a, b) => a + b, 0);
+    if (wide > room) cols = cols.map((w) => w * room / wide);
+    const base = newRun({ size: 11 }), fonts = new Set(), LOW = 15;
+    const cells = t.cells.slice().sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0).map((c) => {
+      const paras = pastedParas(c.paras, base, null), cell = newCell({ r0: c.r0, r1: c.r1, c0: c.c0, c1: c.c1, valign: c.valign });
+      if (paras.length) cell.paras = paras; else for (const p of cell.paras) for (const r of p.runs) r.size = 11;
+      if (isHex(c.fill)) cell.fill = { color: c.fill, opacity: 1 };
+      for (const p of cell.paras) for (const r of p.runs) fonts.add(r.font);
+      return cell;
+    });
+    const w = cols.reduce((a, b) => a + b, 0), page = current;
+    const sh = { kind: 'table', shape_type: 201, x: 0, y: 0, w, h: t.rows * LOW, table: { cols, rows: new Array(t.rows).fill(LOW), cells } };
+    addShape(sh, false);
+    const settle = () => {
+      const ys = rowEdges(page, sh);
+      sh.table.rows = sh.table.rows.map((_, i) => Math.max(LOW, ys[i + 1] - ys[i]));
+      fitTable(sh);
+      const p = visibleSpot(sh.w, sh.h);
+      sh.x = sh.w > room * 0.9 ? L.left + Math.max(0, room - sh.w) / 2 : p.x;
+      sh.y = sh.h > doc.height - L.top - L.bottom ? L.top : Math.max(L.top, Math.min(p.y, doc.height - L.bottom - sh.h));
+      rerender(page);
+      if (sel) showSel();
+    };
+    settle();
+    meetFonts([...fonts]).then((met) => { if (met && !editing && doc.pages[page] && doc.pages[page].shapes.includes(sh) && current === page) settle(); });
+    showTab('table');
+    syncToolbar();
+    const notes = ['Pasted as a table. For plain lines: Undo, then Home > Paste \u25be > Paste text only.'];
+    if (t.cut) notes.unshift('Only the first 60 rows and 30 columns were pasted: a table can hold no more.');
+    if (sh.h > doc.height - L.top) notes.push('The table is longer than the page. Copy fewer rows, and put the rest on another page.');
+    showNotes(notes, notes.length > 1 ? 11000 : 6000);
+  }
   function addTable(rows, cols) {
     if (!doc) return;
     rows = Math.max(1, Math.min(60, Math.round(rows) || 3));
     cols = Math.max(1, Math.min(30, Math.round(cols) || 3));
     const w = Math.min(doc.width * 0.7, cols * 3 * CM), cw = w / cols, rh = 0.8 * CM;
-    const line = () => ({ color: '#000000', width: 1 });
     const cells = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        cells.push({ r0: r, r1: r, c0: c, c1: c, margins: [5.4, 2.88, 5.4, 2.88], valign: 'top', borders: [line(), line(), line(), line()], paras: [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: '' }, newRun({ size: 12 }))] })] });
-      }
-    }
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push(newCell({ r0: r, r1: r, c0: c, c1: c }));
     const p = visibleSpot(w, rows * rh);
     addShape({ kind: 'table', shape_type: 201, x: p.x, y: p.y, w, h: rows * rh, table: { cols: new Array(cols).fill(cw), rows: new Array(rows).fill(rh), cells } }, false);
     showTab('table');
@@ -10370,7 +10868,7 @@
 
   function insertPicture() {
     replaceTarget = null;
-    if (!quiet) send({ cmd: 'addPicture' });
+    if (!quiet) send({ cmd: 'addPicture', many: true });
   }
 
   // ---- clipboard ---------------------------------------------------------------------------
@@ -10556,7 +11054,11 @@
     if (!pic) try { look = pastedLook(cd); } catch (err) { look = null; }
     // objects copied in an OpenPub window (this one or another) come first
     askClip(cd.getData(SHAPE_CLIP), () => {
-      if (pic) pastePicture(pic);
+      if (pic) { pastePicture(pic); return; }
+      // (cells copied in Excel come as a table; not when something was copied here since)
+      let cells = null;
+      if (!editing && !(clip && clip.time > extClipTime)) try { cells = !cd.getData(TEXT_CLIP) && OpenPubPaste.tableOf(cd.getData('text/html') || '', { fonts: systemFonts || [] }, [60, 30]); } catch (err) { cells = null; }
+      if (cells) pasteTable(cells);
       else handlePaste(text || (look && look.plain) || '', look && look.styled ? look : null);
     });
   }
@@ -10664,6 +11166,25 @@
     const next = i === 0 && firstIsDifferent() ? doc.pages[1] : null;
     if (next) { page.master = next.master; page.shapes = clone(next.shapes.filter((s) => s.from_master)); }
     return page;
+  }
+  /** Insert > Page ▾ (0.4.10): several pages at once, after this page or before it. */
+  function insertPages(n, before) {
+    if (!doc || busy) return;
+    n = Math.max(1, Math.min(50, Math.round(n) || 1));
+    commitEdit();
+    pushUndo(null);
+    const at = before ? current : current + 1, cur = doc.pages[current];
+    // (one put before a page has that page's master page; pages already there keep theirs)
+    // ("Different first page": the first of them is the front page now, the rest and the old one follow it)
+    // (only when that was chosen: a page 1 with a master page of its own for another reason keeps it)
+    const front = before && current === 0 && firstIsDifferent() ? masterEntry(masterOf(0)) : null;
+    const rest = front && front.first && masterOf(1) > 0 ? doc.pages[1] : null;
+    const like = (_, i) => (rest && i ? { name: '', number: 0, master: rest.master, shapes: clone(rest.shapes.filter((s) => s.from_master)) } : before ? { name: '', number: 0, master: masterOf(current), shapes: clone(cur.shapes.filter((s) => s.from_master)) } : pageAfter(current));
+    const add = Array.from({ length: n }, like);
+    doc.pages.splice(at, 0, ...add);
+    if (rest) useMaster([n], rest.master);
+    afterPages(at);
+    if (n > 1) showNotes([`${n} pages added.`], 3000);
   }
   function addPage() {
     commitEdit();
@@ -12340,27 +12861,30 @@
    * shown at in the publication (a cropped picture: the size of the whole picture). */
   function picturePixels(dpi) {
     const need = new Map();
+    need.fills = new Set(); // (the ones that fill something)
     const add = (i, wPt, hPt) => {
       if (!Number.isInteger(i) || !(wPt > 0 && hPt > 0)) return;
       const px = Math.ceil(Math.max(wPt, hPt) / 72 * dpi);
       need.set(i, Math.max(need.get(i) || 0, px));
     };
     const inText = (paras) => { for (const p of paras || []) for (const r of p.runs || []) if (r.object) walk([r.object]); };
+    // (one that is cut to its place is shown larger than the place: 0.4.10)
+    const behind = (f, w, h) => { const c = (!f.tile && f.crop) || [0, 0, 0, 0]; need.fills.add(f.image); add(f.image, w / Math.max(0.01, 1 - c[0] - c[2]), h / Math.max(0.01, 1 - c[1] - c[3])); };
     const walk = (shapes) => {
       for (const s of shapes || []) {
         if (s.image != null) {
           const c = s.crop || [0, 0, 0, 0];
           add(s.image, s.w / Math.max(0.01, 1 - c[0] - c[2]), s.h / Math.max(0.01, 1 - c[1] - c[3]));
         }
-        if (s.fill && s.fill.image != null) add(s.fill.image, s.w, s.h);
+        if (s.fill && s.fill.image != null) behind(s.fill, s.w, s.h);
         walk(s.children);
         if (s.text) inText(s.text.paras);
-        if (s.table) for (const c of s.table.cells) { if (c.fill && c.fill.image != null) add(c.fill.image, s.w, s.h); inText(c.paras); }
+        if (s.table) for (const c of s.table.cells) { if (c.fill && c.fill.image != null) behind(c.fill, s.w, s.h); inText(c.paras); }
       }
     };
     for (const p of doc.pages) {
       walk(p.shapes);
-      if (p.background_fill && p.background_fill.image != null) add(p.background_fill.image, doc.width, doc.height);
+      if (p.background_fill && p.background_fill.image != null) behind(p.background_fill, doc.width, doc.height);
     }
     return need;
   }
@@ -12826,7 +13350,6 @@
   on('findbtn', () => showFind());
   on('spellbtn', showSpelling);
   // stage 5: WordArt, gradient, shadow, link, table style, picture adjustments
-  on('addwa', addWordArt);
   on('waedit', () => sel && sel.shape && sel.shape.wordart && editWordArt(sel.page, sel.shape));
   on('fitbox', fitBoxToText);
   on('savebarsave', () => { $('savebar').hidden = true; save(false); });
@@ -12872,6 +13395,10 @@
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   $('recbtn').addEventListener('click', () => { if ($('recpop').hidden) fillRecolour(); }, true);
   for (const id of ['texbtn', 'celltexbtn']) $(id).addEventListener('click', () => fillTextures(id === 'celltexbtn'), true);
+  $('addwa').addEventListener('click', () => { if ($('wapop').hidden) fillWordArt(); }, true);
+  $('bgbtn').addEventListener('click', () => { if ($('bgpop').hidden) fillBackgrounds(); }, true);
+  on('bgfile', () => { closeMenus(); askBackground(); });
+  on('bgsel', () => { closeMenus(); pictureToBackground(); });
   $('tsbtn').addEventListener('click', () => { if ($('tspop').hidden) fillTableStyles(); }, true);
   on('swappic', swapPictures);
   on('altbtn', altCommand);
@@ -12936,6 +13463,23 @@
   on('flowyes', () => answerFlow(true));
   on('flowno', () => answerFlow(false));
   on('mailprev', () => showPerson(mail.at == null ? 0 : null));
+  on('mailfirst', () => showPerson(0));
+  on('mailend', () => showPerson(mail.list.rows.length - 1));
+  onChange('mailno', goPerson);
+  // (a button clicked with a number just typed: that person first. The box would keep the keyboard, and
+  // Leave out was for the person before)
+  $('p-mail').addEventListener('click', (e) => {
+    const b = e.target.closest('button'), box = $('mailno'), off = mail.at == null;
+    if (!b || document.activeElement !== box) return;
+    if (b.id === 'mailprev' && !off) box.value = String(mail.at + 1);
+    box.blur();
+    syncMail();
+    // (the number has turned the preview on already: the button would turn it off again)
+    if (b.id === 'mailprev' && off && mail.at != null) e.stopPropagation();
+  }, true);
+  on('mailskip', leaveOut);
+  $('mailfind').addEventListener('click', () => { if ($('mailfindpop').hidden) { $('mailfindq').value = ''; fillFound(); setTimeout(() => $('mailfindq').focus(), 0); } }, true);
+  $('mailfindq').addEventListener('input', fillFound);
   on('mailback', () => showPerson(Math.max(0, (mail.at || 0) - 1)));
   on('mailnext', () => showPerson(Math.min(mail.list.rows.length - 1, (mail.at || 0) + 1)));
   $('fieldbtn').addEventListener('click', fillFields, true);
@@ -12999,7 +13543,7 @@
   $('pgbg').addEventListener('change', (e) => setPageBackground(e.target.value));
   on('pgbgnone', () => setPageBackground(null));
   // (a gradient or a picture behind the page goes with it)
-  on('pgbgall', () => { const pg = doc && doc.pages[current]; if (pg) setPageBackground(pg.background || null, true, pg.background_fill && clone(pg.background_fill)); });
+  on('pgbgall', () => { const pg = doc && doc.pages[current]; if (pg) setPageBackground(pg.background || null, true, pg.background_fill && clone(pg.background_fill), pg.background_sc); });
   on('pgborder', addPageBorder);
   buildShapeGallery();
   on('findnext', () => findNext());
@@ -13093,6 +13637,9 @@
   on('selall', selectAll);
   // Insert
   on('inspage', addPage);
+  on('insblank', () => { closeMenus(); addPage(); });
+  on('insdup', () => { closeMenus(); duplicatePage(); });
+  on('insmany', () => { closeMenus(); insertPages(num('inscount'), $('inswhere').value === 'before'); });
   on('tblinsert', () => { closeMenus(); addTable(num('tblrows'), num('tblcols')); });
   // point at the size of the table, then click
   (function tableGrid() {
@@ -13163,7 +13710,12 @@
     $('guideclear').disabled = !g.h.length && !g.v.length;
     $('guideclear').firstChild.textContent = masterMode ? 'Clear guides on the master page' : 'Clear guides on this page';
     $('guideshow').setAttribute('aria-checked', String(guidesOn()));
+    $('snapguides').setAttribute('aria-checked', String(snapTo.guides));
+    $('snapobjects').setAttribute('aria-checked', String(snapTo.objects));
+    fillGuideLayouts();
   }, true);
+  on('snapguides', () => { closeMenus(); setSnap('guides', !snapTo.guides); });
+  on('snapobjects', () => { closeMenus(); setSnap('objects', !snapTo.objects); });
   on('mastershut', () => setMasterMode(false));
   // Shape format
   onChange('fill', (v) => setFill(v));
@@ -13320,6 +13872,8 @@
     // paragraph at the cursor)
     if (t.type !== 'checkbox') e.preventDefault();
     if (t.id === 'tblrows' || t.id === 'tblcols') { $('tblinsert').click(); return; }
+    if (t.id === 'inscount') { $('insmany').click(); return; }
+    if (t.id === 'mailfindq') { const b = $('mailfindlist').querySelector('button'); if (b) b.click(); return; }
     if (t.closest('.pop')) t.blur();
     else view.focus({ preventScroll: true });
     if (!t.classList.contains('picker')) resumeTyping();
@@ -13352,7 +13906,7 @@
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
   for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
-    ['pastemenu', 'pastepop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
+    ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -13722,6 +14276,7 @@
         const t = replaceTarget;
         replaceTarget = null;
         if (t.fill) { finishFill(t, index, w, h); return; }
+        if (t.background) { finishBackground(t, index, w, h); return; }
         if (doc.pages[t.page] && leaves(doc.pages[t.page].shapes).includes(t.shape)) { finishReplace(t, index, w, h); return; }
       }
       // (Insert > Picture with an empty frame selected: it goes in the frame)
@@ -13757,6 +14312,7 @@
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
+      insertPages, picturePixels, wordArtOf, WA_LOOKS, fillWordArt, pasteTable, setPageFill, textureBackground, pictureToBackground, askBackground, applyGuideLayout, setSnap, snapTo, insertAddress, addressLines, mailRows, goPerson, leaveOut, pasteOnPage,
       addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, addPageBorder,
