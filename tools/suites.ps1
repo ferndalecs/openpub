@@ -92,6 +92,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'hometest', 120),
   @('samples\Worksheet_8.pub', 'inserttest', 120),
   @('samples\Worksheet_8.pub', 'backtest', 120),
+  @('samples\Worksheet_8.pub', 'pgbordertest', 120),
   @('samples\Worksheet_8.pub', 'mail2test', 120),
   @('samples\Worksheet_8.pub', 'minitest', 150),
   @('samples\Worksheet_8.pub', 'viewtest', 150),

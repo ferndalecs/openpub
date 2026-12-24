@@ -90,6 +90,15 @@ struct State {
     /// What was asked for while there were unsaved changes: it waits for the answer to
     /// "Save the changes first?" (Save / Don't save / Cancel, asked in the page).
     pending: Option<Pending>,
+    /// Another question the page is asking (0.4.11), and the number its answer comes back with.
+    question: Option<(u64, Question, String)>,
+    /// The page is there to ask it; and it is waiting for Windows' print window.
+    asks: bool,
+    printing: bool,
+    questions: u64,
+    /// When the page was asked what to do with the changes before closing, until it says that the
+    /// question is there: a page that hangs must not keep the window open.
+    close_asked: Option<std::time::Instant>,
     /// The publication's name as shown ("Worksheet_8.pub", "Publication1").
     name: String,
     /// The recovery copy kept while there are unsaved changes (see recovery.rs).
@@ -137,7 +146,6 @@ fn recover(state: &Mutex<State>, file: &Path) -> Result<String, String> {
 #[derive(Clone, Copy, PartialEq)]
 enum Then {
     Nothing,
-    Close,
     /// Carry on with what was waiting for the save (see `Pending`).
     Go,
 }
@@ -172,8 +180,19 @@ fn page_picture_name(base: &str, n: u32, total: u32, jpg: bool) -> String {
     format!("{base} - page {n:0width$}.{}", if jpg { "jpg" } else { "png" })
 }
 
-/// Something that replaces the publication in the window.
+/// Something the page asks the person for the program (0.4.11; they were Windows' own boxes before).
+enum Question {
+    /// Changes left over from a window that closed unexpectedly: open them, or delete the copy?
+    Recover(PathBuf),
+    /// Someone else has saved the file since: keep both, or replace theirs?
+    Clash { doc: String, then: Then, target: PathBuf },
+    /// Open this address in the browser?
+    Link(String),
+}
+
+/// Something that replaces the publication in the window, or closes it.
 enum Pending {
+    Close,
     Choose,
     Open(PathBuf),
     New { width: f64, height: f64, template: Option<String> },
@@ -191,7 +210,13 @@ enum UserEvent {
     /// Start a blank publication with this page size (points), perhaps from one of the designs.
     New { width: f64, height: f64, template: Option<String>, asked: bool },
     Loaded { path: PathBuf, result: Result<(String, Vec<Image>), String> },
-    Save { doc: String, ask: bool, then: Then, forced: Option<PathBuf> },
+    /// `to`: the file, once the person has said what to do about someone else's changes to it
+    /// (true: keep both).
+    Save { doc: String, ask: bool, then: Then, forced: Option<PathBuf>, to: Option<(PathBuf, bool)> },
+    /// The window is to close.
+    Close,
+    /// The answer to a `Question`: "yes", "no" or "cancel".
+    Answer { id: u64, value: String },
     /// `extra`: pictures the page made for this export only (PNG), which shapes' `as_picture`
     /// name by their place in the list.
     ExportDocx { doc: String, forced: Option<PathBuf>, extra: Vec<Vec<u8>> },
@@ -605,6 +630,8 @@ fn main() -> wry::Result<()> {
         let mut st = state.lock().unwrap();
         st.testing = testing;
         st.test_answer = true;
+        // (OPENPUB_TEST_ASK: questions are asked in the page from the start, tools/rectest.ps1)
+        st.test_ask = testing && std::env::var_os("OPENPUB_TEST_ASK").is_some();
         // (objects copied for other windows more than a day ago are thrown away)
         if let Some(d) = clip::dir(testing) {
             clip::tidy(&d);
@@ -718,26 +745,47 @@ fn main() -> wry::Result<()> {
         false
     };
 
-    // "Recover the changes?" - Some(true): recover, Some(false): delete the copy, None: not now
-    let ask_recover = |state: &Mutex<State>, window: &tao::window::Window, name: &str, time: u64| -> Option<bool> {
+    // A question the page asks in OpenPub's own box: { title, text, yes, no, cancel }. The answer
+    // comes back as `UserEvent::Answer`.
+    let ask = |state: &Mutex<State>, webview: &wry::WebView, question: Question, words: serde_json::Value| {
+        let script = {
+            let mut st = state.lock().unwrap();
+            st.questions += 1;
+            let script = format!("window.OpenPubApp && OpenPubApp.question({}, {words})", st.questions);
+            st.question = Some((st.questions, question, script.clone()));
+            if !st.asks {
+                return; // (the page is still loading: `Ready` asks)
+            }
+            script
+        };
+        let _ = webview.evaluate_script(&script);
+    };
+    // "Recover the changes?"; a test that doesn't ask in the page has its answer ready
+    let ask_recover = move |state: &Mutex<State>, webview: &wry::WebView, file: &Path, name: &str, time: u64| -> Option<bool> {
         {
             let st = state.lock().unwrap();
-            if st.testing {
+            if st.testing && !st.test_ask {
                 return Some(st.test_answer);
             }
         }
-        // (Windows shows its own Yes / No / Cancel buttons: the question says what each does)
-        let answer = rfd::MessageDialog::new()
-            .set_parent(window)
-            .set_title("OpenPub - recover unsaved changes")
-            .set_level(rfd::MessageLevel::Warning)
-            .set_description(format!("OpenPub closed before the changes to \u{201c}{name}\u{201d} were saved. A copy of them was kept at {}.\n\nRecover the changes?\n\nYes \u{2013} open the changes now\nNo \u{2013} delete the copy\nCancel \u{2013} decide later (the copy is kept)", recovery::when(time)))
-            .set_buttons(rfd::MessageButtons::YesNoCancel)
-            .show();
-        match answer {
-            rfd::MessageDialogResult::Yes => Some(true),
-            rfd::MessageDialogResult::No => Some(false),
-            _ => None,
+        ask(state, webview, Question::Recover(file.to_path_buf()), serde_json::json!({
+            "title": format!("Recover the changes to \u{201c}{name}\u{201d}?"),
+            "text": format!("OpenPub closed before they were saved. A copy of them was kept at {}.", recovery::when(time)),
+            "yes": "Recover", "yesHint": "Open the changes now", "no": "Delete the copy", "noHint": "The changes are lost", "cancel": "Decide later", "cancelHint": "The copy is kept, and OpenPub asks again (Esc)",
+        }));
+        None
+    };
+    let settle_recover = move |state: &Mutex<State>, window: &tao::window::Window, webview: &wry::WebView, file: &Path, yes: bool| {
+        if !yes {
+            recovery::delete(file);
+            return;
+        }
+        match recover(state, file) {
+            Ok(name) => {
+                window.set_title(&format!("{name} \u{2013} OpenPub"));
+                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.reload()");
+            }
+            Err(e) => error(webview, &format!("The copy couldn't be recovered: {e}")),
         }
     };
     let initial_given = initial_path.is_some();
@@ -748,21 +796,66 @@ fn main() -> wry::Result<()> {
         match event {
             Event::LoopDestroyed => drop_recovery(&state),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                if !state.lock().unwrap().dirty {
-                    *control_flow = ControlFlow::Exit;
+                let _ = proxy.send_event(UserEvent::Close);
+            }
+            Event::UserEvent(UserEvent::Close) => {
+                // (the page can't ask while Windows' print window is up)
+                if state.lock().map(|st| st.dirty && st.printing).unwrap_or(false) {
+                    rfd::MessageDialog::new()
+                        .set_parent(&window)
+                        .set_title("OpenPub")
+                        .set_level(rfd::MessageLevel::Info)
+                        .set_description("Close the print window first, then close OpenPub.")
+                        .show();
                     return;
                 }
+                let hung = {
+                    let mut st = state.lock().unwrap();
+                    if !st.dirty || (st.testing && !st.test_ask) {
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    st.pending = Some(Pending::Close);
+                    let since = *st.close_asked.get_or_insert_with(std::time::Instant::now);
+                    since.elapsed() > std::time::Duration::from_secs(3)
+                };
+                // the page asks, as for New and Open
+                if !hung {
+                    let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.askUnsaved(true)");
+                    return;
+                }
+                // it was asked before and never showed the question: Windows asks instead
                 let answer = rfd::MessageDialog::new()
                     .set_parent(&window)
                     .set_title("OpenPub")
-                    .set_description("Save the changes to this document before closing?")
-                    .set_buttons(rfd::MessageButtons::YesNoCancel)
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_description("OpenPub isn't answering, and there are changes that haven't been saved.\n\nClose it anyway? OpenPub offers the changes it kept a copy of when it is next opened.")
+                    .set_buttons(rfd::MessageButtons::OkCancel)
                     .show();
-                match answer {
-                    rfd::MessageDialogResult::Yes => {
-                        let _ = webview.evaluate_script("window.ipc.postMessage(JSON.stringify({cmd:'save', doc: OpenPubApp.docJson(), then:'close'}))");
+                if answer == rfd::MessageDialogResult::Ok {
+                    // (the recovery copy is left where it is)
+                    std::process::exit(0);
+                }
+            }
+            Event::UserEvent(UserEvent::Answer { id, value }) => {
+                let question = {
+                    let mut st = state.lock().unwrap();
+                    if st.question.as_ref().is_none_or(|q| q.0 != id) {
+                        return;
                     }
-                    rfd::MessageDialogResult::No => *control_flow = ControlFlow::Exit,
+                    st.question.take()
+                };
+                let (yes, no) = (value == "yes", value == "no");
+                match question {
+                    Some((_, Question::Recover(f), _)) if yes || no => settle_recover(&state, &window, &webview, &f, yes),
+                    Some((_, Question::Clash { doc, then, target }, _)) if yes || no => {
+                        let _ = proxy.send_event(UserEvent::Save { doc, ask: false, then, forced: None, to: Some((target, yes)) });
+                    }
+                    Some((_, Question::Link(url), _)) if yes => {
+                        if let Err(e) = std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(&url).spawn() {
+                            error(&webview, &format!("Couldn't open the link: {e}"));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -770,6 +863,10 @@ fn main() -> wry::Result<()> {
                 let waiting = state.lock().unwrap().pending.take();
                 if let (true, Some(p)) = (go, waiting) {
                     let _ = proxy.send_event(match p {
+                        Pending::Close => {
+                            *control_flow = ControlFlow::Exit;
+                            return;
+                        }
                         Pending::Choose => UserEvent::Choose { asked: true },
                         Pending::Open(path) => UserEvent::Open { path, asked: true },
                         Pending::New { width, height, template } => UserEvent::New { width, height, template, asked: true },
@@ -890,16 +987,8 @@ fn main() -> wry::Result<()> {
                     let left = recovery::beside(&path).filter(|f| recovery::is_orphan(f)).or_else(|| recovery::orphans().into_iter().find(|(_, m)| m.original.as_deref() == Some(path.as_path())).map(|(f, _)| f));
                     if let Some(f) = left {
                         let time = recovery::read(&f).map(|(_, m)| m.time).unwrap_or(0);
-                        match ask_recover(&state, &window, &file_name(&path), time) {
-                            Some(true) => match recover(&state, &f) {
-                                Ok(name) => {
-                                    window.set_title(&format!("{name} – OpenPub"));
-                                    let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.reload()");
-                                }
-                                Err(e) => error(&webview, &format!("The copy couldn't be recovered: {e}")),
-                            },
-                            Some(false) => recovery::delete(&f),
-                            None => {}
+                        if let Some(yes) = ask_recover(&state, &webview, &f, &file_name(&path), time) {
+                            settle_recover(&state, &window, &webview, &f, yes);
                         }
                     }
                     if let Some(js) = test_script.take() {
@@ -1015,7 +1104,7 @@ fn main() -> wry::Result<()> {
                 window.set_title(&format!("{name} – OpenPub"));
                 let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.reload()");
             }
-            Event::UserEvent(UserEvent::Save { doc, ask, then, forced }) => {
+            Event::UserEvent(UserEvent::Save { doc, ask: ask_name, then, forced, to }) => {
                 let current = state.lock().unwrap().path.clone();
                 // A publication saved by a newer OpenPub may hold things this one can't read:
                 // saving over it would lose them, so Save asks for a name, offering a new one.
@@ -1027,7 +1116,8 @@ fn main() -> wry::Result<()> {
                 let newer = serde_json::from_str::<Newer>(&doc).ok().and_then(|n| n.newer).is_some();
                 let target = match &current {
                     _ if forced.is_some() => forced.clone(),
-                    Some(p) if is_opub(p) && !ask && !newer => Some(p.clone()),
+                    _ if to.is_some() => to.as_ref().map(|(p, _)| p.clone()),
+                    Some(p) if is_opub(p) && !ask_name && !newer => Some(p.clone()),
                     _ => {
                         let mut dlg = rfd::FileDialog::new().set_title("Save as an OpenPub document").add_filter("OpenPub documents", &["opub"]).set_parent(&window);
                         if let Some(p) = &current {
@@ -1055,28 +1145,26 @@ fn main() -> wry::Result<()> {
                 };
                 let same_file = current.as_deref().is_some_and(|c| c == target.as_path());
                 let changed = same_file && stamp.is_some() && file_stamp(&target).is_some_and(|now| Some(now) != stamp);
-                if changed {
-                    let answer = if testing {
-                        if answer_for_tests { rfd::MessageDialogResult::Yes } else { rfd::MessageDialogResult::No }
-                    } else {
-                        rfd::MessageDialog::new()
-                            .set_parent(&window)
-                            .set_title("OpenPub - someone else saved this publication")
-                            .set_level(rfd::MessageLevel::Warning)
-                            .set_description(format!("\u{201c}{}\u{201d} has been saved by someone else (or in another OpenPub window) since you opened it. Saving now would replace their changes with yours.\n\nYes \u{2013} keep both: save yours as \u{201c}{}\u{201d}\nNo \u{2013} replace their changes with yours\nCancel \u{2013} don't save now", file_name(&target), copy_name(&target).map(|p| file_name(&p)).unwrap_or_default()))
-                            .set_buttons(rfd::MessageButtons::YesNoCancel)
-                            .show()
-                    };
-                    match answer {
-                        rfd::MessageDialogResult::Yes => match copy_name(&target) {
-                            Some(c) => {
-                                target = c;
-                                kept_both = true;
-                            }
-                            None => return error(&webview, "Couldn't save: use File > Save As to save under another name."),
-                        },
-                        rfd::MessageDialogResult::No => {}
-                        _ => return,
+                let both = match &to {
+                    Some((_, both)) => *both,
+                    None if !changed => false,
+                    None if testing && !state.lock().unwrap().test_ask => answer_for_tests,
+                    None => {
+                        let words = serde_json::json!({
+                            "title": "Someone else has saved this publication",
+                            "text": format!("\u{201c}{}\u{201d} has been saved by someone else, or in another OpenPub window, since you opened it. Keep both, and yours is saved as \u{201c}{}\u{201d}. Replace theirs, and their changes are lost.", file_name(&target), copy_name(&target).map(|p| file_name(&p)).unwrap_or_default()),
+                            "yes": "Keep both", "yesHint": "Save yours under another name", "no": "Replace theirs", "noHint": "Their changes are lost", "cancel": "Cancel", "cancelHint": "Don't save now (Esc)",
+                        });
+                        return ask(&state, &webview, Question::Clash { doc, then, target }, words);
+                    }
+                };
+                if both {
+                    match copy_name(&target) {
+                        Some(c) => {
+                            target = c;
+                            kept_both = true;
+                        }
+                        None => return error(&webview, "Couldn't save: use File > Save As to save under another name."),
                     }
                 }
                 let keep = forced.is_none() && !testing;
@@ -1105,9 +1193,7 @@ fn main() -> wry::Result<()> {
                         if kept_both {
                             note(&webview, &format!("Saved your version as {} - the other one is kept as it was.", file_name(&target)));
                         }
-                        if then == Then::Close {
-                            *control_flow = ControlFlow::Exit;
-                        } else if then == Then::Go {
+                        if then == Then::Go {
                             let _ = proxy.send_event(UserEvent::Go(true));
                         }
                     }
@@ -1174,22 +1260,25 @@ fn main() -> wry::Result<()> {
                     }
                     return;
                 }
+                // a question that came before the page was there (a file opened by a double-click
+                // that has a recovery copy)
+                let waiting = {
+                    let mut st = state.lock().unwrap();
+                    let first = !std::mem::replace(&mut st.asks, true);
+                    st.question.as_ref().filter(|_| first).map(|q| q.2.clone())
+                };
+                if let Some(script) = waiting {
+                    let _ = webview.evaluate_script(&script);
+                    return;
+                }
                 // work left over from a window that closed unexpectedly (when no file was named:
                 // a named file's own copy is offered when it opens)
                 if initial_given || state.lock().unwrap().testing {
                     return;
                 }
                 if let Some((f, meta)) = recovery::orphans().into_iter().next() {
-                    match ask_recover(&state, &window, &meta.name, meta.time) {
-                        Some(true) => match recover(&state, &f) {
-                            Ok(name) => {
-                                window.set_title(&format!("{name} – OpenPub"));
-                                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.reload()");
-                            }
-                            Err(e) => error(&webview, &format!("The copy couldn't be recovered: {e}")),
-                        },
-                        Some(false) => recovery::delete(&f),
-                        None => {}
+                    if let Some(yes) = ask_recover(&state, &webview, &f, &meta.name, meta.time) {
+                        settle_recover(&state, &window, &webview, &f, yes);
                     }
                 }
             }
@@ -1380,17 +1469,8 @@ fn main() -> wry::Result<()> {
             },
             Event::UserEvent(UserEvent::OpenLink(url)) => match safe_link(&url) {
                 Ok(url) => {
-                    let go = rfd::MessageDialog::new()
-                        .set_parent(&window)
-                        .set_title("Open this link?")
-                        .set_description(format!("{url}\n\nThis opens in your web browser or mail program."))
-                        .set_buttons(rfd::MessageButtons::OkCancel)
-                        .show();
-                    if go == rfd::MessageDialogResult::Ok {
-                        if let Err(e) = std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(&url).spawn() {
-                            error(&webview, &format!("Couldn't open the link: {e}"));
-                        }
-                    }
+                    let words = serde_json::json!({ "title": "Open this link?", "text": format!("{url}\n\nIt opens in your web browser or mail program."), "yes": "Open", "yesHint": "Open the link", "cancel": "Cancel", "cancelHint": "Stay here (Esc)" });
+                    ask(&state, &webview, Question::Link(url), words);
                 }
                 Err(e) => error(&webview, &e),
             },
@@ -1869,6 +1949,19 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         // the answer to "Save the changes first?" (Save sends "save" with then: "go")
         Some("go") => UserEvent::Go(true),
         Some("stay") => UserEvent::Go(false),
+        Some("answer") => UserEvent::Answer { id: msg["id"].as_u64().unwrap_or(0), value: msg["value"].as_str().unwrap_or("").to_string() },
+        // (the page shows the question about closing)
+        Some("closeAsked") => {
+            state.lock().unwrap().close_asked = None;
+            return;
+        }
+        Some("printing") => {
+            let mut st = state.lock().unwrap();
+            st.printing = msg["on"].as_bool().unwrap_or(false);
+            st.close_asked = None;
+            return;
+        }
+        Some("closeWindow") if cfg!(debug_assertions) => UserEvent::Close,
         // only files from the recent list: the page can't name arbitrary paths
         Some("openRecent") => match msg["path"].as_str().map(PathBuf::from) {
             Some(p) if recent::contains(&p) => UserEvent::Open { path: p, asked: false },
@@ -1983,11 +2076,11 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             Some(p) => UserEvent::Open { path: PathBuf::from(p), asked: false },
             None => return,
         },
-        Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "close" { Then::Close } else if msg["then"] == "go" { Then::Go } else { Then::Nothing }, forced: forced() },
-        Some("saveAs") => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: forced() },
+        Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "go" { Then::Go } else { Then::Nothing }, forced: forced(), to: None },
+        Some("saveAs") => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: forced(), to: None },
         // (0.3.70) saved into the school's template folder under a name: a file there and nowhere else
         Some("saveTemplate") => match msg["name"].as_str().and_then(templates::target) {
-            Some(path) => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: Some(path) },
+            Some(path) => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: Some(path), to: None },
             None => return,
         },
         // (0.3.80) the copies made by a mail merge

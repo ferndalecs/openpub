@@ -79,4 +79,9 @@ finally {
     & icacls $ro /remove:d "$env:USERNAME" | Out-Null
     Remove-Item $ro -Recurse -Force -ErrorAction SilentlyContinue
 }
+Write-Host '== part 5: the question itself, asked in the page while it is still loading'
+Remove-Item (Join-Path $dir 'rectest-saved.opub') -Force -ErrorAction SilentlyContinue
+Run 'tools\rectest-a.js' 'out\log-rec-a2.txt' -Kill
+$env:OPENPUB_TEST_ASK = '1'
+try { Run 'tools\rectest-e.js' 'out\log-rec-e.txt' } finally { Remove-Item Env:OPENPUB_TEST_ASK }
 Write-Host "SUMMARY (files) $ok OK, $fail FAIL"

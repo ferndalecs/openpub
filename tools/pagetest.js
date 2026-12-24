@@ -119,7 +119,7 @@ const near = (a, b) => Math.abs(a - b) < 0.6;
   check('None removes it', !doc().pages[page].background && !T.sheets()[page].el.querySelector('.op-pagebg'));
 
   const n1 = shapes().length;
-  $('pgborder').click();
+  await T.setPageBorder('medium');
   await wait(300);
   const br = last();
   check('Page border adds an unfilled rectangle inside the edge', shapes().length === n1 + 1 && br.shape_type === 1 && !br.fill && br.line && br.x > 0 && near(br.x + br.w / 2, doc().width / 2));

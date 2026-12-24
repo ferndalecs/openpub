@@ -451,6 +451,7 @@
 
   function setCurrent(i, fromScroll) {
     if (!doc || isPark(i)) return;
+    const was = current;
     current = Math.max(0, Math.min(doc.pages.length - 1, i));
     $('pageno').value = String(current + 1);
     $('prev').disabled = current <= 0;
@@ -464,6 +465,7 @@
     placeParks();
     drawRulers();
     drawObjects();
+    if (current !== was) syncPageUi();
   }
 
   function goTo(i) {
@@ -1602,9 +1604,10 @@
       svg.setAttribute('class', 'op-hit');
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       const drawn = s.border_art ? [] : [...(el.querySelector(':scope > .op-look') || el).querySelectorAll(':scope > .op-svg path, :scope > .op-svg rect, :scope > .op-svg ellipse')].filter((p) => !p.closest('defs, clipPath, mask, pattern'));
-      if (!drawn.length) { const r = document.createElementNS(NS, 'rect'); r.setAttribute('width', W); r.setAttribute('height', H); drawn.push(r); }
+      const z = s.border_art ? Math.min(s.border_art.size || 12, W / 2, H / 2) : 0; // (its pictures lie inside the frame)
+      if (!drawn.length) { const r = document.createElementNS(NS, 'rect'); for (const [at, v] of [['x', z / 2], ['y', z / 2], ['width', W - z], ['height', H - z]]) r.setAttribute(at, v); drawn.push(r); }
       else if (s.flip_h || s.flip_v) svg.style.transform = `scale(${s.flip_h ? -1 : 1}, ${s.flip_v ? -1 : 1})`;
-      const wide = s.border_art ? 2 * (s.border_art.width || 12) * k() : s.line ? s.line.width * k() : 0;
+      const wide = s.border_art ? z * k() - 4 : s.line ? s.line.width * k() : 0;
       for (const p of drawn) {
         const c = p.cloneNode(false);
         for (const at of ['style', 'filter', 'mask', 'clip-path', 'stroke-dasharray', 'marker-start', 'marker-end']) c.removeAttribute(at);
@@ -5157,7 +5160,7 @@
     hfMade = null;
     let gone = false;
     doc.pages.forEach((pg, i) => {
-      const keep = pg.shapes.filter((s) => !(s.from_master && s.role && s.text && noWords(s)));
+      const keep = pg.shapes.filter((s) => !(s.from_master && ['header', 'footer'].includes(s.role) && s.text && noWords(s)));
       if (keep.length === pg.shapes.length) return;
       pg.shapes = keep;
       gone = true;
@@ -6422,6 +6425,8 @@
     pushUndo(); // the size is part of the whole-publication step
     const cut = doc.pages.map((p) => p.background_fill).filter((f) => f && f.image != null && !f.tile && Array.isArray(f.crop) && f.crop.length === 4)
       .map((f) => { const [l, t, r, b] = f.crop; return [f, (doc.width / Math.max(0.001, 1 - l - r)) / (doc.height / Math.max(0.001, 1 - t - b)), Math.abs(l - r) < 0.001 && Math.abs(t - b) < 0.001]; });
+    const even = (s) => s.kind !== 'group' && isPageBorder(s) && s.x >= 0 && s.y >= 0 && Math.abs(2 * s.x + s.w - doc.width) < 6 && Math.abs(2 * s.y + s.h - doc.height) < 6;
+    const framed = [...doc.pages, ...(doc.masters || [])].flatMap((p) => ((p && p.shapes) || []).filter(even)).map((s) => [s, s.x, s.y]);
     doc.width = w;
     doc.height = h;
     // (a picture behind the page is cut to the new shape, not squashed into it, 0.4.10)
@@ -6429,6 +6434,11 @@
     for (const [f, ratio, middle] of cut) {
       if (!middle && !f.own) f.own = f.crop.slice();
       Object.assign(f, pageCrop(ratio, 1, f.own || null));
+    }
+    // (and a page border made here goes on lying as far inside the edge, 0.4.11)
+    for (const [b, x, y] of framed) {
+      const gx = Math.min(x, w / 4.2), gy = Math.min(y, h / 4.2);
+      Object.assign(b, { x: gx, y: gy, w: w - 2 * gx, h: h - 2 * gy });
     }
     const page = current;
     buildThumbs();
@@ -6447,15 +6457,18 @@
     if (active !== $('pgh')) $('pgh').value = fmtLen(doc.height);
     $('pgport').classList.toggle('on', doc.height >= doc.width);
     $('pgland').classList.toggle('on', doc.width > doc.height);
-    const bg = doc.pages[current] && doc.pages[current].background;
+    const pg = doc.pages[current] || {}, bg = pg.background_fill && pg.background_fill.image == null ? pg.background_fill.color : pg.background_fill ? null : pg.background;
     $('pgbg').value = isHex(bg) ? bg : '#ffffff';
+    syncBackground();
+    syncBorders();
   }
   // Page Design > Background ▾ (0.4.10): pale enough for black words to be read on them
   const PAGE_BLENDS = [['Morning', '#cfe6fa', '#ffffff', 180], ['Sunrise', '#ffd9b8', '#fff6d6', 180], ['Meadow', '#d3efcf', '#ffffff', 180], ['Lilac', '#e3d8f7', '#ffffff', 135], ['Rose', '#fbd6e2', '#fff5f8', 135], ['Lemon', '#fff2a8', '#ffffff', 135], ['Sea', '#c4ebe8', '#dcebfb', 90], ['Peach', '#ffd8cc', '#ffffff', 90], ['Mint', '#cdf1e1', '#ffffff', 90], ['Silver', '#dfe3e8', '#ffffff', 180], ['Party', '#fbd6ec', '#d5e6fc', 135], ['Autumn', '#f7d9b0', '#f3ead9', 135]];
   /** This page's background: `fill` as a shape has one (null: none). */
   function setPageFill(fill) {
     if (!doc || busy) return;
-    const plain = fill && fill.image == null && !fill.color2;
+    if (!fill && !doc.pages[current].background && !doc.pages[current].background_fill) return;
+    const plain = fill && fill.image == null && !fill.color2 && !fill.pattern;
     setPageBackground(plain ? fill.color : null, false, plain ? null : fill, plain ? fill.sc : null);
   }
   function fillBackgrounds() {
@@ -6464,10 +6477,11 @@
     const group = (title, list) => {
       box.appendChild(mk('h3', '', title));
       const grid = mk('div', 'partcells');
-      for (const [key, name, css, pick] of list) {
+      for (const [key, name, css, pick, same] of list) {
         const b = mk('button', 'part'), pic = mk('span', 'partpic');
         b.dataset.bg = key;
-        b.title = 'Page background: ' + name;
+        b.opSame = same;
+        b.title = key === 'none' ? 'Takes the background off this page' : 'Page background: ' + name;
         pic.style.background = css;
         b.append(pic, mk('span', '', name));
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); pick(); });
@@ -6475,15 +6489,68 @@
       }
       box.appendChild(grid);
     };
+    const plain = (c) => (pg) => !pg.background_fill && (pg.background || '').toLowerCase() === c.toLowerCase();
+    group('This page', [
+      ['none', 'None', 'linear-gradient(to top left, #fff 48%, #a4262c 48.5%, #a4262c 51.5%, #fff 52%)', () => setPageFill(null), (pg) => !pg.background_fill && !pg.background],
+      ['white', 'White', '#ffffff', () => setPageFill({ color: '#ffffff' }), plain('#ffffff')],
+    ]);
     // (the publication's own colours, much lighter, change with its scheme)
     const own = colors && colors.length >= 8 && colors.every(isHex) ? S.ACCENTS.flatMap((i) => ['+204', '+153'].map((q) => [i + q, S.compute(i + q, colors)])).filter(([, c], i, l) => c !== '#ffffff' && l.findIndex((x) => x[1] === c) === i).slice(0, 6) : [];
-    const pale = own.length >= 3 ? own.map(([ref, c], i) => ['s' + i, 'Scheme ' + (i + 1), c, () => setPageFill({ color: c, sc: ref })])
-      : OpenPubParts.COLORS.slice(0, 6).map((c, i) => ['c' + i, 'Pale ' + c.name.toLowerCase(), c.p, () => setPageFill({ color: c.p })]);
+    const pale = own.length >= 3 ? own.map(([ref, c], i) => ['s' + i, 'Scheme ' + (i + 1), c, () => setPageFill({ color: c, sc: ref }), plain(c)])
+      : OpenPubParts.COLORS.slice(0, 6).map((c, i) => ['c' + i, 'Pale ' + c.name.toLowerCase(), c.p, () => setPageFill({ color: c.p }), plain(c.p)]);
     group(own.length >= 3 ? "This publication's colours" : 'Pale colours', pale);
-    group('Two colours', PAGE_BLENDS.map(([name, a, b, angle], i) => ['b' + i, name, `linear-gradient(${angle}deg, ${a}, ${b})`, () => setPageFill({ color: a, color2: b, angle, blend: 'soft', opacity: 1 })]));
-    group('Textures', L.TEXTURES.map((t) => ['t-' + t.id, t.name, `url("${L.texture(t.id).url}") 0 0 / 60px 60px`, () => textureBackground(t.id)]));
-    const p = selAnyPicture();
-    $('bgsel').disabled = !canBeBackground(p);
+    group('Two colours', PAGE_BLENDS.map(([name, a, b, angle], i) => ['b' + i, name, `linear-gradient(${angle}deg, ${a}, ${b})`, () => setPageFill({ color: a, color2: b, angle, blend: 'soft', opacity: 1 }), ({ background_fill: f }) => !!f && f.image == null && !f.pattern && !f.radial && f.color === a && f.color2 === b && f.angle === angle]));
+    group('Textures', L.TEXTURES.map((t) => ['t-' + t.id, t.name, `url("${L.texture(t.id).url}") 0 0 / 60px 60px`, () => textureBackground(t.id), ({ background_fill: f }) => !!f && f.image != null && !!f.tile && f.color === L.texture(t.id).color]));
+    $('bgsel').disabled = !canBeBackground(selAnyPicture());
+    syncBackground();
+  }
+  /** What the menu shows of this page's background. */
+  function syncBackground() {
+    const pg = doc && doc.pages[current];
+    if (!pg) return;
+    const f = pg.background_fill, picture = !!f && f.image != null;
+    $('pgbgnone').disabled = !f && !pg.background;
+    for (const b of $('bglist').querySelectorAll('[data-bg]')) b.setAttribute('aria-pressed', String(!!b.opSame && b.opSame(pg)));
+    const c = f && !picture ? f.color : pg.background;
+    if (isHex(c)) $('bgc1').value = c;
+    if (f && !picture && isHex(f.pattern ? f.back : f.color2)) $('bgc2').value = f.pattern ? f.back : f.color2;
+    $('bgdir').value = picture || !f || !f.color2 || f.pattern ? '' : f.radial ? 'middle' : String(f.angle || 0);
+    // (a blend or a pattern from Publisher that isn't in the list)
+    const blend = [...$('bgdir').options].some((o) => o.value === $('bgdir').value && o.value !== 'asis');
+    if (!blend || $('bgdir').selectedIndex < 0) $('bgdir').value = 'asis';
+    $('bgpat').value = (f && !picture && f.pattern) || '';
+    if ($('bgpat').selectedIndex < 0) $('bgpat').value = 'asis';
+    $('bgfaint').disabled = !picture;
+    const o = picture && f.opacity != null ? f.opacity : 1;
+    $('bgfaint').value = [...$('bgfaint').options].map((x) => x.value).sort((x, y) => Math.abs(x - o) - Math.abs(y - o))[0];
+    $('pgbgoff').disabled = !doc.pages.some((p) => p.background || p.background_fill);
+    $('pgbgall').disabled = doc.pages.length < 2;
+  }
+  /** A background of one's own, from the boxes in the menu. */
+  function ownBackground(from) {
+    const now = doc && doc.pages[current] && doc.pages[current].background_fill;
+    if ((from === 'bgc1' || from === 'bgc2') && now && now.image == null && (now.pattern || now.color2)) {
+      // (only that colour changes: a blend from Publisher keeps its direction and what is between)
+      const f = clone(now), c = $(from).value;
+      if (from === 'bgc1') f.color = c; else f[f.pattern ? 'back' : 'color2'] = c;
+      if (Array.isArray(f.stops) && f.stops.length) f.stops[from === 'bgc1' ? 0 : f.stops.length - 1][0] = c;
+      delete f.sc;
+      setPageFill(f);
+      return;
+    }
+    // (two colours the same, as on a white page, would show nothing)
+    if ((from === 'bgdir' || from === 'bgpat') && $(from).value && $('bgc1').value === $('bgc2').value) $('bgc2').value = $('bgc1').value === '#cfe6fa' ? '#ffffff' : '#cfe6fa';
+    if (from === 'bgc2' && !$('bgdir').value && !$('bgpat').value) $('bgdir').value = '180'; // (else the second colour would show nowhere)
+    if (from === 'bgdir' && $('bgdir').value) $('bgpat').value = '';
+    if (from === 'bgpat' && $('bgpat').value) $('bgdir').value = '';
+    const color = $('bgc1').value, back = $('bgc2').value, chosen = (id) => ($(id).value === 'asis' ? '' : $(id).value), dir = chosen('bgdir'), pattern = chosen('bgpat');
+    setPageFill(pattern ? { color, back, pattern, opacity: 1 } : dir === 'middle' ? { color, color2: back, radial: true, blend: 'soft', opacity: 1 }
+      : dir ? { color, color2: back, angle: +dir, blend: 'soft', opacity: 1 } : { color });
+  }
+  /** How strongly the picture behind the page shows (1: as it is). */
+  function faintBackground(v) {
+    const f = doc && doc.pages[current] && doc.pages[current].background_fill;
+    if (f && f.image != null && v > 0 && v <= 1) setPageFill(Object.assign(clone(f), { opacity: v }));
   }
   async function textureBackground(id) {
     const t = OpenPubLooks.texture(id), d = doc, page = current, image = await textureNumber(id);
@@ -6591,13 +6658,223 @@
     }
     syncToolbar();
   }
-  function addPageBorder() {
-    if (!doc) return;
-    const m = Math.min(36, doc.width / 8, doc.height / 8);
-    addShape({ kind: 'shape', shape_type: 1, x: m, y: m, w: doc.width - 2 * m, h: doc.height - 2 * m, line: { color: '#000000', width: 1.5 }, wrap: 'none' }, false);
+  // ---- Page Design > Page border ▾ (0.4.11) ----------------------------------------------------
+  // The border is an ordinary outline (role 'pageborder'), so Shape Format has everything else
+  // for it. Borders made before, or in Publisher, are known by where they lie.
+  const BORDER_LINES = [
+    ['thin', 'Thin line', { width: 0.75 }], ['medium', 'Medium line', { width: 1.5 }], ['thick', 'Thick line', { width: 4.5 }],
+    ['double', 'Double line', { width: 4.5, compound: 1 }], ['triple', 'Three lines', { width: 6, compound: 4 }],
+    ['thickthin', 'Thick, thin', { width: 6, compound: 2 }], ['thinthick', 'Thin, thick', { width: 6, compound: 3 }],
+    ['dash', 'Dashes', { width: 2.25, dash: 6 }], ['dot', 'Dots', { width: 3, dash: 5 }], ['dashdot', 'Dash, dot', { width: 2.25, dash: 8 }],
+    ['round', 'Rounded', { width: 3 }],
+  ];
+  const BORDER_ART_NAMES = { stars: 'Stars', hearts: 'Hearts', dots: 'Big dots', flowers: 'Flowers', squares: 'Squares', checks: 'Checks', apples: 'Apples', smiles: 'Smiles' };
+  const borderPick = { color: '#000000', size: 16 }; // what the next border is made with
+  const borderRoom = () => Math.min(doc.width, doc.height) / 4.2; // (the furthest in it can go: still round most of the page)
+  const borderGap = () => Math.min(36, doc.width / 8, doc.height / 8);
+  /** An outline round the page: one made here, or one that lies as they do. */
+  function isPageBorder(s) {
+    if (s.hidden || s.rotation) return false;
+    if (s.role === 'pageborder') return s.w >= doc.width / 2 && s.h >= doc.height / 2;
+    return !s.role && [1, 2].includes(s.shape_type) && isHollow(s) && !!(s.line || s.border_art) && s.w >= doc.width * 0.8 && s.h >= doc.height * 0.8
+      && Math.abs(2 * s.x + s.w - doc.width) < 6 && Math.abs(2 * s.y + s.h - doc.height) < 6;
   }
-
-
+  /** The borders round page `i`, of the page itself or, on the master page, of that. */
+  const bordersOf = (i, master = masterMode) => (doc.pages[i] ? doc.pages[i].shapes.filter((s) => !!s.from_master === master && isPageBorder(s)) : []);
+  let menuBorders = []; // the publication's own picture borders, as the menu lists them
+  const theBorder = () => (doc ? bordersOf(current).pop() || null : null);
+  /** Which of the menu's borders `s` is. */
+  function borderKey(s) {
+    if (!s) return 'none';
+    if (s.kind === 'group') return '';
+    if (s.border_art) {
+      const t = s.border_art.tiles || [], own = [...borderImages.entries()].find(([, i]) => t.length && t.every((x) => x === i));
+      return own ? 'a-' + own[0] : 'doc:' + menuBorders.findIndex((d) => d.tiles.join(',') === t.join(','));
+    }
+    const l = s.line;
+    if (!l) return '';
+    if (l.compound) return { 1: 'double', 2: 'thickthin', 3: 'thinthick', 4: 'triple' }[l.compound] || '';
+    if (l.dash) return { 6: 'dash', 5: 'dot', 8: 'dashdot' }[l.dash] || '';
+    return s.shape_type === 2 ? 'round' : l.width <= 1 ? 'thin' : l.width < 3 ? 'medium' : 'thick';
+  }
+  /** Changes this page's border as one step: `change(borders)` alters them and gives back a new one
+   * to put on the page, if there is one. False: it is locked. */
+  function changeBorder(change) {
+    commitEdit();
+    const was = bordersOf(current);
+    if (was.some((s) => s.locked)) { showNotes(["This page's border is locked in place. Right-click it and choose Unlock first."], 5000); return false; }
+    pushUndo(current);
+    const made = change(was);
+    if (made) insertShapes(current, [Object.assign(made, { seq: nextSeq++ })]);
+    borderDone();
+    rerender(current);
+    showSel();
+    updateButtons();
+    syncToolbar();
+    return true;
+  }
+  /** What was selected may have gone with its border. */
+  function borderDone() {
+    if (!sel || !doc.pages[sel.page] || sel.shapes.every((s) => doc.pages[sel.page].shapes.includes(s))) return;
+    sel = null;
+    textSel = null;
+    cellSel = null;
+    cropMode = false;
+  }
+  /** Takes borders off page `i`. One that has been written in, or filled, only loses its line. */
+  function dropBorders(i, list) {
+    const pg = doc.pages[i], plain = (s) => s.kind === 'group' || isHollow(s);
+    for (const s of list) if (!plain(s)) for (const key of ['line', 'border_art', 'role']) delete s[key];
+    pg.shapes = pg.shapes.filter((s) => !list.includes(s) || !plain(s));
+  }
+  /** Puts border `key` round this page ('none': takes it off): BORDER_LINES, 'a-' and a picture
+   * border, or 'doc:' and the number of one already in the publication. `more(border)`: what else
+   * to change about it, in the same step. */
+  async function setPageBorder(key, more) {
+    if (!doc || busy) return;
+    const line = BORDER_LINES.find((b) => b[0] === key);
+    let art = null;
+    if (!line && key !== 'none') {
+      const d = doc, page = current, master = masterMode;
+      art = key.startsWith('doc:') ? menuBorders[+key.slice(4)] : await borderTiles(key.replace(/^a-/, ''));
+      if (!art || doc !== d || current !== page || masterMode !== master) return;
+    }
+    const old = theBorder();
+    if (key === 'none' && !old) return;
+    changeBorder((was) => {
+      // (one plain outline keeps its place and its colour; anything else makes way for a new one)
+      const keep = key !== 'none' && was.length === 1 && was[0].kind !== 'group' ? was[0] : null;
+      dropBorders(current, was.filter((s) => s !== keep));
+      if (key === 'none') return null;
+      const gap = borderGap(), s = keep || { kind: 'shape', x: gap, y: gap, w: doc.width - 2 * gap, h: doc.height - 2 * gap, wrap: 'none' };
+      s.role = 'pageborder';
+      s.shape_type = key === 'round' ? 2 : 1;
+      if (key === 'round') s.adjust = [1100]; else delete s.adjust;
+      if (art) {
+        s.border_art = Object.assign(clone(art), { size: (s.border_art && s.border_art.size) || borderPick.size });
+        delete s.line;
+      } else {
+        const l = s.line || {};
+        s.line = Object.assign({ color: isHex(l.color) ? l.color : borderPick.color, inset: true }, l.sc ? { sc: l.sc } : {}, line[2]);
+        delete s.border_art;
+      }
+      if (more) more(s);
+      return keep ? null : s;
+    });
+  }
+  /** Changes the look of the border there is (`all`: of each, where there are several; else of the
+   * one the menu shows); without one, makes one. */
+  function editPageBorder(fn, all) {
+    const s = theBorder();
+    if (!s) setPageBorder('medium', fn);
+    else if (s.kind !== 'group') changeBorder((was) => { for (const b of all ? was.filter((x) => x.kind !== 'group') : [s]) { fn(b); b.role = 'pageborder'; } return null; });
+  }
+  function setBorderColor(c) {
+    if (!doc || !isHex(c)) return;
+    borderPick.color = c;
+    editPageBorder((b) => { if (b.line) { b.line.color = c; delete b.line.sc; } }, true);
+  }
+  function setBorderWidth(v) {
+    if (!doc || !(v > 0)) { syncBorders(); return; }
+    const now = theBorder();
+    if (now && now.border_art) { v = Math.max(4, Math.min(72, v)); borderPick.size = v; } else v = Math.max(0.25, Math.min(40, v));
+    editPageBorder((b) => { if (b.border_art) b.border_art.size = v; else if (b.line) b.line.width = v; });
+  }
+  function setBorderGap(v) {
+    if (!doc || v === null || !(v >= 0)) { syncBorders(); return; }
+    v = Math.min(v, borderRoom());
+    editPageBorder((b) => { Object.assign(b, { x: v, y: v, w: doc.width - 2 * v, h: doc.height - 2 * v }); });
+  }
+  /** Every page gets this page's border (`off`: no page has one). */
+  function borderEverywhere(off) {
+    if (!doc || masterMode) return;
+    commitEdit();
+    const mine = off ? [] : bordersOf(current), pages = doc.pages.map((p, i) => i).filter((i) => (off || i !== current) && (mine.length || bordersOf(i).length));
+    if (!pages.length || (!off && !mine.length)) return;
+    if (pages.some((i) => bordersOf(i).some((s) => s.locked))) { showNotes(['A border on one of the pages is locked in place. Right-click it and choose Unlock first.'], 5000); return; }
+    pushUndo();
+    for (const i of pages) {
+      dropBorders(i, bordersOf(i));
+      const mark = (s) => { s.seq = nextSeq++; delete s.locked; (s.children || []).forEach(mark); };
+      for (const s of mine) {
+        // (the frame, not what has been written in it here; and one that is filled lies under
+        // everything on the other pages, or it would cover it)
+        const fresh = clone(s), to = doc.pages[i].shapes;
+        if (s.kind !== 'group') for (const key of ['text', 'image', 'crop', 'link', 'alt']) delete fresh[key];
+        mark(fresh);
+        if (s.kind === 'group' || isHollow(fresh)) to.push(fresh); else to.splice(to.filter((x) => x.from_master).length, 0, fresh);
+      }
+      if (i !== current) redraw(i);
+    }
+    borderDone();
+    rerender(current);
+    showSel();
+    updateButtons();
+    syncToolbar();
+    showNotes([off ? 'No page has a border now. Undo puts them back.' : 'Every page has this border now.'], 4000);
+  }
+  /** A small picture of a border, in the colour chosen. */
+  function borderPicture(key, color) {
+    const c = isHex(color) ? color : '#000000', box = (at, w, more) => `<rect x="${at}" y="${at}" width="${44 - 2 * at}" height="${44 - 2 * at}" fill="none" stroke="${c}" stroke-width="${w}" ${more || ''}/>`;
+    const lines = {
+      thin: box(5, 0.8), medium: box(5, 1.6), thick: box(5, 4), double: box(4, 1.3) + box(8, 1.3), triple: box(3.5, 1.1) + box(6.7, 1.1) + box(9.9, 1.1),
+      thickthin: box(4.5, 3) + box(9, 1), thinthick: box(3.5, 1) + box(8, 3), dash: box(5, 2, 'stroke-dasharray="5.4 3"'), dot: box(5, 2.2, 'stroke-dasharray="2.2 2.6"'),
+      dashdot: box(5, 2, 'stroke-dasharray="6 2.4 2 2.4"'), round: box(5, 2.4, 'rx="7"'), none: '<path d="M10 34L34 10" stroke="#a4262c" stroke-width="1.5"/>',
+    };
+    let inner = lines[key];
+    if (!inner) {
+      const own = BORDER_ART[key.slice(2)], t = own ? null : (menuBorders[+key.slice(4)] || { tiles: [] }).tiles;
+      const at = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3], [0, 3], [0, 2], [0, 1]], tile = [0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7];
+      inner = at.map(([x, y], i) => (own ? `<svg x="${x * 11 + 0.5}" y="${y * 11 + 0.5}" width="10" height="10" viewBox="0 0 64 64">${own}</svg>`
+        : Number.isInteger(t[tile[i]]) ? `<image x="${x * 11 + 0.5}" y="${y * 11 + 0.5}" width="10" height="10" href="${imageUrl(t[tile[i]])}"/>` : '')).join('');
+    }
+    return `<svg viewBox="0 0 44 44" aria-hidden="true">${inner}</svg>`;
+  }
+  function fillBorders() {
+    const box = $('pgblist');
+    box.textContent = '';
+    menuBorders = docBorderArt().filter(({ tiles: t }) => !([...borderImages.values()].includes(t[0]) && t.every((x) => x === t[0])));
+    const group = (title, list) => {
+      if (!list.length) return;
+      box.appendChild(mk('h3', '', title));
+      const grid = mk('div', 'partcells');
+      for (const [key, name] of list) {
+        const b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.border = key;
+        b.title = key === 'none' ? 'Takes the border off this page' : 'Page border: ' + name;
+        b.append(pic, mk('span', '', name));
+        // (the menu stays open: the colour, the width and how far in are chosen beside it)
+        b.addEventListener('click', (e) => { e.stopPropagation(); setPageBorder(key); });
+        grid.appendChild(b);
+      }
+      box.appendChild(grid);
+    };
+    group('Lines', [['none', 'No border'], ...BORDER_LINES]);
+    group('Pictures', Object.keys(BORDER_ART).map((k) => ['a-' + k, BORDER_ART_NAMES[k] || k]));
+    group('In this publication', menuBorders.map((b, i) => ['doc:' + i, 'Border ' + (i + 1)]));
+    syncBorders(true);
+  }
+  /** What the menu shows of this page's border. */
+  function syncBorders(opening) {
+    if (!doc || (!opening && $('pgborderpop').hidden)) return;
+    const s = theBorder(), key = borderKey(s), art = !!(s && s.border_art), group = !!s && s.kind === 'group', color = s && s.line && isHex(s.line.color) ? s.line.color : borderPick.color;
+    const active = document.activeElement, setv = (id, v) => { if ($(id) !== active) $(id).value = v; };
+    for (const b of $('pgblist').querySelectorAll('[data-border]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.border === key));
+      const pic = b.firstChild, look = b.dataset.border + (/^(a-|doc:|none)/.test(b.dataset.border) ? '' : color);
+      if (pic.opLook !== look) { pic.opLook = look; pic.innerHTML = borderPicture(b.dataset.border, color); }
+    }
+    $('pbcolor').value = color;
+    $('pbcolor').disabled = art || group;
+    $('pbwidth').disabled = $('pbgap').disabled = group;
+    $('pbwhat').textContent = art ? 'Size of the pictures' : 'Width';
+    setv('pbwidth', group ? '' : fmtPt(art ? s.border_art.size : s && s.line ? s.line.width : 1.5));
+    setv('pbgap', group ? '' : fmtLen(s ? s.x : borderGap()));
+    $('pbsel').disabled = !s;
+    $('pball').disabled = !s || masterMode || doc.pages.length < 2;
+    $('pbnone').disabled = masterMode || !doc.pages.some((p, i) => bordersOf(i).length);
+    $('pbnote').hidden = masterMode || !bordersOf(current, true).length;
+  }
 
   // ---- drop-down lists ---------------------------------------------------------------------------
   // Every <select> opens a list OpenPub draws in its own page, not the one Windows draws: that
@@ -6675,7 +6952,7 @@
     else if (sel.selectedIndex !== dropList.start) sel.dispatchEvent(new Event('change', { bubbles: true }));
     // the choice made, the keyboard goes back to the page (or the text), as in Publisher: else Esc,
     // Delete and the arrow keys would go on working in the list's box
-    if (keep && sel.closest('#bar, #status') && !resumeTyping() && document.activeElement === sel) view.focus({ preventScroll: true });
+    if (keep && sel.closest('#bar, #status') && !sel.closest('.pop') && !resumeTyping() && document.activeElement === sel) view.focus({ preventScroll: true });
   }
   document.addEventListener('mousedown', (e) => {
     const sel = e.target.closest && e.target.closest('select');
@@ -7616,7 +7893,7 @@
     '#e57373', '#ffb74d', '#fff176', '#81c784', '#4db6ac', '#4fc3f7', '#64b5f6', '#7986cb', '#ba68c8', '#f06292',
     '#ffcdd2', '#ffe0b2', '#fff9c4', '#c8e6c9', '#b2dfdb', '#b3e5fc', '#bbdefb', '#c5cae9', '#e1bee7', '#f8bbd0',
   ];
-  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor'];
+  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor', 'bgc1', 'bgc2', 'pbcolor'];
   const recentColours = [];
   let swatchFor = null;
   /** The colours the publication uses most (up to 10). */
@@ -7669,7 +7946,10 @@
         b.title = names ? names.get(c) + ' (' + c + ')' : c;
         b.setAttribute('aria-label', names ? names.get(c) : 'Colour ' + c);
         b.addEventListener('mousedown', (e) => e.preventDefault());
-        b.addEventListener('click', () => chooseColour(input, c));
+        b.addEventListener('click', (e) => {
+          if (input.closest('#bgpop, #pgborderpop')) e.stopPropagation(); // (that menu stays open for more)
+          chooseColour(input, c);
+        });
         g.appendChild(b);
       }
       p.appendChild(g);
@@ -7865,6 +8145,19 @@
     version++;
     done(list);
   }
+  /** A picture border's eight pictures (corners and sides): { tiles, long }, or null. */
+  async function borderTiles(design) {
+    if (design.startsWith('doc:')) return docBorderArt()[parseInt(design.slice(4), 10)] || null;
+    if (!BORDER_ART[design]) return null;
+    if (!borderImages.has(design)) {
+      const d = doc, png = await svgToPng(BORDER_ART[design], 96);
+      const got = await addImages([png]);
+      if (doc !== d) return null;
+      if (!got || !Number.isInteger(got[0])) { showNotes(["The picture border couldn't be made."]); return null; }
+      borderImages.set(design, got[0]);
+    }
+    return { tiles: new Array(8).fill(borderImages.get(design)) };
+  }
   /** Gives the selected shapes a picture border (`design`: a built-in name, or "doc:<n>" for the
    * n-th border already in the publication), or takes it off (''). */
   async function setBorderArt(design) {
@@ -7872,23 +8165,12 @@
     const shapes = sel.shapes.filter((s) => s.kind !== 'line' && s.kind !== 'group' && s.kind !== 'table');
     if (!shapes.length) return;
     if (!design) { editShapes((s) => { if (shapes.includes(s)) delete s.border_art; }, true); return; }
-    let tiles = null;
-    if (design.startsWith('doc:')) {
-      tiles = docBorders()[parseInt(design.slice(4), 10)] || null;
-    } else if (BORDER_ART[design]) {
-      if (!borderImages.has(design)) {
-        const png = await svgToPng(BORDER_ART[design], 96);
-        const got = await addImages([png]);
-        if (!got || !Number.isInteger(got[0])) { showNotes(["The picture border couldn't be made."]); return; }
-        borderImages.set(design, got[0]);
-      }
-      tiles = new Array(8).fill(borderImages.get(design));
-    }
-    if (!tiles) return;
+    const art = await borderTiles(design);
+    if (!art) return;
     const size = Math.max(4, Math.min(72, num('bordersize') || 16));
     editShapes((s) => {
       if (!shapes.includes(s)) return;
-      s.border_art = { tiles: tiles.slice(), size: (s.border_art && s.border_art.size) || size };
+      s.border_art = Object.assign(clone(art), { size: (s.border_art && s.border_art.size) || size });
       delete s.line;
     }, true);
   }
@@ -7897,13 +8179,18 @@
     v = Math.max(4, Math.min(72, v));
     editShapes((s) => { if (s.border_art) s.border_art.size = v; }, true);
   }
-  /** The picture borders already in the publication (their tiles). */
-  function docBorders() {
+  /** The picture borders already in the publication: { tiles, long (edge pictures longer than wide) }. */
+  function docBorderArt() {
     const seen = new Map();
-    const walk = (s) => { if (s.border_art && Array.isArray(s.border_art.tiles)) seen.set(s.border_art.tiles.join(','), s.border_art.tiles); (s.children || []).forEach(walk); };
+    const walk = (s) => {
+      const b = s.border_art;
+      if (b && Array.isArray(b.tiles)) seen.set(b.tiles.join(','), Object.assign({ tiles: b.tiles.slice() }, b.long && b.long.length ? { long: b.long.slice() } : {}));
+      (s.children || []).forEach(walk);
+    };
     if (doc) for (const p of everyPage()) p.shapes.forEach(walk);
     return [...seen.values()];
   }
+  const docBorders = () => docBorderArt().map((b) => b.tiles);
   /** The border list: the built-in ones, then the publication's own. */
   function fillBorderList() {
     const sel_ = $('borderart');
@@ -9224,8 +9511,9 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'inspagemenu', 'bgbtn', 'duppage', 'selall', 'mastermode', 'paste', 'pastemenu', 'findbtn', 'spellbtn', 'rv-spell', 'rv-check', 'rv-under', 'marks', 'vnormal', 'vmaster', 'vsingle', 'vtwo', 'vz100', 'vzpage', 'vzwidth', 'vzoom', 'sh-bounds', 'sh-guides', 'sh-rulers', 'sh-fields', 'sh-pages', 'sh-scratch', 'sh-objects', 'sh-marks', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'inspagemenu', 'bgbtn', 'duppage', 'selall', 'mastermode', 'paste', 'pastemenu', 'findbtn', 'spellbtn', 'rv-spell', 'rv-check', 'rv-under', 'marks', 'vnormal', 'vmaster', 'vsingle', 'vtwo', 'vz100', 'vzpage', 'vzwidth', 'vzoom', 'sh-bounds', 'sh-guides', 'sh-rulers', 'sh-fields', 'sh-pages', 'sh-scratch', 'sh-objects', 'sh-marks', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgborder', 'colschbtn', 'fontschbtn'], has);
     en(['delpage'], has && doc.pages.length > 1);
+    if (!has) en(['pgbgnone'], false); else syncBackground();
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
     en(['front', 'back', 'fwd', 'bwd', 'fwd1', 'bwd1', 'fwdmenu', 'bwdmenu', 'dup', 'del', 'cut', 'copy', 'h-align', 'h-rot', 'vzsel'], s);
@@ -10542,6 +10830,7 @@
     for (const s of made.shapes) s.seq = nextSeq++;
     const u = union(made.shapes.map(aabb));
     const part = made.shapes.length === 1 ? made.shapes[0] : { kind: 'group', shape_type: 0, x: u.x, y: u.y, w: u.w, h: u.h, children: made.shapes };
+    if (/^b-/.test(id) && made.page) part.role = 'pageborder'; // (Page Design > Page border knows it)
     if (made.wrap) part.wrap = made.wrap; else delete part.wrap; // (text makes way for it, as in Publisher)
     if (!made.page) {
       const p = visibleSpot(u.w, u.h), room = doc.width - L.left - L.right;
@@ -11331,41 +11620,82 @@
     return [msg, ''];
   }
 
-  // ---- "Save the changes first?" -----------------------------------------------------------------
-  // Asked before New or Open replaces a publication with unsaved changes (the program has the
-  // page ask: main.rs `Pending`). Save saves and carries on, Don't save carries on, Cancel (or
-  // Esc) stays with the publication.
-  let askReturn = null;
+  /** Windows' print window: the page stands still until it is closed, and the program is told, so
+   * that it doesn't take that for a page that has stopped answering. */
+  function printNow() {
+    send({ cmd: 'printing', on: true });
+    try { window.print(); } finally { send({ cmd: 'printing', on: false }); }
+  }
+
+  // ---- questions ------------------------------------------------------------------------------
+  // One box for every question that has to be answered before going on (0.4.11: the ones the
+  // program asks too; they were Windows' own boxes): up to three buttons, the first one ready to
+  // press. "Save the changes first?" is asked before New or Open replaces a publication with
+  // unsaved changes, and before the window closes (main.rs `Pending`).
+  let askReturn = null, askDone = null;
   const askOpen = () => !$('ask').hidden;
-  function askUnsaved() {
+  /** `q`: { title, text, yes, no, cancel (what the buttons say; none: no such button), yesHint... };
+   * `done` gets 'yes', 'no' or 'cancel'. */
+  function openAsk(q, done) {
     commitEdit();
     closeMenus();
     hideCtx();
-    $('askq').textContent = `Save the changes to ${doc && doc.name ? '\u201c' + doc.name + '\u201d' : 'this publication'} first?`;
+    hideMini();
+    const before = askDone;
+    askDone = null;
+    if (before) before('cancel'); // (one question at a time: the newest)
+    $('askq').textContent = q.title;
+    $('askd').textContent = q.text;
+    for (const [id, k] of [['asksave', 'yes'], ['askdont', 'no'], ['askcancel', 'cancel']]) {
+      $(id).hidden = !q[k];
+      $(id).textContent = q[k] || '';
+      $(id).title = q[k + 'Hint'] || '';
+    }
     if (!askOpen()) askReturn = document.activeElement;
+    askDone = done;
     $('ask').hidden = false;
     $('asksave').focus();
   }
-  function answerUnsaved(answer) {
+  function answerAsk(answer) {
     if (!askOpen()) return;
     $('ask').hidden = true;
-    const back = askReturn;
-    askReturn = null;
+    const back = askReturn, done = askDone;
+    askReturn = askDone = null;
     if (back && back.isConnected && back !== document.body) back.focus(); else view.focus();
-    if (answer === 'save') send({ cmd: 'save', doc: docJson(), then: 'go' });
-    else send({ cmd: answer === 'dont' ? 'go' : 'stay' });
+    if (done) done(answer);
   }
+  function unsavedAnswer(answer) {
+    if (answer === 'yes') send({ cmd: 'save', doc: docJson(), then: 'go' });
+    else send({ cmd: answer === 'no' ? 'go' : 'stay' });
+  }
+  function askUnsaved(closing) {
+    if (closing) send({ cmd: 'closeAsked' });
+    // (asked again, about something else: what the program waits to do now is the new thing, so
+    // the first question isn't answered)
+    if (askDone === unsavedAnswer) askDone = null;
+    openAsk({
+      title: `Save the changes to ${doc && doc.name ? '\u201c' + doc.name + '\u201d' : 'this publication'} ${closing ? 'before closing' : 'first'}?`,
+      text: "If you don't save, the changes you made since you last saved will be lost.",
+      yes: 'Save', yesHint: closing ? 'Save the publication, then close (S)' : 'Save the publication, then carry on (S)',
+      no: "Don't save", noHint: closing ? 'Close without saving: the changes are lost (N)' : 'Carry on without saving: the changes are lost (N)',
+      cancel: 'Cancel', cancelHint: 'Go back to the publication (Esc)',
+    }, unsavedAnswer);
+  }
+  /** A question of the program's own (main.rs `Question`). */
+  const question = (id, q) => openAsk(q, (value) => send({ cmd: 'answer', id, value }));
   function askKey(e) {
-    const btns = ['asksave', 'askdont', 'askcancel'].map($);
-    const key = e.key.toLowerCase();
-    if (e.key === 'Escape') { e.preventDefault(); answerUnsaved('cancel'); }
+    const btns = ['asksave', 'askdont', 'askcancel'].map($).filter((b) => !b.hidden);
+    const key = e.key.toLowerCase(), plain = !e.ctrlKey && !e.altKey;
+    // (the first letter of a button presses it, if no other starts with it; N is Don't save too)
+    const same = plain && key.length === 1 ? btns.filter((b) => b.textContent[0].toLowerCase() === key) : [];
+    const by = same.length === 1 ? same[0] : key === 'n' && plain ? btns.find((b) => /^Don't/.test(b.textContent)) : null;
+    if (e.key === 'Escape') { e.preventDefault(); answerAsk('cancel'); }
     else if (e.key === 'Tab' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
       const back = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey);
       btns[(btns.indexOf(document.activeElement) + (back ? btns.length - 1 : 1)) % btns.length].focus();
-    } else if (!e.ctrlKey && !e.altKey && key === 's') { e.preventDefault(); answerUnsaved('save'); }
-    else if (!e.ctrlKey && !e.altKey && (key === 'n' || key === 'd')) { e.preventDefault(); answerUnsaved('dont'); }
-    else if (e.key !== 'Enter' && e.key !== ' ') e.preventDefault();
+    } else if (by) { e.preventDefault(); by.click(); }
+    else if ((e.key !== 'Enter' && e.key !== ' ') || !btns.includes(document.activeElement)) { e.preventDefault(); if (!btns.includes(document.activeElement)) btns[0].focus(); }
   }
 
   // ---- the File screen ----------------------------------------------------------------------
@@ -11399,7 +11729,7 @@
     $('filebody').scrollTop = 0;
     if (pane === 'help') findHelp('');
     if (pane === 'options') { fillOptions(); readPrefs(); }
-    if (cur) cur.focus();
+    if (cur && askOpen()) askReturn = cur; else if (cur) cur.focus();
   }
 
   /** Help > Search: only the tips and shortcuts with all of those words (or their beginnings),
@@ -12314,7 +12644,7 @@
     } else showNotes(shortOpenNotes(), doc.newer != null ? 30000 : 0);
     updateButtons();
     syncToolbar();
-    view.focus();
+    if (askOpen()) askReturn = view; else view.focus(); // (a question may be waiting already)
   }
 
   function docJson() {
@@ -12829,7 +13159,7 @@
     busy = true;
     preparePictures(PRINT_DPI).then(preparePrint).then(() => {
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
-      window.print();
+      printNow();
     });
   }
   /** Has the laid-out pages made into a PDF, of sheets this size in points. `box` holds the pages;
@@ -13026,7 +13356,7 @@
     busy = true;
     preparePictures(PRINT_DPI).then(prepareBooklet).then(() => {
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
-      window.print();
+      printNow();
     });
   }
   function exportBookletPdf() {
@@ -13176,7 +13506,7 @@
     preparePictures((pdf ? PDF_DPI : PRINT_DPI) * Math.min(4, Math.max(1, b.k))).then(() => preparePoster(c)).then(() => {
       if (pdf) { sendPdf(b.paper[0], b.paper[1], doPoster.path, null); return; }
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
-      window.print();
+      printNow();
     });
   }
 
@@ -13266,7 +13596,7 @@
     preparePictures(pdf ? PDF_DPI : PRINT_DPI).then(() => prepareSheets(b, pages)).then(() => {
       if (pdf) { sendPdf(b.paper[0], b.paper[1], doSheets.path, document.querySelector('.bside').parentElement); return; }
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
-      window.print();
+      printNow();
     });
   }
 
@@ -13397,6 +13727,16 @@
   for (const id of ['texbtn', 'celltexbtn']) $(id).addEventListener('click', () => fillTextures(id === 'celltexbtn'), true);
   $('addwa').addEventListener('click', () => { if ($('wapop').hidden) fillWordArt(); }, true);
   $('bgbtn').addEventListener('click', () => { if ($('bgpop').hidden) fillBackgrounds(); }, true);
+  for (const id of ['bgc1', 'bgc2', 'bgdir', 'bgpat']) onChange(id, () => ownBackground(id));
+  onChange('bgfaint', (v) => faintBackground(parseFloat(v)));
+  $('pgbgoff').addEventListener('click', () => { closeMenus(); setPageBackground(null, true); });
+  $('pgborder').addEventListener('click', () => { if (doc && $('pgborderpop').hidden) fillBorders(); }, true);
+  onChange('pbcolor', setBorderColor);
+  onChange('pbwidth', (v) => setBorderWidth(parseLen(v, 'pt')));
+  onChange('pbgap', (v) => setBorderGap(parseLen(v)));
+  on('pball', () => borderEverywhere(false));
+  on('pbnone', () => borderEverywhere(true));
+  on('pbsel', () => { const s = theBorder(); closeMenus(); if (s) select(current, s); });
   on('bgfile', () => { closeMenus(); askBackground(); });
   on('bgsel', () => { closeMenus(); pictureToBackground(); });
   $('tsbtn').addEventListener('click', () => { if ($('tspop').hidden) fillTableStyles(); }, true);
@@ -13541,10 +13881,9 @@
   onChange('pgw', () => { const v = pageLen('pgw'); if (doc && v) setPageSize(v, doc.height); else syncPageUi(); });
   onChange('pgh', () => { const v = pageLen('pgh'); if (doc && v) setPageSize(doc.width, v); else syncPageUi(); });
   $('pgbg').addEventListener('change', (e) => setPageBackground(e.target.value));
-  on('pgbgnone', () => setPageBackground(null));
+  on('pgbgnone', () => setPageFill(null));
   // (a gradient or a picture behind the page goes with it)
   on('pgbgall', () => { const pg = doc && doc.pages[current]; if (pg) setPageBackground(pg.background || null, true, pg.background_fill && clone(pg.background_fill), pg.background_sc); });
-  on('pgborder', addPageBorder);
   buildShapeGallery();
   on('findnext', () => findNext());
   on('findclose', hideFind);
@@ -13906,7 +14245,7 @@
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
   for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
-    ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
+    ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pgborder', 'pgborderpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -13915,7 +14254,7 @@
       if (m.parentNode !== home) home.appendChild(m);
       m.hidden = !open;
       $(btn).setAttribute('aria-expanded', String(open));
-      if (open) { syncToolbar(); if (menu === 'textfxpop') fillTextFx(); keepMenuInWindow(m); }
+      if (open) { m.scrollTop = 0; syncToolbar(); if (menu === 'textfxpop') fillTextFx(); keepMenuInWindow(m); }
     });
   }
   /** A menu opens with its left edge under its button; one that would stick out of the window
@@ -14065,7 +14404,7 @@
     resizeTimer = setTimeout(() => keepTyping(() => relayout(true)), 120);
   });
 
-  for (const [id, answer] of [['asksave', 'save'], ['askdont', 'dont'], ['askcancel', 'cancel']]) on(id, () => answerUnsaved(answer));
+  for (const [id, answer] of [['asksave', 'yes'], ['askdont', 'no'], ['askcancel', 'cancel']]) on(id, () => answerAsk(answer));
   // (Ctrl+Shift+8 as in Word, Ctrl+Shift+Y as in Publisher; before the text being typed has them)
   window.addEventListener('keydown', (e) => {
     if (!e.ctrlKey || !e.shiftKey || e.altKey || !doc || fileOpen() || (e.code !== 'Digit8' && e.key.toLowerCase() !== 'y') || document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) return;
@@ -14111,7 +14450,7 @@
     if (ctrl && e.key === '0') { e.preventDefault(); setZoom('fit-width'); return; }
     if (ctrl && key === 'r') e.preventDefault(); // not "reload"
     const t = e.target;
-    if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
+    if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.tagName === 'SELECT' && !((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)))) return;
     // keys typed on a ribbon button (reached with Tab) are for the ribbon, not the page
     if (!ctrl && t.closest && t.closest('#bar')) return;
     if (ctrl && key === 'z') { e.preventDefault(); restore(e.shiftKey ? redoStack : undoStack, e.shiftKey ? undoStack : redoStack); return; }
@@ -14245,6 +14584,7 @@
     options: applyPrefs,
     pagesGo,
     askUnsaved,
+    question,
     note: (msg, ms) => showNotes([msg], ms || 6000),
     saved: (name, path) => {
       if (doc) { doc.name = name; if (path) doc.path = path; delete doc.newer; }
@@ -14294,6 +14634,8 @@
     docJson,
     /** Internals for automated checks (see tools/apptest.js and tools/edittest.js). */
     test: {
+      addImages, newTextBody,
+      askNow: (q) => openAsk(q, (v) => { OpenPubApp.test.asked = v; }),
       doc: () => doc, sheets: () => sheets, select, selectMany, selectAll, startEdit, commitEdit, format, addText, addBasic, addTable, addPage, deletePage, duplicatePage, movePage, duplicate, removeSelected,
       showSpelling, hideSpelling, spell: () => spell, turnText, setDrop, dropNow, toggleContinued,
       shapeEl, goTo, undo: () => restore(undoStack, redoStack), redo: () => restore(redoStack, undoStack), send, exportPdf,
@@ -14315,7 +14657,7 @@
       insertPages, picturePixels, wordArtOf, WA_LOOKS, fillWordArt, pasteTable, setPageFill, textureBackground, pictureToBackground, askBackground, applyGuideLayout, setSnap, snapTo, insertAddress, addressLines, mailRows, goPerson, leaveOut, pasteOnPage,
       addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
-      setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, addPageBorder,
+      setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBorder, bordersOf, borderKey, borderEverywhere,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
       quiet: (v) => { quiet = !!v; }, toLocal, gridHit, rowEdges,

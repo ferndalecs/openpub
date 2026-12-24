@@ -170,7 +170,7 @@ function beside(pop, btn) {
         // Windows' drop-down lists that are in view
         for (const sel of [...panel.querySelectorAll('select')].filter(shown)) await tryList(sel, tab);
         // OpenPub's own menus
-        for (const [b, m] of [['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pastemenu', 'pastepop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['h-addtable', 'tblpop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['linkbtn', 'linkpop']]) {
+        for (const [b, m] of [['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pgborder', 'pgborderpop'], ['pastemenu', 'pastepop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['h-addtable', 'tblpop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['linkbtn', 'linkpop']]) {
           const btn = $(b), pop = $(m);
           if (!btn || !panel.contains(btn) || !shown(btn) || btn.disabled) continue;
           await click(btn);

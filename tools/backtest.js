@@ -11,12 +11,12 @@ suite([
     await tap('t-page'); const u = S().undo; await tap('bgbtn'); await wait(400);
     const all = [...document.querySelectorAll('#bglist [data-bg]')]; check('the menu shows colours, blends and textures', all.length >= 26 && !$('bgpop').hidden, all.length);
     check('with nothing selected the picture row is off', $('bgsel').disabled);
-    await click(mid(all[0])); await wait(300); const c = pg().background; check('a pale colour', /^#[0-9a-f]{6}$/i.test(c || '') && !pg().background_fill && !!back() && S().undo === u + 1 && $('bgpop').hidden, [c, S().undo - u]);
+    await click(mid(all[2])); await wait(300); const c = pg().background; check('a pale colour', /^#[0-9a-f]{6}$/i.test(c || '') && !pg().background_fill && !!back() && S().undo === u + 1 && $('bgpop').hidden, [c, S().undo - u]);
     if (pg().background_sc) check('that follows the scheme', /^[0-7]\+\d+$/.test(pg().background_sc), pg().background_sc);
     await tap('bgbtn'); await wait(300); await pick('#bglist [data-bg="b0"]'); const f = pg().background_fill;
     check('a blend of two colours takes its place', f && f.color2 && f.blend === 'soft' && !pg().background && !pg().background_sc && /gradient/.test(getComputedStyle(back()).backgroundImage), f);
     await press('z', CTRL); await wait(250); check('Undo brings the colour back', pg().background === c && !pg().background_fill);
-    await tap('pgbgnone'); await wait(200); check('None takes it off', !pg().background && !pg().background_fill && !pg().background_sc && !back());
+    await tap('pgbgnone'); await wait(200); check('Remove takes it off', !pg().background && !pg().background_fill && !pg().background_sc && !back());
   }],
   ['a texture', async () => {
     await tap('t-page'); await tap('bgbtn'); await wait(300); await pick('#bglist [data-bg="t-oak"]'); await until(() => !!pg().background_fill); await wait(300);
@@ -63,7 +63,7 @@ suite([
       const f = pg().background_fill, k = 1 - f.crop[0] - f.crop[2], px = T.picturePixels(220).get(f.image); check('a cut picture is sent to the printer sharp enough', px >= Math.floor(T.doc().width / k / 72 * 220), [px, k]);
     }
     // the scheme's colour on every page; the master page's pages
-    await tap('bgbtn'); await wait(300); await click(mid(document.querySelector('#bglist [data-bg]'))); await wait(300); pg().background_sc = pg().background_sc || '1+204'; const sc = pg().background_sc;
+    await tap('bgbtn'); await wait(300); await click(mid(document.querySelectorAll('#bglist [data-bg]')[2])); await wait(300); pg().background_sc = pg().background_sc || '1+204'; const sc = pg().background_sc;
     await tap('bgbtn'); await wait(300); $('pgbgall').scrollIntoView({ block: 'nearest' }); await click(mid($('pgbgall'))); await wait(300); check('Apply to all pages goes on following the scheme', T.doc().pages.every((q) => q.background_sc === sc), T.doc().pages.map((q) => q.background_sc)); await press('z', CTRL); await wait(300);
     T.setMasterMode(true); await wait(300); const same = T.doc().pages.filter((q) => q.master === pg().master).length; T.setPageFill({ color: '#eeeeff', color2: '#ffffff', angle: 90, blend: 'soft', opacity: 1 }); await wait(300); check('on the master page it goes on all of its pages', same > 1 && T.doc().pages.filter((q) => q.background_fill && q.background_fill.color === '#eeeeff').length === same, same);
     T.setMasterMode(false); await wait(300);

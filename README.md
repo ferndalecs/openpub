@@ -314,6 +314,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     with nothing in it is left out of that person's copy (`emptyLine` in `web/render.js`). A page
     background with a texture, or a picture cut to the page or seen through, needs file format 20.
     Suites `inserttest`, `backtest` and `mail2test`.
+  * **Page border and Background menus** (0.4.11). *Page border*: eleven kinds of line and eight picture
+    borders (`BORDER_LINES`, `setPageBorder` in `web/app.js`), with colour, width and distance from the
+    edge, on this page or all of them, and *None* to take it off. The border is an ordinary outline
+    with the role `pageborder`; one drawn before, or in Publisher, is known by where it lies
+    (`bordersOf`). *Background*: none, white, and one of your own from two colours, a blend or a
+    pattern; a picture's strength; off this page or every page. Suite `pgbordertest`.
+  * **One look for every question** (0.4.11): closing with unsaved changes, recovering a copy, a file
+    somebody else has saved and opening a link ask in OpenPub's own box, as New and Open did
+    (`openAsk` in `web/app.js`, `Question` in `app/src/main.rs`). Windows' box is only used when the
+    page has stopped answering, or WebView2 is missing.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

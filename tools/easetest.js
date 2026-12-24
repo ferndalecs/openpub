@@ -416,6 +416,9 @@ const caretAtEnd = () => {
     await wait(100);
     T.send({ cmd: 'new', width: 595, height: 842 });
     await waitFor(() => !ask.hidden);
+    T.send({ cmd: 'new', width: 595, height: 842 }); // (asked again before it is answered)
+    await wait(400);
+    check('asked twice, there is still the one question', !ask.hidden);
     $('askdont').click();
     check('Don\'t save makes the new publication without saving', await waitFor(() => T.doc().pages.length === 1) && ask.hidden);
     T.send({ cmd: 'openPath', path: file });

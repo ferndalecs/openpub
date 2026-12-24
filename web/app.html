@@ -589,14 +589,24 @@
         <div class="gb col">
           <div class="r">
             <label class="swatch" title="Colour behind everything on this page">Colour<input id="pgbg" type="color" value="#ffffff" aria-label="Page background colour"></label>
-            <button id="pgbgnone" title="No background colour on this page">None</button>
+            <button id="pgbgnone" title="Takes the background off this page: its colour, blend, texture or picture">Remove</button>
           </div>
           <div class="r">
             <div class="menu"><button id="bgbtn" class="ib" title="Ready-made backgrounds: pale colours, blends, textures or a picture" aria-haspopup="true" aria-expanded="false" aria-controls="bgpop"><svg class="i"><use href="#i-pagebg"/></svg>Background ▾</button>
               <div class="pop parts" id="bgpop" hidden role="group" aria-label="Page backgrounds"><div id="bglist"></div>
+                <h3>Make your own</h3>
+                <div class="ownlook">
+                  <label class="popfield">Colour <input id="bgc1" type="color" value="#cfe6fa" aria-label="Background colour"></label>
+                  <label class="popfield">Second colour <input id="bgc2" type="color" value="#ffffff" aria-label="Second background colour"></label>
+                  <label class="popfield">Blend <select id="bgdir" aria-label="How the two colours blend"><option value="">One colour</option><option value="180">Top to bottom</option><option value="90">Left to right</option><option value="135">Corner to corner</option><option value="middle">Edges to middle</option><option value="asis" hidden>As it is</option></select></label>
+                  <label class="popfield">Pattern <select id="bgpat" aria-label="Background pattern"><option value="">No pattern</option><option value="8800220088002200">Small dots</option> <option value="0000183c3c180000">Large dots</option> <option value="ff000000ff000000">Stripes across</option> <option value="8888888888888888">Stripes down</option> <option value="8040201008040201">Diagonal stripes</option> <option value="f0f0f0f00f0f0f0f">Checks</option> <option value="ff80808080808080">Grid</option> <option value="ff808080ff080808">Bricks</option> <option value="8142241818244281">Diamonds</option><option value="asis" hidden>As it is</option></select></label>
+                  <label class="popfield" title="A fainter picture or texture makes words easier to read on it">Picture strength <select id="bgfaint" aria-label="How strongly the background picture shows"><option value="1">As it is</option><option value="0.75">A little faint</option><option value="0.5">Faint</option><option value="0.25">Very faint</option><option value="0.1">Barely there</option></select></label>
+                </div>
+                <h3>More</h3>
                 <button id="bgfile" title="The picture is cut to fill the page, behind everything on it">A picture from a file…</button>
                 <button id="bgsel" title="Moves the picture you have selected behind everything on this page">The selected picture</button>
                 <button id="pgbgall" title="Give every page this page's background">Apply to all pages</button>
+                <button id="pgbgoff" title="No page has a background any more">Take the background off every page</button>
               </div>
             </div>
           </div>
@@ -615,7 +625,20 @@
         <div class="gl">Schemes</div>
       </div>
       <div class="grp" role="group" aria-label="Page border">
-        <div class="gb"><button id="pgborder" class="big" title="Add a line around this page, inside its edge (an ordinary rectangle you can restyle or delete)"><svg class="i"><use href="#i-border"/></svg>Page border</button></div>
+        <div class="gb"><div class="menu"><button id="pgborder" class="big" title="A border round this page: lines, dashes, stars, hearts and more" aria-haspopup="true" aria-expanded="false" aria-controls="pgborderpop"><svg class="i"><use href="#i-border"/></svg>Page border ▾</button>
+          <div class="pop parts" id="pgborderpop" hidden role="group" aria-label="Page borders"><div id="pgblist"></div>
+            <p id="pbnote" class="popnote" hidden>This page also shows a border from its master page. Change that one with Edit master page.</p>
+            <h3>Change it</h3>
+            <div class="ownlook">
+              <label class="popfield">Colour <input id="pbcolor" type="color" value="#000000" aria-label="Colour of the border"></label>
+              <label class="popfield"><span id="pbwhat">Width</span> <input id="pbwidth" type="text" inputmode="decimal" aria-label="Width of the border, or size of its pictures, in points"> pt</label>
+              <label class="popfield" title="How far the border is from the edge of the paper. Most printers can't print closer than about half a centimetre.">From the edge <input id="pbgap" type="text" inputmode="decimal" aria-label="How far the border is from the edge of the page"> <span class="unit">cm</span></label>
+            </div>
+            <h3>More</h3>
+            <button id="pbsel" title="Selects the border, so that Shape Format can change everything else about it">Select the border</button>
+            <button id="pball" title="Give every page this page's border">Apply to all pages</button>
+            <button id="pbnone" title="No page has a border any more">Take the border off every page</button>
+          </div></div></div>
         <div class="gl">Border</div>
       </div>
       <div class="grp" role="group" aria-label="Order">
@@ -1540,7 +1563,8 @@
       <h2>Pages, headers and page numbers</h2>
       <div class="howto">
         <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page. For several blank pages at once: <b>Insert</b> &gt; the arrow by <b>Page</b>.</p></div>
-        <div><h3>A background for the page</h3><p><b>Page Design</b> &gt; <b>Background</b>: a pale colour, a blend, a texture or a picture of your own, faint enough to read over. <b>Apply to all pages</b> is in the same menu. A picture already on the page: right-click it and choose <b>Make it the page background</b>.</p></div>
+        <div><h3>A border round the page</h3><p><b>Page Design</b> &gt; <b>Page border</b>: lines, dashes, stars, hearts and more. Its colour, width and how far it is from the edge are in the same menu. <b>No border</b> takes it off again.</p></div>
+        <div><h3>A background for the page</h3><p><b>Page Design</b> &gt; <b>Background</b>: a pale colour, a blend, a texture or a picture of your own, faint enough to read over. Under <b>Make your own</b>, mix two colours or choose a pattern. <b>None</b> or <b>Remove</b> takes it off again, and <b>Apply to all pages</b> is in the same menu. A picture already on the page: right-click it and choose <b>Make it the page background</b>.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Start the page numbers again</h3><p>For a cover or contents page with its own numbers (i, ii, iii): go to the page where the numbers should change, <b>Insert</b> &gt; <b>Page number</b> &gt; <b>Start a new section on this page</b>. Then untick <b>Carry on from the page before</b> or choose another style. Right-clicking a page in the list on the left does it too.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page Design</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
