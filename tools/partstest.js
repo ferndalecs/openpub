@@ -28,7 +28,7 @@ const words = (c) => c.paras.map((p) => p.runs.map((r) => r.text).join('')).join
     for (const [btn, kind] of [['partsbtn', 'page'], ['calbtn', 'calendar'], ['borderbtn', 'border'], ['advbtn', 'advert']]) {
       $(btn).click();
       await wait(150);
-      const pop = $('partpop'), want = P.MENUS[kind].groups.flatMap(([, l]) => l).length, cards = [...pop.querySelectorAll('.part')], r = pop.getBoundingClientRect();
+      const pop = $('partpop'), want = P.MENUS[kind].groups.flatMap(([, l]) => l).length, cards = [...pop.querySelectorAll('.part:not([data-part=none])')], r = pop.getBoundingClientRect();
       const dull = cards.filter((c) => { const w = c.querySelector('.op-page'), q = w && w.getBoundingClientRect(), b = c.getBoundingClientRect(); return !w || !w.querySelector('.op-shape') || q.width > b.width + 1 || q.height > 82 || q.width < 20; }).map((c) => c.dataset.part);
       check(`${P.MENUS[kind].title}: opens under its button, with a picture of each part`, !pop.hidden && pop.parentNode === $(btn).parentNode && cards.length === want && !dull.length && r.right <= innerWidth && r.bottom <= innerHeight, { want, got: cards.length, dull, right: r.right, wide: innerWidth });
       send({ cmd: 'uiPicture', name: 'parts-' + kind }); await wait(450);

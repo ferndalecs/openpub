@@ -636,6 +636,7 @@
               <label class="popfield" title="How far the border is from the edge of the paper. Most printers can't print closer than about half a centimetre.">From the edge <input id="pbgap" type="text" inputmode="decimal" aria-label="How far the border is from the edge of the page"> <span class="unit">cm</span></label>
             </div>
             <h3>More</h3>
+            <button id="pbown" title="The pictures of the border in the colours they are drawn in">The pictures' own colours</button>
             <button id="pbsel" title="Selects the border, so that Shape Format can change everything else about it">Select the border</button>
             <button id="pball" title="Give every page this page's border">Apply to all pages</button>
             <button id="pbnone" title="No page has a border any more">Take the border off every page</button>
@@ -792,6 +793,14 @@
 
     <!-- Shape Format (contextual) -->
     <div class="panel" role="tabpanel" id="p-shape" aria-labelledby="t-shape" hidden>
+      <div class="grp" role="group" aria-label="Shape">
+        <div class="gb">
+          <div class="menu"><button id="chshbtn" class="big" title="Turn this shape or text box into another shape. Its words, colours and size stay." aria-haspopup="true" aria-expanded="false" aria-controls="chshpop"><svg class="i"><use href="#i-exchange"/></svg><span class="two">Change<br>shape ▾</span></button>
+            <div class="pop gallery" id="chshpop" hidden role="group" aria-label="Change it to"></div>
+          </div>
+        </div>
+        <div class="gl">Shape</div>
+      </div>
       <div class="grp" role="group" data-icon="bucket" aria-label="Fill" data-fold="10">
         <div class="gb col">
           <div class="r">
@@ -824,14 +833,17 @@
               <option value="">No gradient</option>
               <option value="180">Top to bottom</option>
               <option value="90">Left to right</option>
-              <option value="135">Diagonal</option>
+              <option value="135">Corner to corner</option>
+              <option value="225">Other corners</option>
+              <option value="middle">Edges to middle</option>
+              <option value="asis" hidden>As it is</option>
             </select>
-            <label class="swatch" title="Second colour of the gradient">To<input id="fill2" type="color" value="#0f6e5f" aria-label="Second gradient colour"></label>
+            <label class="swatch" title="Second colour of the gradient or the pattern">To<input id="fill2" type="color" value="#0f6e5f" aria-label="Second gradient colour"></label>
           </div>
           <div class="r">
             <button id="shadowbtn" class="tog ib" title="Shadow behind the object"><svg class="i"><use href="#i-shadow"/></svg>Shadow</button>
             <label class="swatch" title="Shadow colour">Colour<input id="shadowcolor" type="color" value="#808080" aria-label="Shadow colour"></label>
-            <div class="menu"><button id="fxbtn" class="ib" title="Soft edges, reflection, glow, bevelled edges and 3-D" aria-label="Effects: soft edges, reflection, glow, bevel and 3-D" aria-haspopup="true" aria-expanded="false" aria-controls="fxpop"><svg class="i"><use href="#i-fx"/></svg>Effects ▾</button>
+            <div class="menu"><button id="fxbtn" class="ib" title="Shadows, soft edges, reflection, glow, bevelled edges and 3-D" aria-label="Effects: shadow, soft edges, reflection, glow, bevel and 3-D" aria-haspopup="true" aria-expanded="false" aria-controls="fxpop"><svg class="i"><use href="#i-fx"/></svg>Effects ▾</button>
               <div class="pop parts" id="fxpop" hidden role="group" aria-label="Effects"></div>
             </div>
           </div>
@@ -840,7 +852,28 @@
       </div>
       <div class="grp" role="group" aria-label="WordArt" data-fold="7" id="wagrp" hidden>
         <div class="gb col">
-          <div class="r"><button id="waedit" class="ib" title="Change the words (or double-click the WordArt on the page)"><svg class="i"><use href="#i-text"/></svg>Edit text</button></div>
+          <div class="r"><button id="waedit" class="ib" title="Change the words (or double-click the WordArt on the page)"><svg class="i"><use href="#i-text"/></svg>Edit text</button>
+            <button id="wabold" class="tog" title="Bold letters" aria-label="Bold WordArt"><b>B</b></button>
+            <button id="waital" class="tog" title="Italic letters" aria-label="Italic WordArt"><i>I</i></button>
+            <div class="menu"><button id="waletters" class="ib" title="Letters one above the other, how far apart they are, and how lines of different lengths line up" aria-haspopup="true" aria-expanded="false" aria-controls="waletpop"><svg class="i"><use href="#i-sp"/></svg>Letters ▾</button>
+              <div class="pop ticks" id="waletpop" hidden role="group" aria-label="Letters of the WordArt">
+                <button id="waupright" role="menuitemcheckbox" aria-checked="false" title="The letters stand one above the other, down the page">Upright, down the page</button>
+                <h3>How far apart</h3>
+                <button data-wasp="0.8" role="menuitemradio" aria-checked="false" title="Letters 80% as far apart">Very close</button>
+                <button data-wasp="0.9" role="menuitemradio" aria-checked="false" title="Letters 90% as far apart">Close</button>
+                <button data-wasp="1" role="menuitemradio" aria-checked="false" title="As the font has them">Normal</button>
+                <button data-wasp="1.2" role="menuitemradio" aria-checked="false" title="Letters 120% as far apart">Loose</button>
+                <button data-wasp="1.5" role="menuitemradio" aria-checked="false" title="Letters 150% as far apart">Very loose</button>
+                <label class="popfield">Another amount <input id="waspace" type="number" min="50" max="500" step="10" aria-label="How far apart the letters are, in percent">%</label>
+                <h3>Lines that are shorter</h3>
+                <button data-waal="left" role="menuitemradio" aria-checked="false" title="Shorter lines start at the left">Left</button>
+                <button data-waal="" role="menuitemradio" aria-checked="false" title="Shorter lines are in the middle">In the middle</button>
+                <button data-waal="right" role="menuitemradio" aria-checked="false" title="Shorter lines end at the right">Right</button>
+                <button data-waal="words" role="menuitemradio" aria-checked="false" title="The words of shorter lines are spread across">Words spread out</button>
+                <button data-waal="letters" role="menuitemradio" aria-checked="false" title="The letters of shorter lines are spread across">Letters spread out</button>
+                <button data-waal="stretch" role="menuitemradio" aria-checked="false" title="Shorter lines are stretched to be as wide as the longest">Stretched</button>
+              </div>
+            </div></div>
           <div class="r">
             <input id="wafont" class="picker" title="WordArt font - click for the list, or type a name" aria-label="WordArt font" placeholder="Font" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false">
             <select id="wastyle" title="WordArt shape" aria-label="WordArt shape">
@@ -896,6 +929,12 @@
               <button data-wrap="topbottom" class="tog" title="Text stops above the object and carries on below it - nothing beside it">Top and bottom</button>
               <button data-wrap="front" class="tog" title="The object sits on top of the text, which doesn't move">In front of text</button>
               <button data-wrap="behind" class="tog" title="The object sits behind the text, like a background picture">Behind text</button>
+              <h3>Where the words go</h3>
+              <button data-side="" class="tog" title="Words on the left and on the right of it, where there is room">On both sides</button>
+              <button data-side="left" class="tog" title="Words only to the left of it">Left only</button>
+              <button data-side="right" class="tog" title="Words only to the right of it">Right only</button>
+              <button data-side="largest" class="tog" title="Words only on the side with more room">The wider side only</button>
+              <label class="popfield" title="How far the words keep from it. (Tight keeps this distance at the sides only, as Publisher does.)">Space round it <input id="wrapgap" type="text" inputmode="decimal" aria-label="Space between the object and the text round it"> <span class="unit">cm</span></label>
             </div>
           </div>
         </div>
@@ -904,17 +943,15 @@
       <div class="grp" role="group" data-icon="border" aria-label="Picture border" data-fold="1">
         <div class="gb col">
           <div class="r">
-            <select id="borderart" title="A border made of small pictures around the shape or text box" aria-label="Picture border">
-              <option value="">No picture border</option>
-              <option value="stars">Stars</option>
-              <option value="hearts">Hearts</option>
-              <option value="dots">Dots</option>
-              <option value="flowers">Flowers</option>
-              <option value="squares">Squares</option>
-              <option value="checks">Checks</option>
-              <option value="apples">Apples</option>
-              <option value="smiles">Smiley faces</option>
-            </select>
+            <div class="menu"><button id="borderart" class="ib" title="A border made of small pictures around the shape or text box: stars, snowflakes, balloons and more" aria-haspopup="true" aria-expanded="false" aria-controls="artpop"><svg class="i"><use href="#i-border"/></svg>Pictures ▾</button>
+              <div class="pop parts" id="artpop" hidden role="group" aria-label="Border of small pictures"><div id="artlist"></div>
+                <h3>Change it</h3>
+                <div class="ownlook">
+                  <label class="popfield">Colour <input id="artcolor" type="color" value="#f9c80e" aria-label="Colour of the border's pictures"></label>
+                  <button id="artown" title="The pictures in the colours they are drawn in">Their own colours</button>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="r"><label class="fld" title="How big each picture of the border is (points)">Size<input id="bordersize" type="text" inputmode="decimal" aria-label="Picture border size in points">pt</label></div>
         </div>
@@ -935,6 +972,22 @@
               <option value="4.5">4½ pt</option>
               <option value="6">6 pt</option>
             </select>
+            <div class="menu"><button id="linemore" class="ib" title="Any width, double and triple lines, and other arrowheads" aria-label="More for lines: any width, double lines, arrowheads" aria-haspopup="true" aria-expanded="false" aria-controls="linepop"><svg class="i"><use href="#i-pen"/></svg>More ▾</button>
+              <div class="pop ticks" id="linepop" hidden role="group" aria-label="More for lines">
+                <label class="popfield">Width <input id="linew" type="text" inputmode="decimal" aria-label="Outline width in points">pt</label>
+                <h3>Kind of line</h3>
+                <button data-compound="0" role="menuitemradio" aria-checked="false" title="One line">Single</button>
+                <button data-compound="1" role="menuitemradio" aria-checked="false" title="Two thin lines (from about 3 pt wide)">Double</button>
+                <button data-compound="2" role="menuitemradio" aria-checked="false" title="A thick line and a thin one inside it">Thick, thin</button>
+                <button data-compound="3" role="menuitemradio" aria-checked="false" title="A thin line and a thick one inside it">Thin, thick</button>
+                <button data-compound="4" role="menuitemradio" aria-checked="false" title="Three lines">Three lines</button>
+                <h3>Arrowheads</h3>
+                <div class="tips">
+                  <label class="popfield">Start <select id="tipstart" aria-label="Arrowhead at the start"></select></label><select id="tipstartsize" aria-label="Size of the arrowhead at the start"></select>
+                  <label class="popfield">End <select id="tipend" aria-label="Arrowhead at the end"></select></label><select id="tipendsize" aria-label="Size of the arrowhead at the end"></select>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="r">
             <select id="arrows" title="Arrowheads on a line" aria-label="Arrowheads">
@@ -958,7 +1011,7 @@
         <div class="gl">Outline</div>
       </div>
       <div class="grp" role="group" data-icon="size" aria-label="Size and position in centimetres" data-fold="8">
-        <div class="gb col">
+        <div class="gb"><div class="col">
           <div class="r">
             <label class="fld" title="Distance from the left edge of the page (cm)">X<input id="gx" type="text" inputmode="decimal" aria-label="Horizontal position in centimetres"></label>
             <label class="fld" title="Width (cm)">W<input id="gw" type="text" inputmode="decimal" aria-label="Width in centimetres"></label>
@@ -968,7 +1021,8 @@
             <label class="fld" title="Height (cm)">H<input id="gh" type="text" inputmode="decimal" aria-label="Height in centimetres"></label>
           </div>
         </div>
-        <button id="gkeep" class="tog ib" title="Keep proportions: a new width changes the height with it, and the other way round" aria-pressed="false"><svg class="i"><use href="#i-keep"/></svg>Keep</button>
+          <button id="gkeep" class="tog ib" title="Keep proportions: a new width changes the height with it, and the other way round" aria-pressed="false"><svg class="i"><use href="#i-keep"/></svg>Keep</button>
+        </div>
         <div class="gl">Size &amp; position (cm)</div>
       </div>
       <div class="grp" role="group" aria-label="Align and flip" data-fold="6">
@@ -1225,7 +1279,7 @@
             <div class="menu"><button id="recbtn" class="ib" title="Recolour: the picture in black and white, sepia or shades of one colour" aria-haspopup="true" aria-expanded="false" aria-controls="recpop"><svg class="i"><use href="#i-palette"/></svg>Recolour ▾</button>
               <div class="pop parts" id="recpop" hidden role="group" aria-label="Recolour the picture"></div>
             </div>
-            <div class="menu"><button id="p-fxbtn" class="ib" title="Soft edges, reflection, glow, bevelled edges and 3-D" aria-label="Effects: soft edges, reflection, glow, bevel and 3-D" aria-haspopup="true" aria-expanded="false" aria-controls="fxpop"><svg class="i"><use href="#i-fx"/></svg>Effects ▾</button></div>
+            <div class="menu"><button id="p-fxbtn" class="ib" title="Shadows, soft edges, reflection, glow, bevelled edges and 3-D" aria-label="Effects: shadow, soft edges, reflection, glow, bevel and 3-D" aria-haspopup="true" aria-expanded="false" aria-controls="fxpop"><svg class="i"><use href="#i-fx"/></svg>Effects ▾</button></div>
             <button id="picmark" class="tog ib" title="Watermark: make the picture faint, for putting behind text (then Shape Format > Wrap text > Behind text)"><svg class="i"><use href="#i-wdrop"/></svg>Watermark</button>
             <label class="fld">Shape<select id="picshape" title="Show the picture inside a shape" aria-label="Picture shape">
               <option value="75">Rectangle</option>
@@ -1502,8 +1556,9 @@
         <div><h3>Add text</h3><p><b>Home</b> &gt; <b>Draw text box</b> (or <b>Insert</b> &gt; <b>Text box</b>), then click on the page (or drag to choose the size) and type.</p></div>
         <div><h3>Change text</h3><p>Double-click where you want to type. Or click the box once to select it, then click again in the text - or just start typing to add to the end. While typing, double-click a word to select it. <kbd>Esc</kbd> when done.</p></div>
         <div><h3>Add a picture</h3><p>Drag a picture from File Explorer onto the page, paste one with <kbd>Ctrl+V</kbd> (a screenshot works too), or use <b>Insert</b> &gt; <b>Picture</b>. To add several at once, hold <kbd>Ctrl</kbd> while you choose them.</p></div>
-        <div><h3>Add a shape or a line</h3><p><b>Insert</b> &gt; <b>Shapes</b> (or Rectangle, Ellipse, Line), then click on the page or drag to draw it. Hold <kbd>Shift</kbd> for a square, a circle or a straight line.</p></div>
-        <div><h3>Add WordArt</h3><p><b>Insert</b> &gt; <b>WordArt</b>, type your words in the box that appears, then press <kbd>Esc</kbd>. Double-click WordArt to change its words. <b>Shape Format</b> &gt; <b>WordArt shape</b> bends it into an arch, a circle or a wave - make the box square for a round circle. The menu shows ready-made looks to start from.</p></div>
+        <div><h3>Add a shape or a line</h3><p><b>Insert</b> &gt; <b>Shapes</b> (or Rectangle, Ellipse, Line), then click on the page or drag to draw it. Hold <kbd>Shift</kbd> for a square, a circle or a straight line. Without a mouse: <kbd>Enter</kbd> puts it on the page.</p></div>
+        <div><h3>Change a shape or a line</h3><p>A line has a handle at each end: drag one (hold <kbd>Shift</kbd> to keep the line level). Many shapes have <b>yellow handles</b>: drag one to move the point of a speech bubble, round the corners more, or make an arrow thicker. <b>Shape Format</b> &gt; <b>Change shape</b> turns it into another shape and keeps its words and colours. The pencil in <b>Outline</b> has any width, double lines and arrowheads.</p></div>
+        <div><h3>Add WordArt</h3><p><b>Insert</b> &gt; <b>WordArt</b>, type your words in the box that appears, then press <kbd>Esc</kbd>. Double-click WordArt to change its words. <b>Shape Format</b> &gt; <b>WordArt shape</b> bends it into an arch, a circle or a wave - make the box square for a round circle. <b>Letters</b> puts them further apart, or one above the other. The menu shows ready-made looks to start from.</p></div>
         <div><h3>Change how OpenPub works</h3><p><b>File</b> &gt; <b>Options</b>: measure in inches or millimetres, choose what shows when OpenPub starts, the language of new text, the folder to save in, and more. Each change is kept straight away.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>
@@ -1537,12 +1592,12 @@
       <div class="howto">
         <div><h3>Fill the picture frames of a design, or add your own</h3><p>Click <b>Click to add a picture</b> in a frame and choose one, or drop a picture on it. The picture fills the frame and its edges are cut off to fit. Drop several pictures on a frame and they fill the empty frames on that page. <b>Insert</b> &gt; <b>Placeholder</b> adds a frame of your own. An empty frame's words are never printed. <b>Picture</b> &gt; <b>Take out</b> empties a frame again.</p></div>
         <div><h3>A squashed or stretched picture</h3><p>Select it, then <b>Picture</b> &gt; <b>Fit</b> (the frame takes the picture's shape) or <b>Fill</b> (the frame stays and the edges are cut off).</p></div>
-        <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
+        <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background. The same menu has the side the words go on, and how much space is left.</p></div>
         <div><h3>Recolour a picture</h3><p>Click the picture, then <b>Picture</b> &gt; <b>Recolour</b>: black and white, sepia, one of the publication's own colours, or <b>Another colour</b> - your school's, for example. <b>No recolour</b> puts its own colours back.</p></div>
         <div><h3>Put a caption with a picture</h3><p>Select the picture, then <b>Picture</b> &gt; <b>Caption</b>: choose where the words go and type them. The picture and its caption move together. To crop the picture afterwards, right-click it and choose <b>Ungroup</b> first.</p></div>
         <div><h3>Describe a picture for people who can't see it</h3><p>Select it, then <b>Picture</b> &gt; <b>Alt text</b>, and say in a sentence what it shows. A screen reader reads it out, in Word documents and PDFs too. <b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> finds pictures without one.</p></div>
         <div><h3>Swap two pictures</h3><p>Click one, hold <kbd>Ctrl</kbd> and click the other, then <b>Picture</b> &gt; <b>Swap</b>. The frames stay where they are.</p></div>
-        <div><h3>Soft edges, glow, bevel and 3-D</h3><p>Click a picture, shape or WordArt, then <b>Shape Format</b> &gt; <b>Effects</b>: soft edges fade it into the page, a reflection mirrors it below, a <b>glow</b> puts a soft colour round it, a <b>bevel</b> gives it edges that catch the light, and <b>3-D</b> makes a shape or picture a solid block. <b>None</b> takes them off.</p></div>
+        <div><h3>Shadows, soft edges, glow, bevel and 3-D</h3><p>Click a picture, shape or WordArt, then <b>Shape Format</b> &gt; <b>Effects</b>: a <b>shadow</b> can be soft or hard and go any way, soft edges fade it into the page, a reflection mirrors it below, a <b>glow</b> puts a soft colour round it, a <b>bevel</b> gives it edges that catch the light, and <b>3-D</b> makes a shape or picture a solid block. <b>None</b> takes them off.</p></div>
         <div><h3>Fill a shape with a texture or a photo</h3><p>Select the shape, then <b>Shape Format</b> &gt; <b>Texture</b>: paper, wood, grass and more, or <b>A picture from a file</b>. For table cells, use <b>Table</b> &gt; <b>Texture</b>.</p></div>
         <div><h3>A faint picture behind text (watermark)</h3><p>Select the picture, <b>Picture</b> &gt; <b>Watermark</b>, then <b>Shape Format</b> &gt; <b>Wrap text</b> &gt; <b>Behind text</b>. <b>See-through</b> sets how faint.</p></div>
       </div>
@@ -1566,7 +1621,7 @@
       <h2>Pages, headers and page numbers</h2>
       <div class="howto">
         <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. If the new size is smaller, what no longer fits is put beside the page, on the grey, for you to drag back. Things on the master page appear on every page. For several blank pages at once: <b>Insert</b> &gt; the arrow by <b>Page</b>.</p></div>
-        <div><h3>A border round the page</h3><p><b>Page Design</b> &gt; <b>Page border</b>: lines, dashes, stars, hearts and more. Its colour, width and how far it is from the edge are in the same menu. <b>No border</b> takes it off again.</p></div>
+        <div><h3>A border round the page</h3><p><b>Page Design</b> &gt; <b>Page border</b>: lines, dashes, stars, snowflakes, balloons and more. Its colour, width and how far it is from the edge are in the same menu. <b>No border</b> takes it off again.</p></div>
         <div><h3>A background for the page</h3><p><b>Page Design</b> &gt; <b>Background</b>: a pale colour, a blend, a texture or a picture of your own, faint enough to read over. Under <b>Make your own</b>, mix two colours or choose a pattern. <b>None</b> or <b>Remove</b> takes it off again, and <b>Apply to all pages</b> is in the same menu. A picture already on the page: right-click it and choose <b>Make it the page background</b>.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Start the page numbers again</h3><p>For a cover or contents page with its own numbers (i, ii, iii): go to the page where the numbers should change, <b>Insert</b> &gt; <b>Page number</b> &gt; <b>Start a new section on this page</b>. Then untick <b>Carry on from the page before</b> or choose another style. Right-clicking a page in the list on the left does it too.</p></div>

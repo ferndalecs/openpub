@@ -150,7 +150,9 @@ await section('rotation', async () => {
   const c = centre(box), rr = rect(rot), th = 47 * Math.PI / 180, R = 120;
   drag(rot, { x: rr.left + 6, y: rr.top + 6 }, { x: c.x + R * Math.sin(th), y: c.y - R * Math.cos(th) }, { shiftKey: true });
   check('drag the rotate handle (Shift snaps to 15°)', A.rotation === 45, A.rotation);
-  drag(document.querySelector('.selbox .h.rot'), { x: c.x, y: c.y - 60 }, { x: c.x + R * Math.sin(th), y: c.y - R * Math.cos(th) });
+  // (taken hold of where it is now: the turn goes by where the handle was pressed, 0.4.13)
+  const rot2 = document.querySelector('.selbox .h.rot'), r2 = rect(rot2);
+  drag(rot2, { x: r2.left + r2.width / 2, y: r2.top + r2.height / 2 }, { x: c.x + R * Math.sin(th), y: c.y - R * Math.cos(th) });
   check('drag without Shift is free', near(A.rotation, 47, 1.5), A.rotation);
   // resizing a rotated shape keeps the opposite edge in place
   T.setRotation(45);

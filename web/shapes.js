@@ -48,7 +48,7 @@
     23: ['5400', 'm,10800qy10800,,21600,10800,10800,21600,,10800xm@0,10800qy10800@2@1,10800,10800@0@0,10800xe', 'val #0;sum width 0 #0;sum height 0 #0;prod @0 2929 10000;sum width 0 @3;sum height 0 @3', '3163,3163,18437,18437', 'r'],
     32: ['', 'm,l21600,21600e', '', '', 'or'],
     34: ['10800', 'm,l@0,0@0,21600,21600,21600e', 'val #0', '', 'o'],
-    38: ['', 'm,c@0,0@1,5400@1,10800@1,16200@2,21600,21600,21600e', 'mid #0 0;val #0;mid #0 21600', '', 'or'],
+    38: ['10800', 'm,c@0,0@1,5400@1,10800@1,16200@2,21600,21600,21600e', 'mid #0 0;val #0;mid #0 21600', '', 'or'],
     41: ['-8280,24300,-1800,4050', 'm@0@1l@2@3nfem,l21600,r,21600l,21600nsxe', 'val #0;val #1;val #2;val #3', '', ''],
     42: ['-10080,24300,-3600,4050,-1800,4050', 'm@0@1l@2@3@4@5nfem,l21600,r,21600l,21600nsxe', 'val #0;val #1;val #2;val #3;val #4;val #5', '', ''],
     43: ['23400,24400,25200,21600,25200,4050,23400,4050', 'm@0@1l@2@3@4@5@6@7nfem,l21600,r,21600l,21600nsxe', 'val #0;val #1;val #2;val #3;val #4;val #5;val #6;val #7', '', ''],
@@ -223,6 +223,111 @@
     198: button({ 6: DARKEN_LESS, 7: DARKEN }),
     199: button({ 6: DARKEN }),
     200: button({ 6: DARKEN }),
+  };
+
+  // The yellow handles: where Office puts them and how far they go, as in its definitions
+  // (tools/vmlshapes.py --handles): 'position;x range;y range', '|' between them, ';s' where the
+  // axes change places on a shape taller than wide. '#0' is the first adjust value.
+  const HANDLES = {
+    // BEGIN HANDLES
+    2: '#0,topLeft;0,10800;;s',
+    5: '#0,topLeft;0,21600;',
+    7: '#0,topLeft;0,21600;',
+    8: '#0,bottomRight;0,10800;',
+    9: '#0,topLeft;0,10800;',
+    10: '#0,topLeft;0,10800;;s',
+    11: '#0,topLeft;0,10800;;s',
+    13: '#0,#1;0,21600;0,10800',
+    15: '#0,topLeft;0,21600;',
+    16: 'topLeft,#0;;0,21600;s',
+    17: '#0,bottomRight;0,9000;',
+    21: '#0,topLeft;0,10800;;s',
+    22: 'center,#0;;0,10800',
+    23: '#0,center;0,10800;',
+    34: '#0,center;;',
+    38: '#0,center;;',
+    41: '#0,#1;;|#2,#3;;',
+    42: '#0,#1;;|#2,#3;;|#4,#5;;',
+    43: '#0,#1;;|#2,#3;;|#4,#5;;|#6,#7;;',
+    44: '#0,#1;;|#2,#3;;',
+    45: '#0,#1;;|#2,#3;;|#4,#5;;',
+    46: '#0,#1;;|#2,#3;;|#4,#5;;|#6,#7;;',
+    47: '#0,#1;;|#2,#3;;',
+    48: '#0,#1;;|#2,#3;;|#4,#5;;',
+    49: '#0,#1;;|#2,#3;;|#4,#5;;|#6,#7;;',
+    50: '#0,#1;;|#2,#3;;',
+    51: '#0,#1;;|#2,#3;;|#4,#5;;',
+    52: '#0,#1;;|#2,#3;;|#4,#5;;|#6,#7;;',
+    53: '#0,bottomRight;2700,8100;|center,#1;;0,7200',
+    54: '#0,topLeft;2700,8100;|center,#1;;14400,21600',
+    55: '#0,topLeft;0,21600;',
+    57: '#0,center;0,7200;',
+    58: '#0,center;0,10800;',
+    59: '#0,center;0,10800;',
+    60: '#0,center;0,10800;',
+    61: '#0,#1;;',
+    62: '#0,#1;;',
+    63: '#0,#1;;',
+    64: 'topLeft,#0;;0,4459|#1,bottomRight;8640,12960;',
+    65: '#0,bottomRight;10800,21600;',
+    66: '#0,#1;0,21600;0,10800',
+    67: '#1,#0;0,10800;0,21600',
+    68: '#1,#0;0,10800;0,21600',
+    69: '#0,#1;0,10800;0,10800',
+    70: '#0,#1;0,10800;0,10800',
+    76: '#0,topLeft;@2,@1;|#1,#2;@0,10800;0,@0',
+    77: '#0,topLeft;@2,21600;|topLeft,#1;;0,@3|#2,#3;0,@0;@1,10800',
+    78: '#0,topLeft;0,@2;|bottomRight,#1;;0,@3|#2,#3;@0,21600;@1,10800',
+    79: 'topLeft,#0;;@2,21600|#1,topLeft;0,@3;|#3,#2;@1,10800;0,@0',
+    80: 'topLeft,#0;;0,@2|#1,bottomRight;0,@3;|#3,#2;@1,10800;@0,21600',
+    81: '#0,topLeft;@2,10800;|topLeft,#1;;0,@3|#2,#3;0,@0;@1,10800',
+    82: 'topLeft,#0;;@2,10800|#1,topLeft;0,@3;|#3,#2;@1,10800;0,@0',
+    83: 'topLeft,#0;;@2,@1|#1,topLeft;@0,@3;|#3,#2;@1,10800;0,@0',
+    84: '#0,topLeft;0,10800;;s',
+    85: 'topLeft,#0;;0,10800',
+    86: 'bottomRight,#0;;0,10800',
+    87: 'center,#0;;0,@8|topLeft,#1;;@9,@10',
+    88: 'center,#0;;0,@8|bottomRight,#1;;@9,@10',
+    89: '#0,topLeft;@2,@9;|#1,#2;@4,21600;0,@0',
+    90: '#0,topLeft;@2,@9;|#1,#2;@4,21600;0,@0',
+    91: '#0,#1;12427,21600;0,6079',
+    92: '#0,center;0,10800;',
+    93: '#0,#1;3375,21600;0,10800',
+    94: '#0,#1;0,21600;0,10800',
+    96: 'center,#0;;15510,17520',
+    97: 'topLeft,#0;;0,5400',
+    98: '#0,topLeft;0,5400;',
+    102: 'bottomRight,#0;;@40,@29|bottomRight,#1;;@27,@21|#2,bottomRight;@44,@22;',
+    103: 'topLeft,#0;;@37,@27|topLeft,#1;;@25,@20|#2,bottomRight;0,@40;',
+    104: '#0,topLeft;@37,@27;|#1,topLeft;@25,@20;|bottomRight,#2;;0,@40',
+    105: '#0,bottomRight;@40,@29;|#1,bottomRight;@27,@21;|bottomRight,#2;;@44,@22',
+    106: '#0,#1;;',
+    107: '#0,bottomRight;@5,@47;|center,#1;;@10,@43|topLeft,#2;;@27,@45',
+    108: '#0,topLeft;@5,@43;|center,#1;;@39,@31|topLeft,#2;;@41,@24',
+    178: '#0,#1;;|#2,#3;;',
+    179: '#0,#1;;|#2,#3;;',
+    180: '#0,#1;;|#2,#3;;',
+    181: '#0,#1;;|#2,#3;;',
+    182: '#0,topLeft;@2,@1;|#1,#2;@0,10800;0,@5',
+    183: '#0,center;2700,10125;',
+    184: '#0,center;0,18900;',
+    185: '#0,topLeft;0,10800;;s',
+    186: 'topLeft,#0;;0,5400;s',
+    187: '#0,center;0,10800;',
+    188: 'topLeft,#0;;0,2229|#1,bottomRight;8640,12960;',
+    189: '#0,topLeft;0,5400;;s',
+    190: '#0,topLeft;0,5400;;s',
+    191: '#0,topLeft;0,5400;;s',
+    192: '#0,topLeft;0,5400;;s',
+    193: '#0,topLeft;0,5400;;s',
+    194: '#0,topLeft;0,5400;;s',
+    195: '#0,topLeft;0,5400;;s',
+    196: '#0,topLeft;0,5400;;s',
+    197: '#0,topLeft;0,5400;;s',
+    198: '#0,topLeft;0,5400;;s',
+    199: '#0,topLeft;0,5400;;s',
+    200: '#0,topLeft;0,5400;;s',
+    // END HANDLES
   };
 
   const FD = 65536; // angles are in 1/65536 degree
@@ -504,7 +609,39 @@
       if (t > b) [t, b] = [b, t];
       text = [l, t, r, b];
     }
-    return { subs, nMain, text };
+    return { subs, nMain, text, val, CW, CH, sx, sy };
+  }
+
+  /** The yellow handles of a shape: [{ x, y }] in shape coordinates, and with `move` = [which, x, y]
+   * the adjust values once that handle is dragged there. */
+  function handles(shape, move) {
+    const type = shape.shape_type, def = HANDLES[type] && definition(type);
+    if (!def || !(shape.w > 0) || !(shape.h > 0) || (shape.path && shape.path.d)) return move ? null : [];
+    const r = evaluate(def, shape);
+    const defaults = def[0] ? def[0].split(',') : [];
+    const list = HANDLES[type].split('|').map((q) => {
+      let [pos, xr, yr, sw] = q.split(';');
+      let [px, py] = pos.split(',');
+      if (sw && shape.h > shape.w) { [px, py] = [py, px]; [xr, yr] = [yr, xr]; }
+      const at = (t, far) => (/^(topLeft)$/.test(t) ? 0 : t === 'bottomRight' ? far : t === 'center' ? far / 2 : r.val(t));
+      return { px, py, xr, yr, x: at(px, r.CW) * r.sx, y: at(py, r.CH) * r.sy };
+    });
+    if (!move) return list.map((h) => ({ x: h.x, y: h.y }));
+    const h = list[move[0]];
+    if (!h) return null;
+    const adjust = (shape.adjust || []).slice();
+    for (let i = 0; i < defaults.length; i++) if (adjust[i] == null) adjust[i] = +defaults[i] || 0;
+    const set = (t, range, v) => {
+      if (t[0] !== '#') return;
+      if (range) {
+        const [a, b] = range.split(',').map((x) => r.val(x));
+        v = Math.max(Math.min(a, b), Math.min(Math.max(a, b), v));
+      }
+      adjust[+t.slice(1)] = Math.round(Math.max(-2e6, Math.min(2e6, v)));
+    };
+    set(h.px, h.xr, move[1] / r.sx);
+    set(h.py, h.yr, move[2] / r.sy);
+    return adjust;
   }
 
   function toSvg(contours) {
@@ -620,4 +757,5 @@
   };
   // for tools and tests: the definition [adjust defaults, path, formulas, text rectangle, flags]
   root.OpenPubGeometry.definition = definition;
+  root.OpenPubGeometry.handles = handles;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2198,6 +2198,21 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
 mod tests {
     use super::*;
 
+    /// Two functions of one name in the page's program: the second would silently take the place of
+    /// the first (0.4.13: the letter shapes of Home > Text effects stopped working).
+    #[test]
+    fn no_function_of_the_page_is_there_twice() {
+        for (file, text) in [("app.js", include_str!("../../web/app.js")), ("render.js", include_str!("../../web/render.js"))] {
+            let mut seen = std::collections::HashSet::new();
+            for line in text.lines() {
+                let Some(rest) = line.strip_prefix("  function ").or_else(|| line.strip_prefix("  async function ")) else { continue };
+                let name = rest.split('(').next().unwrap_or("").trim();
+                assert!(seen.insert(name), "{file} has two functions called {name}");
+            }
+            assert!(seen.len() > 50);
+        }
+    }
+
     #[test]
     fn pictures_of_pages_get_a_folder_and_names_of_their_own() {
         let dir = std::env::temp_dir().join(format!("opub-pages-{}", std::process::id()));

@@ -138,6 +138,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 21) WordArt with its letters spaced or its lines lined up, text on one side of a shape
+    fn arranged(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(arranged),
+            serde_json::Value::Object(o) => {
+                o.get("wrap_side").is_some_and(|x| x.is_string())
+                    || o.get("wordart").is_some_and(|w| w.get("spacing").is_some_and(|x| x.is_number()) || w.get("align").is_some_and(|x| x.is_string()))
+                    || o.values().any(arranged)
+            }
+            _ => false,
+        }
+    }
     // (format 20) a page's background with a texture, or a picture seen through or cut to the page
     let textured_page = |d: &serde_json::Value| {
         d.get("pages").and_then(|p| p.as_array()).is_some_and(|p| {
@@ -148,7 +160,9 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
         })
     };
     // (format 7) no page number on the first page
-    let needed = if textured_page(doc) {
+    let needed = if arranged(doc) {
+        21
+    } else if textured_page(doc) {
         20
     } else if cut_fill(doc) {
         19
@@ -444,6 +458,36 @@ mod tests {
         let back = read(&path).unwrap();
         assert_eq!(back.format, 19);
         assert_eq!(back.pages[0].shapes[0].fill.as_ref().unwrap().crop, Some([0.1, 0.0, 0.1, 0.0]));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Letters spaced or lined up in WordArt, and words on one side of a shape (0.4.13): older
+    /// versions would leave these out. A picture border's design is only a note, and needs nothing.
+    #[test]
+    fn arrangements_are_kept() {
+        let path = std::env::temp_dir().join(format!("opub-arr-{}.opub", std::process::id()));
+        let was = doc_with_wordart(136);
+        let trip = |doc: &Document| {
+            write(doc, &path).unwrap();
+            read(&path).unwrap()
+        };
+        let plain = trip(&was).format;
+        let mut doc = was.clone();
+        doc.pages[0].shapes[0].border_art = Some(openpub_core::model::BorderArt { tiles: vec![0; 8], size: 16.0, design: Some("stars|#1e88e5".into()), ..Default::default() });
+        let back = trip(&doc);
+        assert_eq!(back.pages[0].shapes[0].border_art.as_ref().unwrap().design.as_deref(), Some("stars|#1e88e5"));
+        assert_eq!(back.format, plain);
+        let mut doc = was.clone();
+        doc.pages[0].shapes[0].wrap_side = Some("right".into());
+        let back = trip(&doc);
+        assert_eq!((back.format, back.newer, back.pages[0].shapes[0].wrap_side.as_deref()), (21, None, Some("right")));
+        let mut doc = was.clone();
+        let w = doc.pages[0].shapes[0].wordart.as_mut().unwrap();
+        w.spacing = Some(1.5);
+        w.align = Some("left".into());
+        let back = trip(&doc);
+        let w = back.pages[0].shapes[0].wordart.as_ref().unwrap();
+        assert_eq!((back.format, w.spacing, w.align.as_deref()), (21, Some(1.5), Some("left")));
         let _ = std::fs::remove_file(&path);
     }
 

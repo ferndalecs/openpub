@@ -238,6 +238,7 @@ struct ContentsInfo {
     /// shape seq -> how text flows around it (Publisher's wrap type: 0 none, 1 square,
     /// 2 tight, 3 through, 4 top and bottom); square when not stored
     wrap_types: HashMap<u32, u32>,
+    wrap_sides: HashMap<u32, u32>,
     /// picture seq -> the shape it is cropped to (0.4.1, tools/makeprobe32.vbs)
     crop_shapes: HashMap<u32, u32>,
     /// text frame seq -> the shapes Publisher found in its way
@@ -547,12 +548,16 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                 info.merge_areas.insert(*seq);
             }
             if matches!(t, 0x01 | 0x10 | 0x20 | 0x30) || has(&bs, 0xaa) {
-                for id in [0x04u8, 0x05] {
-                    if let Some(b) = bs.iter().find(|b| b.id == id && b.ty == 0x10) {
-                        if let BVal::Int(v) = b.val {
-                            info.wrap_types.insert(*seq, v & 0xff);
-                        }
-                    }
+                // 0x04: the kind of wrapping; 0x05: the side the text goes on (1 left, 2 right,
+                // 3 the wider, 4 neither: above and below only; tools/makeprobe38.vbs. Until
+                // 0.4.13 the side was taken for the kind.)
+                let short = |id: u8| bs.iter().find(|b| b.id == id && b.ty == 0x10).and_then(|b| if let BVal::Int(v) = b.val { Some(v & 0xff) } else { None });
+                let (kind, side) = (short(0x04), short(0x05));
+                if let Some(v) = if side == Some(4) && kind != Some(0) { side } else { kind } {
+                    info.wrap_types.insert(*seq, v);
+                }
+                if let Some(v @ 1..=3) = side {
+                    info.wrap_sides.insert(*seq, v);
                 }
             }
         }
@@ -1361,6 +1366,9 @@ impl<'a> Conv<'a> {
             // gtextFStretch, on unless explicitly off
             stretch: bools & (1 << 26) == 0 || bools & (1 << 10) != 0,
             vertical: flag(13),
+            // gtextSpacing and gtextAlign (tools/makeprobe38.vbs)
+            spacing: s.props.get(&0xc4).map(|v| *v as f64 / 65536.0).filter(|v| (0.1..=10.0).contains(v) && (v - 1.0).abs() > 0.001).map(|v| (v * 1000.0).round() / 1000.0),
+            align: s.props.get(&0xc2).and_then(|v| match v { 0 => Some("stretch"), 2 => Some("left"), 3 => Some("right"), 4 => Some("letters"), 5 => Some("words"), _ => None }).map(str::to_string),
             extrude: self.extrude(s),
         })
     }
@@ -1681,7 +1689,7 @@ impl<'a> Conv<'a> {
             // (a one-colour border takes the line's second colour: tools/makeprobe33.vbs, "A4 guide" p4)
             let tint = s.props.get(&0x1c2).and_then(|v| resolve_color(*v, &self.info.palette)).filter(|c| *c != [0, 0, 0]);
             if let (true, Some((tiles, long))) = ((1.0..=400.0).contains(&size), self.border_art(n, tint)) {
-                sh.border_art = Some(BorderArt { tiles, size, long });
+                sh.border_art = Some(BorderArt { tiles, size, long, design: None });
                 sh.line = None;
             }
         }
@@ -1766,6 +1774,9 @@ impl<'a> Conv<'a> {
         // (Cymru p41's photos), not the drawing format's 1/8 inch left and right
         let dist = [(0x384u16, 2.88), (0x385, 2.88), (0x386, 2.88), (0x387, 2.88)].map(|(id, d)| s.props.get(&id).map(|v| emu(*v)).unwrap_or(d));
         sh.wrap_dist = Some(dist);
+        if matches!(sh.wrap.as_deref(), Some("square" | "tight" | "through")) {
+            sh.wrap_side = self.info.wrap_sides.get(&seq).map(|v| match v { 1 => "left", 2 => "right", _ => "largest" }.to_string());
+        }
         sh.kind = if sh.table.is_some() {
             "table"
         } else if sh.image.is_some() {
@@ -1907,8 +1918,8 @@ pub fn compute_wraps(doc: &mut Document) {
         [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0]
     }
     for page in &mut doc.pages {
-        type Obstacle = (usize, u32, [f64; 4], String, [f64; 4], bool, bool);
-        let obstacle = |i: usize, s: &Shape| -> Obstacle { (i, s.seq, bounds(s), s.wrap.clone().unwrap_or_else(|| "square".into()), s.wrap_dist.unwrap_or([9.0, 0.0, 9.0, 0.0]), s.from_master, s.wordart.is_some()) };
+        type Obstacle = (usize, u32, [f64; 4], String, [f64; 4], bool, bool, Option<String>);
+        let obstacle = |i: usize, s: &Shape| -> Obstacle { (i, s.seq, bounds(s), s.wrap.clone().unwrap_or_else(|| "square".into()), s.wrap_dist.unwrap_or([9.0, 0.0, 9.0, 0.0]), s.from_master, s.wordart.is_some(), s.wrap_side.clone()) };
         let obstacles: Vec<Obstacle> = page.shapes.iter().enumerate().map(|(i, s)| obstacle(i, s)).collect();
         // the objects in groups: Publisher names those in a text's way, not their group (0.3.89:
         // a picture with its caption)
@@ -1941,7 +1952,7 @@ pub fn compute_wraps(doc: &mut Document) {
                 Some(a) if o.1 < NEW_SHAPE_SEQ && !a.contains(&o.1) => inside[o.0].iter().filter(|c| a.contains(&c.1)).collect::<Vec<_>>(),
                 _ => vec![o],
             });
-            for (j, seq, r, wrap, d, master, wordart) in found {
+            for (j, seq, r, wrap, d, master, wordart, side) in found {
                 // WordArt wrapped tightly: around its letters, not its whole box
                 let mut r = *r;
                 if *wordart && (wrap == "tight" || wrap == "through") {
@@ -1975,6 +1986,19 @@ pub fn compute_wraps(doc: &mut Document) {
                 if wrap == "topbottom" {
                     w[0] = fr[0] - 1.0;
                     w[2] = fr[2] + 1.0;
+                } else if let Some(side) = side {
+                    // text on one side only: the other is closed to it (the wider: as Publisher,
+                    // the right where both are the same)
+                    let left = match side.as_str() {
+                        "left" => true,
+                        "right" => false,
+                        _ => w[0] - fr[0] - m[0] > fr[2] - m[2] - w[2],
+                    };
+                    if left {
+                        w[2] = fr[2] + 1.0;
+                    } else {
+                        w[0] = fr[0] - 1.0;
+                    }
                 }
                 t.wrap.push([w[0] - fr[0], w[1] - fr[1], w[2] - fr[0], w[3] - fr[1]]);
                 t.wrap_seq.push(*seq);

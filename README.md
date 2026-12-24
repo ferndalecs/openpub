@@ -332,6 +332,17 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     objects line up by what is seen (`seenTurn`, `settlePlace`); a typed width keeps a picture's shape
     (`keepsShape`, the *Keep* button); the text buttons change WordArt too (`lettering`); typing goes
     on after saving. Suites `controltest`, `controltest2` and `controltest3`.
+  * **Every control checked, part 2: lines, shapes and WordArt** (0.4.13). *Handles*: a line has one at
+    each end; speech bubbles, rounded corners, block arrows, stars and some sixty other shapes have
+    Publisher's yellow ones (`OpenPubGeometry.handles`); several objects are sized together; Ctrl
+    sizes from the centre, Shift moves straight. *Shape Format*: *Change shape*; any width, double
+    and triple outlines and six kinds of arrowhead in three sizes; more gradient directions; ten
+    shadows with softness, strength, distance and direction; WordArt bold, italic, letter spacing,
+    line alignment, upright letters and depth; which side words go round, and how much space.
+    *Borders*: twenty picture designs, in any colour; a border from Insert takes the old one's place.
+    *Keyboard*: Enter places a shape, the Menu key and Shift+F10 open the right-click menu. WordArt
+    spacing and alignment and the side for words are read from Publisher files too (format 21). Moved
+    handles are kept in Word. Suites `controltest4`, `controltest5`, `controltest6`, `handletest`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

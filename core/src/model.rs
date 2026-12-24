@@ -125,7 +125,8 @@ pub struct FontScheme {
 ///  18  (0.4.3) letter shapes and small text above words (`Run::letters`, `Run::guide`)
 ///  19  (0.4.5) a picture cut to the shape it fills (`Fill::crop`)
 ///  20  (0.4.10) a page's background with a texture, or a picture cut to the page or seen through
-pub const OPUB_FORMAT: u32 = 20;
+///  21  (0.4.13) WordArt with its letters spaced or its lines lined up, text on one side of a shape
+pub const OPUB_FORMAT: u32 = 21;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -435,6 +436,9 @@ pub struct Shape {
     /// (None = 9 pt left and right, 0 above and below - the Office defaults).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wrap_dist: Option<[f64; 4]>,
+    /// The side the text goes on (0.4.13; None = both): "left", "right" or "largest" (the wider).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap_side: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -549,6 +553,13 @@ pub struct WordArt {
     /// Letters stand on top of one another (each turned a quarter turn against the shape).
     #[serde(skip_serializing_if = "is_false")]
     pub vertical: bool,
+    /// How far apart the letters are (0.4.13): a part of the font's own spacing (None = 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    /// How the lines share the width of the widest (0.4.13; None = centred): "left", "right",
+    /// "letters" or "words" (spread out), "stretch" (the letters made wider).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
     /// 3-D: the letters have depth.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extrude: Option<Extrude>,
@@ -634,6 +645,22 @@ pub struct Path {
     pub d: String,
     /// left, top, right, bottom of the coordinate space the path is drawn in
     pub geo: [f64; 4],
+    /// The pieces `d` is made of, each filled and outlined in its own way, and where words go in
+    /// it (left, top, right, bottom). Only on its way to a Word file: never saved (0.4.13).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PathPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<[f64; 4]>,
+}
+
+/// One piece of an outline (see `Path::parts`). `shade`: how much darker (below 0) or lighter.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct PathPart {
+    pub d: String,
+    pub fill: bool,
+    pub stroke: bool,
+    pub shade: f64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -757,6 +784,10 @@ pub struct BorderArt {
     /// How long each tile is along its edge, in sizes (0.4.2; empty: they are square).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub long: Vec<f64>,
+    /// Which of OpenPub's own designs it is, "stars" or "stars|#1e88e5" (0.4.13), so that it can
+    /// be given another colour later. The pictures themselves are in `tiles`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub design: Option<String>,
 }
 
 impl BorderArt {

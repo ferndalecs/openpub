@@ -96,6 +96,10 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'controltest', 120),
   @('samples\Worksheet_8.pub', 'controltest2', 120),
   @('samples\Worksheet_8.pub', 'controltest3', 120),
+  @('samples\Worksheet_8.pub', 'controltest4', 120),
+  @('samples\Worksheet_8.pub', 'controltest5', 120),
+  @('samples\Worksheet_8.pub', 'controltest6', 120),
+  @('samples\Worksheet_8.pub', 'handletest', 120),
   @('samples\Worksheet_8.pub', 'mail2test', 120),
   @('samples\Worksheet_8.pub', 'minitest', 150),
   @('samples\Worksheet_8.pub', 'viewtest', 150),
@@ -126,6 +130,7 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'filltest') { Remove-Item out\fill.docx, out\fill-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'lettertest') { Remove-Item out\letters.docx, out\letters-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'glowtest') { Remove-Item out\glow.docx, out\glow-same.docx -ErrorAction SilentlyContinue }
+  if ($t[1] -eq 'handletest') { Remove-Item out\handles.pdf, out\handles.docx, out\handles-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'solidlinetest') { Remove-Item out\solidline.docx, out\solidline-same.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'sectiontest') { Remove-Item out\sections.docx -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'parktest') { Remove-Item out\park.pdf -ErrorAction SilentlyContinue }

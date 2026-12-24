@@ -1687,20 +1687,32 @@ impl<'a> Exporter<'a> {
     /// fill and outline become the text's.
     fn wordart(&mut self, s: &Shape, out: &mut Vec<String>) {
         let Some(wa) = &s.wordart else { return };
-        let f = Frame::of(s);
-        let lines: Vec<&str> = {
+        let mut f = Frame::of(s);
+        let mut lines: Vec<String> = {
             let all: Vec<&str> = wa.text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
             let n = all.len();
-            all.into_iter().filter(|l| !l.is_empty() || n == 1).collect()
+            all.into_iter().filter(|l| !l.is_empty() || n == 1).map(str::to_string).collect()
         };
+        // upright letters, one below the other: the shape lies on its side with each letter turned
+        // back, so here it is stood up, with a line for every letter (0.4.13)
+        if wa.vertical {
+            let up = Shape { x: s.x + (s.w - s.h) / 2.0, y: s.y + (s.h - s.w) / 2.0, w: s.h, h: s.w, rotation: s.rotation - 90.0, ..s.clone() };
+            f = Frame::of(&up);
+            let rows: Vec<Vec<char>> = lines.iter().rev().map(|l| l.chars().collect()).collect();
+            let tall = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+            lines = (0..tall).map(|i| rows.iter().map(|r| r.get(i).copied().unwrap_or(' ').to_string()).collect::<Vec<_>>().join(" ")).filter(|l| !l.trim().is_empty()).collect();
+        }
         if lines.iter().all(|l| l.trim().is_empty()) {
             return;
         }
         let n = lines.len().max(1) as f64;
         // a font Word won't have is drawn in Arial (as Publisher does), so the size fits
         let font = if cfg!(windows) && !wa.font.is_empty() && !self.m.installed(&wa.font) { "Arial".to_string() } else { wa.font.clone() };
-        let widest = lines.iter().map(|l| self.m.text_width(&font, wa.bold, wa.italic, l)).fold(0.0, f64::max).max(0.1);
-        let warp = wordart_warp(s.shape_type);
+        let spacing = wa.spacing.filter(|v| v.is_finite() && !wa.vertical).unwrap_or(1.0).clamp(0.1, 10.0); // (upright letters have none)
+        let plain = lines.iter().map(|l| self.m.text_width(&font, wa.bold, wa.italic, l)).fold(0.0, f64::max).max(0.1);
+        let widest = plain * spacing;
+        let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1).max(1) as f64;
+        let warp = wordart_warp(s.shape_type).filter(|_| !wa.vertical);
         // the size at which the widest line fills the width; Word stretches the height
         let fit = f.w / widest;
         // without stretching: the size at which Word's lines fill the height
@@ -1735,18 +1747,66 @@ impl<'a> Exporter<'a> {
             None => "FFFFFF".into(),
         };
         let hp = ((size * 2.0).round() as i64).clamp(2, 3276);
-        let _ = write!(rpr, "<w:color w:val=\"{solid}\"/><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>");
-        rpr.push_str(&w14_effects(fill.as_ref(), s.line.as_ref(), s.shadow.as_ref(), s.reflection.as_ref(), s.glow.as_ref()));
-        rpr.push_str("</w:rPr>");
+        let _ = write!(rpr, "<w:color w:val=\"{solid}\"/>");
+        // (the letters' own widths made more or less: so much more after each, on average)
+        let apart = ((spacing - 1.0) * plain / longest * size * 20.0).round() as i64;
+        let mut rest = format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>");
+        rest.push_str(&w14_effects(fill.as_ref(), s.line.as_ref(), s.shadow.as_ref(), s.reflection.as_ref(), s.glow.as_ref()));
+        rest.push_str("</w:rPr>");
+        // the letters' look, with `more` twips after each and drawn `wide` percent as wide
+        let look = |more: i64, wide: i64| {
+            let mut x = rpr.clone();
+            if more != 0 {
+                let _ = write!(x, "<w:spacing w:val=\"{}\"/>", more.clamp(-31680, 31680));
+            }
+            if wide != 100 {
+                let _ = write!(x, "<w:w w:val=\"{}\"/>", wide.clamp(1, 600));
+            }
+            x + &rest
+        };
+        // how wide Word makes a line: it adds the same after each letter, drawn wider or not
+        let em = hp as f64 / 2.0 * 20.0;
+        let gaps = |l: &str| apart as f64 * (l.chars().count() as f64 - 1.0).max(0.0);
+        let bare: Vec<f64> = lines.iter().map(|l| self.m.text_width(&font, wa.bold, wa.italic, l) * em).collect();
+        let full = lines.iter().zip(&bare).map(|(l, b)| b + gaps(l)).fold(0.0, f64::max);
         let mut content = String::new();
-        for l in &lines {
-            let _ = write!(content, "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:jc w:val=\"center\"/>{rpr}</w:pPr>");
-            if !l.is_empty() {
-                let _ = write!(content, "<w:r>{rpr}{}</w:r>", text_xml(l, &font));
+        let jc = match wa.align.as_deref().filter(|_| !wa.vertical) {
+            Some("left" | "letters" | "words") => "left",
+            Some("right") => "right",
+            _ => "center",
+        };
+        for (l, &bare) in lines.iter().zip(&bare) {
+            let _ = write!(content, "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:jc w:val=\"{jc}\"/>{}</w:pPr>", look(apart, 100));
+            // a shorter line spread out to the longest: what is missing goes after its letters, or
+            // its spaces, but not after the last; or its letters are drawn wider (0.4.13)
+            let (count, spaces) = (l.chars().count() as i64, l.trim().matches(' ').count() as i64);
+            let spare = (full - bare - gaps(l)).max(0.0);
+            let mut run = |t: &str, x: String| {
+                if !t.is_empty() {
+                    let _ = write!(content, "<w:r>{x}{}</w:r>", text_xml(t, &font));
+                }
+            };
+            match wa.align.as_deref().filter(|_| !wa.vertical) {
+                Some("letters") if count > 1 => {
+                    let last = l.char_indices().next_back().map_or(0, |(i, _)| i);
+                    run(&l[..last], look(apart + (spare / (count - 1) as f64).round() as i64, 100));
+                    run(&l[last..], look(apart, 100));
+                }
+                Some("words") if spaces > 0 => {
+                    let gap = look(apart + (spare / spaces as f64).round() as i64, 100);
+                    for (i, w) in l.trim().split(' ').enumerate() {
+                        if i > 0 {
+                            run(" ", gap.clone());
+                        }
+                        run(w, look(apart, 100));
+                    }
+                }
+                Some("stretch") if bare > 0.0 => run(l, look(apart, ((full - gaps(l)) / bare * 100.0).round() as i64)),
+                _ => run(l, look(apart, 100)),
             }
             content.push_str("</w:p>");
         }
-        let mut body = String::from("<wps:bodyPr rot=\"0\" vert=\"horz\" wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\" anchorCtr=\"0\"");
+        let mut body = format!("<wps:bodyPr rot=\"0\" vert=\"horz\" wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\" anchorCtr=\"0\"");
         match prst {
             Some(p) => {
                 let _ = write!(body, " fromWordArt=\"1\"><a:prstTxWarp prst=\"{p}\"><a:avLst/></a:prstTxWarp><a:noAutofit/></wps:bodyPr>");
@@ -3178,7 +3238,7 @@ fn ln_xml(l: Option<&Line>, inset_ok: bool) -> String {
 /// shape has one, a rectangle otherwise.
 fn geometry(s: &Shape) -> String {
     if let Some(p) = &s.path {
-        if let Some(g) = cust_geom(&p.d, &p.geo) {
+        if let Some(g) = cust_geom(p) {
             return g;
         }
     }
@@ -3268,14 +3328,14 @@ fn geometry(s: &Shape) -> String {
             }
             (name, av)
         }
-        53 => ("ribbon", String::new()),
-        54 => ("ribbon2", String::new()),
+        53 => ("ribbon", two(adj(1, 2700.0) * K, (21600.0 - 2.0 * adj(0, 5400.0)) * K)),
+        54 => ("ribbon2", two((21600.0 - adj(1, 18900.0)) * K, (21600.0 - 2.0 * adj(0, 5400.0)) * K)),
         55 => ("chevron", one((21600.0 - adj(0, 16200.0)) * K * w / ss)),
         56 => ("pentagon", String::new()),
         57 => ("noSmoking", one(adj(0, 2700.0) * K)),
-        58 => ("star8", String::new()),
-        59 => ("star16", String::new()),
-        60 => ("star32", String::new()),
+        58 => ("star8", one(50000.0 - adj(0, 2538.0) * K)),
+        59 => ("star16", one(50000.0 - adj(0, 2700.0) * K)),
+        60 => ("star32", one(50000.0 - adj(0, 2700.0) * K)),
         61 => {
             let (a, b) = tip(1350.0, 25920.0);
             ("wedgeRectCallout", two(a, b))
@@ -3315,11 +3375,11 @@ fn geometry(s: &Shape) -> String {
         89 => ("leftUpArrow", String::new()),
         90 => ("bentUpArrow", String::new()),
         91 => ("bentArrow", String::new()),
-        92 => ("star24", String::new()),
+        92 => ("star24", one(50000.0 - adj(0, 2700.0) * K)),
         93 => ("stripedRightArrow", two(shaft(adj(1, 5400.0)), ((21600.0 - adj(0, 16200.0)) * K * w / ss).max(0.0))),
         94 => ("notchedRightArrow", two(shaft(adj(1, 5400.0)), ((21600.0 - adj(0, 16200.0)) * K * w / ss).max(0.0))),
         95 => ("blockArc", String::new()),
-        96 => ("smileyFace", String::new()),
+        96 => ("smileyFace", one((adj(0, 17520.0) - 16515.0) * 4653.0 / 1005.0)),
         97 => ("verticalScroll", one(adj(0, 2700.0) * K)),
         98 => ("horizontalScroll", one(adj(0, 2700.0) * K)),
         99 | 100 => ("circularArrow", String::new()),
@@ -3368,7 +3428,7 @@ fn geometry(s: &Shape) -> String {
         184 => ("moon", one(adj(0, 10800.0) * K)),
         185 => ("bracketPair", one(adj(0, 3600.0) * K)),
         186 => ("bracePair", one(adj(0, 1800.0) * K)),
-        187 => ("star4", String::new()),
+        187 => ("star4", one(50000.0 - adj(0, 8100.0) * K)),
         188 => ("doubleWave", two(adj(0, 1404.0) * K, (adj(1, 10800.0) - 10800.0) * K)),
         189 => ("actionButtonBlank", String::new()),
         190 => ("actionButtonHome", String::new()),
@@ -3427,13 +3487,50 @@ fn grad_stops(f: &Fill) -> Vec<(String, f64)> {
 }
 
 /// Converts an SVG path (absolute M, L, H, V, C, Q, Z commands) to a DrawingML custom geometry.
-fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
+fn cust_geom(p: &crate::model::Path) -> Option<String> {
+    let geo = &p.geo;
     let (gw, gh) = (geo[2] - geo[0], geo[3] - geo[1]);
     if !(gw > 0.0 && gh > 0.0) {
         return None;
     }
     // path coordinates scaled to a 0..1,000,000 box
     let k = 1_000_000.0 / gw.max(gh);
+    let size = format!("w=\"{}\" h=\"{}\"", (gw * k).round() as i64, (gh * k).round() as i64);
+    // (each piece by itself: Word leaves what two outlines of one path both cover empty, 0.4.13)
+    let pieces: Option<String> = p
+        .parts
+        .iter()
+        .map(|q| {
+            let fill = match q.shade {
+                _ if !q.fill => " fill=\"none\"",
+                s if s <= -0.3 => " fill=\"darken\"",
+                s if s < 0.0 => " fill=\"darkenLess\"",
+                s if s >= 0.3 => " fill=\"lighten\"",
+                s if s > 0.0 => " fill=\"lightenLess\"",
+                _ => "",
+            };
+            let stroke = if q.stroke { "" } else { " stroke=\"0\"" };
+            path_xml(&q.d, geo, k).map(|x| format!("<a:path {size}{fill}{stroke}>{x}</a:path>"))
+        })
+        .collect();
+    let paths = match pieces.filter(|x| !x.is_empty()) {
+        Some(x) => x,
+        None => format!("<a:path {size}>{}</a:path>", path_xml(&p.d, geo, k)?),
+    };
+    // where the words go: the shape's own place for them
+    let (guides, rect) = match p.text {
+        Some([l, t, r, b]) if [l, t, r, b].iter().all(|v| v.is_finite()) && r > l && b > t => {
+            let gd = |name: &str, of: &str, v: f64, all: f64| format!("<a:gd name=\"{name}\" fmla=\"*/ {of} {} 100000\"/>", (v / all * 100_000.0).round() as i64);
+            (gd("tl", "w", l - geo[0], gw) + &gd("tt", "h", t - geo[1], gh) + &gd("tr", "w", r - geo[0], gw) + &gd("tb", "h", b - geo[1], gh), "l=\"tl\" t=\"tt\" r=\"tr\" b=\"tb\"")
+        }
+        _ => (String::new(), "l=\"0\" t=\"0\" r=\"r\" b=\"b\""),
+    };
+    let guides = if guides.is_empty() { "<a:gdLst/>".to_string() } else { format!("<a:gdLst>{guides}</a:gdLst>") };
+    Some(format!("<a:custGeom><a:avLst/>{guides}<a:ahLst/><a:cxnLst/><a:rect {rect}/><a:pathLst>{paths}</a:pathLst></a:custGeom>"))
+}
+
+/// The commands of an SVG path as DrawingML's, `k` times as big, from the top left of `geo`.
+fn path_xml(d: &str, geo: &[f64; 4], k: f64) -> Option<String> {
     let px = |x: f64| ((x - geo[0]) * k).round() as i64;
     let py = |y: f64| ((y - geo[1]) * k).round() as i64;
     let pt = |x: f64, y: f64| format!("<a:pt x=\"{}\" y=\"{}\"/>", px(x), py(y));
@@ -3530,15 +3627,7 @@ fn cust_geom(d: &str, geo: &[f64; 4]) -> Option<String> {
             _ => return None,
         }
     }
-    if o.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/><a:pathLst><a:path w=\"{}\" h=\"{}\">{}</a:path></a:pathLst></a:custGeom>",
-        (gw * k).round() as i64,
-        (gh * k).round() as i64,
-        o
-    ))
+    (!o.is_empty()).then_some(o)
 }
 
 #[cfg(test)]
@@ -3800,6 +3889,53 @@ mod tests {
         assert!(rpr(&odd, false).contains("<w:u w:val=\"single\"/>") && !rpr(&odd, false).contains("evil"));
         let off = Run { underline: false, ..wavy };
         assert!(!rpr(&off, false).contains("<w:u "));
+    }
+
+    #[test]
+    fn an_outline_in_pieces_is_one_path_for_each() {
+        use crate::model::{Path, PathPart};
+        let piece = |d: &str, fill: bool, stroke: bool, shade: f64| PathPart { d: d.into(), fill, stroke, shade };
+        let mut p = Path { d: "M0 0L100 0L100 50ZM0 0L50 50".into(), geo: [0.0, 0.0, 100.0, 50.0], ..Default::default() };
+        let whole = super::cust_geom(&p).unwrap();
+        assert_eq!(whole.matches("<a:path ").count(), 1);
+        assert!(whole.contains("<a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/>"));
+        p.parts = vec![piece("M0 0L100 0L100 50Z", true, true, 0.0), piece("M0 0L50 50", false, true, 0.0), piece("M0 0L50 0L50 50Z", true, false, -0.2)];
+        p.text = Some([10.0, 0.0, 60.0, 25.0]);
+        let x = super::cust_geom(&p).unwrap();
+        assert_eq!(x.matches("<a:path ").count(), 3, "{x}");
+        assert!(x.contains(" fill=\"none\">") && x.contains(" fill=\"darkenLess\" stroke=\"0\">"), "{x}");
+        assert!(x.contains("name=\"tl\" fmla=\"*/ w 10000 100000\"") && x.contains("name=\"tb\" fmla=\"*/ h 50000 100000\""), "{x}");
+        // (a piece that can't be read: the whole outline as it was)
+        p.parts[1].d = "M0 0A1 1".into();
+        assert_eq!(super::cust_geom(&p).unwrap().matches("<a:path ").count(), 1);
+    }
+
+    #[test]
+    fn wordart_lines_are_spread_out_in_word() {
+        use crate::model::WordArt;
+        let dir = std::env::temp_dir().join(format!("opub-wa-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("wa.docx");
+        let xml = |wa: WordArt| {
+            let s = Shape { kind: "shape".into(), shape_type: 136, x: 50.0, y: 50.0, w: 200.0, h: 80.0, wordart: Some(WordArt { text: "Big Sale\nnow".into(), font: "Arial".into(), stretch: true, ..wa }), ..Default::default() };
+            export_docx(&Document { width: 595.0, height: 842.0, pages: vec![Page { shapes: vec![s], ..Default::default() }], ..Default::default() }, &out).unwrap();
+            part(&out, "word/document.xml").unwrap()
+        };
+        let letters = xml(WordArt { align: Some("letters".into()), ..Default::default() });
+        assert!(!letters.contains("distribute") && letters.contains(">no</w:t>") && letters.contains(">w</w:t>"), "{letters}");
+        let look = |x: &str, words: &str| { let at = x.find(words).unwrap(); let from = x[..at].rfind("<w:rPr>").unwrap(); x[from..at].to_string() };
+        assert!(look(&letters, ">no</w:t>").contains("<w:spacing w:val=") && !look(&letters, ">w</w:t>").contains("<w:spacing w:val="));
+        assert!(look(&xml(WordArt { align: Some("stretch".into()), ..Default::default() }), ">now</w:t>").contains("<w:w w:val="));
+        // (Word adds the space after a letter as it is, however wide the letter is drawn: with looser
+        // letters the short line needs wider ones still, 16 parts and 7 gaps against 2 gaps)
+        let wide = |spacing: Option<f64>| {
+            let x = look(&xml(WordArt { align: Some("stretch".into()), spacing, ..Default::default() }), ">now</w:t>");
+            x.split("<w:w w:val=\"").nth(1).unwrap().split('"').next().unwrap().parse::<f64>().unwrap()
+        };
+        assert!((wide(Some(1.5)) / wide(None) - 21.0 / 16.0).abs() < 0.02, "{} {}", wide(None), wide(Some(1.5)));
+        // upright letters have no spacing of their own
+        assert!(!xml(WordArt { vertical: true, spacing: Some(1.5), ..Default::default() }).contains("<w:spacing w:val="));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

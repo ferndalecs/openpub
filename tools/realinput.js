@@ -34,7 +34,7 @@ const drag = async (a, b, mods, during) => {
   if (during) await during();
   mouse('mouseReleased', ...b, Object.assign({ button: 'left', clickCount: 1 }, m)); await wait(140);
 };
-const VK = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32, F3: 114 };
+const VK = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32, F3: 114, ContextMenu: 93 };
 /** A real key: press('b', CTRL), press('ArrowLeft', SHIFT + CTRL), press('F7'). */
 const press = async (key, mods) => {
   mods = mods || 0;

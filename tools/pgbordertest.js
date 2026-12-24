@@ -13,7 +13,7 @@ suite([
   ['the menu', async () => {
     T.addPage(); await wait(300); await tap('t-page'); const n = shapes().length;
     check('opens', await open('pgborder', 'pgborderpop')); check('with nothing on the page yet', shapes().length === n && on() === 'none' && $('pbsel').disabled && $('pball').disabled, on());
-    const all = [...document.querySelectorAll('#pgblist [data-border]')]; check('twelve kinds of line and eight of pictures, each with its drawing', all.length === 20 && all.every((b) => b.querySelector('svg')), all.length);
+    const all = [...document.querySelectorAll('#pgblist [data-border]')]; check('twelve kinds of line and twenty of pictures, each with its drawing', all.length === 32 && all.every((b) => b.querySelector('svg')), all.length);
     const r = $('pgborderpop').getBoundingClientRect(); check('it fits the window', r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, [r.left, r.right, r.bottom]);
   }],
   ['every line', async () => {
@@ -38,7 +38,7 @@ suite([
   ['pictures', async () => {
     await open('pgborder', 'pgborderpop'); await pick('#pgblist [data-border="a-stars"]'); await until(() => b0() && b0().border_art); await wait(300);
     check('stars take the place of the line', mine().length === 1 && b0().border_art.tiles.length === 8 && !b0().line && on() === 'a-stars', [on(), b0()]);
-    check('they have a size, not a colour', $('pbcolor').disabled && /pictures/.test($('pbwhat').textContent) && $('pbwidth').value === '16', $('pbwidth').value);
+    check('they have a size, and a colour', !$('pbcolor').disabled && /pictures/.test($('pbwhat').textContent) && $('pbwidth').value === '16', $('pbwidth').value);
     await put('pbwidth', '30'); check('which can be changed', b0().border_art.size === 30, b0().border_art.size);
     await pick('#pgblist [data-border="a-hearts"]'); await until(() => on() === 'a-hearts'); check('hearts, as big', b0().border_art.size === 30 && mine().length === 1);
     await pick('#pgblist [data-border="none"]'); check('No border takes it off', !mine().length && on() === 'none' && !$('pgborderpop').hidden, mine());
@@ -56,7 +56,7 @@ suite([
     await press('Escape'); T.select(page(), null); const w = W(), gap = b0().x; T.setPageSize(H(), w); await wait(600); check('it fits the page when that is turned', Math.abs(b0().x - gap) < 0.1 && Math.abs(b0().w + 2 * gap - W()) < 0.1 && Math.abs(b0().h + 2 * gap - H()) < 0.1, b0());
     await press('z', CTRL); await wait(500);
     delete live(b0()).role; check('an outline round the page from before counts', mine().length === 1);
-    T.insertPart('b-round'); await wait(300); T.select(page(), null); check('and one from Insert > Borders', mine().length === 2, mine().length); await tap('t-page'); await open('pgborder', 'pgborderpop'); await pick('#pgblist [data-border="none"]'); check('No border takes both', !mine().length, mine()); await press('Escape');
+    T.insertPart('b-round'); await wait(300); T.select(page(), null); check('one from Insert > Borders takes the place of the old one', mine().length === 1 && mine()[0].shape_type === 2, mine().length); await tap('t-page'); await open('pgborder', 'pgborderpop'); await pick('#pgblist [data-border="none"]'); check('No border takes it', !mine().length, mine()); await press('Escape');
     T.addShape({ kind: 'shape', shape_type: 1, x: 100, y: 100, w: 200, h: 100, line: { color: '#000000', width: 1 } }); await wait(200); check('a small box is no page border', !mine().length);
   }],
   ['borders that hold something', async () => {

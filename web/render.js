@@ -2567,6 +2567,19 @@
     }
   }
 
+  /** The same for letters: the browser stretches their outline with them whatever it is told, and
+   * so it came out a third too thick, and thicker the wider they were (0.4.13). It is made
+   * thinner by as much as the letter is enlarged (`by`: what its group adds to that). */
+  function evenLetter(node, by) {
+    const t = node.transform.baseVal.consolidate(), m = t && t.matrix;
+    const f = Math.sqrt(Math.abs((m ? m.a * m.d - m.b * m.c : 1) * (by || 1))) || 1;
+    for (const at of ['stroke-width', 'stroke-dasharray']) {
+      const v = node.getAttribute(at);
+      if (v) node.setAttribute(at, v.split(' ').map((n) => +(parseFloat(n) / f).toFixed(3)).join(' '));
+    }
+  }
+
+  const STRAIGHT = /^M[-\d.e ,]+L?[-\d.e ,]+$/i; // the path of a straight line
   /** Draws one layer (fills or strokes) of a shape's geometry into an SVG element. */
   function drawPaths(svg, shape, geo, layer) {
     const lw = shape.line ? shape.line.width : 0;
@@ -2594,7 +2607,7 @@
       const strands = { 1: [[0, 1 / 3], [2 / 3, 1]], 2: [[0, 0.6], [0.8, 1]], 3: [[0, 0.2], [0.4, 1]], 4: [[0, 1 / 6], [1 / 3, 2 / 3], [5 / 6, 1]] }[compound];
       // a straight line: the strands side by side, the first on the right of its direction (on
       // the left when it is flipped one way; 0.4.2, tools/makeprobe33.vbs)
-      if (strands && p.fill === false && geo.ends && /^M[-\d.e ,]+L?[-\d.e ,]+$/i.test(p.d) && (shape.w > 0 || shape.h > 0)) {
+      if (strands && p.fill === false && geo.ends && STRAIGHT.test(p.d) && (shape.w > 0 || shape.h > 0)) {
         const side = !!shape.flip_h !== !!shape.flip_v ? 1 : -1;
         const len = Math.hypot(shape.w, shape.h), nx = side * shape.h / len, ny = -side * shape.w / len;
         for (const [a, b] of strands) {
@@ -2988,6 +3001,12 @@
   }
   /** Whether a shape can be made 3-D: as in Publisher, not one that is drawn as a solid already
    * (a can, a cube, a bevel: outlines with lighter and darker parts), nor an arc or a table. */
+  /** Whether a double or triple outline can be drawn: closed outlines, and straight lines (0.4.13). */
+  function canBeDouble(shape) {
+    if (shape.wordart || shape.border_art || shape.kind === 'table' || shape.kind === 'group') return false;
+    const g = geometryOf(shape);
+    return g.paths.some((p) => p.stroke !== false && (p.fill !== false || (!!g.ends && STRAIGHT.test(p.d))));
+  }
   function canBeSolid(shape) {
     if (shape.wordart || shape.kind === 'table' || shape.kind === 'group' || shape.border_art || shape.shape_type === 19) return false;
     if (shape.kind === 'line') return !!shape.line;
@@ -3535,6 +3554,36 @@
     return { asc, desc, across, inkAsc: (ink.actualBoundingBoxAscent || 72) / 100, inkDesc: (ink.actualBoundingBoxDescent || 20) / 100, width: (t) => measureCanvas.measureText(t).width / 100, inkOf };
   }
 
+  /** The letters of a line of WordArt: where each starts (`xs`), how far the ink reaches (`l`,
+   * `r`) and how wide it all is, as parts of the size, with the WordArt's letter spacing. */
+  function wordArtLine(m, line, wa) {
+    const sp = typeof wa.spacing === 'number' && wa.spacing > 0 ? Math.min(10, Math.max(0.1, wa.spacing)) : 1;
+    const chars = [...line], xs = [];
+    let before = '';
+    for (const ch of chars) { before += ch; xs.push((m.width(before) - m.width(ch)) * sp); }
+    if (!line.trim()) return { chars, xs, l: 0, r: 0, w: 0, sp };
+    if (sp === 1) return Object.assign({ chars, xs, w: m.width(line), sp }, m.across(line));
+    const last = chars.length - 1;
+    return { chars, xs, l: xs[0] + m.across(chars[0]).l, r: xs[last] + m.across(chars[last]).r, w: xs[last] + m.width(chars[last]), sp };
+  }
+
+  /** Lines a line of WordArt up in a block as wide as the widest line (`wide`): its letters'
+   * places from the block's left, and how much wider they are drawn. (0.4.13, as Publisher's
+   * own picture of tools/makeprobe38.vbs) */
+  function alignWordArt(q, wa, wide) {
+    const spare = wide - (q.r - q.l);
+    let from = -q.l, k = 1, xs = q.xs;
+    const a = wa.align;
+    if (a === 'stretch' && q.r > q.l) k = wide / (q.r - q.l);
+    else if ((a === 'letters' || a === 'words') && spare > 0) {
+      const gaps = q.chars.map((c, i) => (i && (a === 'letters' || !q.chars[i - 1].trim()) ? 1 : 0));
+      const n = gaps.reduce((s, v) => s + v, 0);
+      if (n) { let add = 0; xs = q.xs.map((x, i) => x + (add += gaps[i] * spare / n)); }
+    } else if (a === 'right') from += spare;
+    else if (a !== 'left') from += spare / 2;
+    return { xs: xs.map((x) => (x + (k === 1 ? from : -q.l)) * k), k };
+  }
+
   // Baseline offset (as a fraction of the shape height) and slope along the text, for the
   // common WordArt warps; t runs from 0 to 1 across the text.
   function wordArtWarp(type) {
@@ -3565,7 +3614,8 @@
     // bottom of the last and across the widest: a word without descenders ("Chwaraeon", Cymru
     // p28) has taller letters than one with them. The lines are as far apart as the font's
     // height, each centred by its ink (0.3.97, measured as wordArtCurves)
-    const inks = lines.map((l) => (l.trim() ? Object.assign(m.inkOf(l), m.across(l)) : { a: 0.1, d: 0, l: 0, r: 0 }));
+    const laid = lines.map((l) => wordArtLine(m, l, wa));
+    const inks = lines.map((l, i) => (l.trim() ? Object.assign(m.inkOf(l), { l: laid[i].l, r: laid[i].r }) : { a: 0.1, d: 0, l: 0, r: 0 }));
     const pitch = m.asc + m.desc;
     const inkTop = Math.max(...inks.map((q, i) => q.a - i * pitch)), inkFoot = Math.min(...inks.map((q, i) => -q.d - i * pitch));
     const size = H * room / Math.max(0.1, inkTop - inkFoot);
@@ -3592,7 +3642,7 @@
           if (shape.fill) paint(t, { fill: shape.fill, line: shape.line }, svg);
           else paint(t, { line: shape.line }, svg);
           if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
-          if (shape.line) evenStroke(t);
+          if (shape.line) evenLetter(t);
           stack.appendChild(t);
         });
       });
@@ -3611,32 +3661,38 @@
       if (wa.italic) t.setAttribute('font-style', 'italic');
       t.setAttribute('xml:space', 'preserve');
       const x0 = block / 2 - (inks[i].l + inks[i].r) / 2 * size;
+      const spread = wa.align || laid[i].sp !== 1 ? alignWordArt(laid[i], wa, block / size) : null;
       const base = top + (inkTop + i * pitch) * size;
       if (warp) {
         // place letter by letter along the bent baseline
-        let x = x0;
-        const xs = [], ys = [], rot = [];
+        let x = x0, n = 0;
+        const xs = [], ys = [], rot = [], k = spread ? spread.k : 1; // (k: letters drawn wider)
         for (const ch of line) {
-          const cw = m.width(ch) * size;
+          if (spread) x = spread.xs[n++] * size;
+          const cw = m.width(ch) * size * k;
           const mid = (x + cw / 2) / block;
           const y = base + warp(mid) * H;
           const slope = (warp(Math.min(1, mid + 0.01)) - warp(Math.max(0, mid - 0.01))) * H / (0.02 * block * sx);
-          xs.push(x); ys.push(y); rot.push(Math.atan(slope) * 180 / Math.PI);
+          xs.push(x / k); ys.push(y); rot.push(Math.atan(slope * k) * 180 / Math.PI);
           x += cw;
         }
         t.setAttribute('x', xs.join(' '));
         t.setAttribute('y', ys.join(' '));
         t.setAttribute('rotate', rot.map((r) => r.toFixed(1)).join(' '));
+        if (k !== 1) t.setAttribute('transform', `scale(${k} 1)`);
       } else {
-        t.setAttribute('x', x0);
+        // (a letter spaced on its own has its own place; one of two code units counts twice)
+        const k = spread ? spread.k : 1;
+        t.setAttribute('x', spread ? spread.xs.map((x, j) => [...laid[i].chars[j]].concat(Array(laid[i].chars[j].length - 1).fill(0)).map(() => +(x * size / k).toFixed(3)).join(' ')).join(' ') : x0);
         t.setAttribute('y', base);
+        if (k !== 1) t.setAttribute('transform', `scale(${k} 1)`);
       }
       t.textContent = line;
       if (shape.fill) paint(t, { fill: shape.fill, line: shape.line }, svg);
       else paint(t, { line: shape.line }, svg);
       if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
       // a stroke on stretched text would be stretched too
-      if (shape.line) evenStroke(t);
+      if (shape.line) evenLetter(t, sx);
       g.appendChild(t);
     });
     addDepth(shape, svg, g);
@@ -3873,17 +3929,19 @@
     for (let i = 0, from = 0; i < places.length; i++) {
       const n = Math.ceil((lines.length - from) / (places.length - i));
       const mine = lines.slice(from, from + n).map((text) => {
-        const ink = m.across(text), tall = m.inkOf(text);
-        let before = '';
+        const q = wordArtLine(m, text, wa), tall = m.inkOf(text);
         const letters = [];
-        for (const ch of text) {
-          const own = m.width(ch);
-          before += ch;
-          if (ch.trim()) letters.push({ ch, w: own * S, x: (m.width(before) - own) * S });
-        }
-        return { letters, w: m.width(text) * S, l: ink.l * S, r: ink.r * S, a: tall.a * S, d: tall.d * S };
+        q.chars.forEach((ch, j) => { if (ch.trim()) letters.push({ ch, j, w: m.width(ch) * S, x: q.xs[j] * S }); });
+        return { q, letters, w: q.w * S, l: q.l * S, r: q.r * S, a: tall.a * S, d: tall.d * S };
       });
       from += n;
+      // shorter lines at the left, spread out...: each letter's place from the middle, and how much wider (0.4.13)
+      const wide = Math.max(...mine.map((z) => z.q.r - z.q.l));
+      if (wa.align) for (const z of mine) {
+        const p = alignWordArt(z.q, wa, wide);
+        z.k = p.k;
+        for (const c of z.letters) c.from = (p.xs[c.j] - wide / 2) * S;
+      }
       if (mine.some((q) => q.letters.length)) groups.push({ place: places[i], lines: mine });
     }
     const letters = svgEl('g', {});
@@ -3904,9 +3962,10 @@
         g.lines.forEach((q, j) => {
           const rise = ((g.lines.length - 1) / 2 - j) * pitch - (0.5 - m.desc) * S;
           for (const c of q.letters) {
-            const [x, y, a] = g.place.at(0.5 + k * (c.x + c.w / 2 - q.w / 2) / g.place.len);
+            const wk = q.k || 1, from = c.from == null ? c.x - q.w / 2 : c.from;
+            const [x, y, a] = g.place.at(0.5 + k * (from + c.w * wk / 2) / g.place.len);
             const cos = Math.cos(a) * k, sin = Math.sin(a) * k;
-            letters.appendChild(letter(c.ch, [cos, sin, -sin, cos, x + sin * rise, y - cos * rise], 'middle'));
+            letters.appendChild(letter(c.ch, [cos * wk, sin * wk, -sin, cos, x + sin * rise, y - cos * rise], 'middle'));
           }
         });
       }
@@ -3931,7 +3990,7 @@
           const shift = -(q.l + q.r) / 2, base = -j * pitch;
           for (const c of q.letters) {
             const ink = m.across(c.ch);
-            const x0 = c.x + shift, l = x0 + ink.l * S, r = x0 + Math.max(ink.r, ink.l + 0.01) * S;
+            const wk = q.k || 1, x0 = c.from == null ? c.x + shift : c.from, l = x0 + ink.l * S * wk, r = x0 + Math.max(ink.r, ink.l + 0.01) * S * wk;
             const n = Math.max(1, Math.ceil((r - l) * k / g.len * slices));
             for (let i = 0; i < n; i++) {
               const a = l + (r - l) * i / n, b = l + (r - l) * (i + 1) / n;
@@ -3939,7 +3998,7 @@
               const ax = [0, 1].map((z) => (tb[z] - ta[z] + bb[z] - ba[z]) / 2 / (b - a));
               const ay = [0, 1].map((z) => (ta[z] - ba[z] + tb[z] - bb[z]) / 2 / tall);
               const o = [0, 1].map((z) => (ta[z] + tb[z] + ba[z] + bb[z]) / 4 + ax[z] * (x0 - (a + b) / 2) + ay[z] * (base - mid));
-              const tx = letter(c.ch, [...ax, -ay[0], -ay[1], ...o]);
+              const tx = letter(c.ch, [ax[0] * wk, ax[1] * wk, -ay[0], -ay[1], ...o]);
               // (a little over at each side, so that no gap shows between two slices)
               const lap = 0.12 / k, id = 'opm' + (++gradId);
               const u0 = a - (i ? lap : edge / k), u1 = b + (i < n - 1 ? lap : edge / k);
@@ -3969,14 +4028,15 @@
     const m = fontMetrics(wa.font, wa.bold, wa.italic);
     const S = 100; // letters are laid out at 100pt, then scaled
     // (the ink of all the lines together fills the shape, as in renderWordArt)
-    const inks = lines.map((l) => (l.trim() ? Object.assign(m.inkOf(l), m.across(l)) : { a: 0.1, d: 0, l: 0, r: 0 }));
+    const laid = lines.map((l) => wordArtLine(m, l, wa));
+    const inks = lines.map((l, i) => (l.trim() ? Object.assign(m.inkOf(l), { l: laid[i].l, r: laid[i].r }) : { a: 0.1, d: 0, l: 0, r: 0 }));
     const pitch = m.asc + m.desc;
     const inkTop = Math.max(...inks.map((q, i) => q.a - i * pitch)), inkFoot = Math.min(...inks.map((q, i) => -q.d - i * pitch));
     const tall = Math.max(0.1, inkTop - inkFoot);
     const sx = W / Math.max(1, ...inks.map((q) => (q.r - q.l) * S));
     const letters = svgEl('g', {});
     lines.forEach((line, i) => {
-      const chars = [...line], k = inks[i];
+      const k = inks[i], q = laid[i];
       if (!line.trim()) return;
       const from = (inkTop - k.a + i * pitch) / tall, to = (inkTop + k.d + i * pitch) / tall;
       const edges = (t) => {
@@ -3986,12 +4046,10 @@
       };
       // the baseline where a letter's ink fills the band between the edges
       const base = (t) => { const [y0, y1] = edges(t); return y0 + (y1 - y0) * k.a / (k.a + k.d); };
-      const x0 = W / 2 - (k.l + k.r) / 2 * S * sx;
-      let before = '';
-      for (const ch of chars) {
-        const cw = m.width(ch) * S;
-        before += ch;
-        const mid = x0 + (m.width(before) * S - cw / 2) * sx;
+      const spread = alignWordArt(q, wa, W / (S * sx));
+      for (let j = 0; j < q.chars.length; j++) {
+        const ch = q.chars[j], cw = m.width(ch) * S * spread.k;
+        const mid = (spread.xs[j] * S + cw / 2) * sx;
         if (!ch.trim()) continue;
         const t = Math.max(0, Math.min(1, mid / W));
         const [y0, y1] = edges(t);
@@ -4007,7 +4065,7 @@
         tx.setAttribute('font-family', fontFamily(wa.font));
         if (wa.bold) tx.setAttribute('font-weight', 'bold');
         if (wa.italic) tx.setAttribute('font-style', 'italic');
-        tx.setAttribute('transform', `matrix(${sx} ${slope * sx} ${lean * ky} ${ky} ${mid + pivot} ${base(t)})`);
+        tx.setAttribute('transform', `matrix(${sx * spread.k} ${slope * sx * spread.k} ${lean * ky} ${ky} ${mid + pivot} ${base(t)})`);
         tx.textContent = ch;
         letters.appendChild(tx);
       }
@@ -4030,7 +4088,7 @@
         if (f) paint(tx, { fill: f, line: shape.line }, svg);
         else paint(tx, { line: shape.line }, svg);
         if (!f && !shape.line) tx.setAttribute('fill', '#000000');
-        if (shape.line) evenStroke(tx);
+        if (shape.line) evenLetter(tx);
       }
       svg.appendChild(letters);
     } else {
@@ -4053,7 +4111,7 @@
         for (const tx of texts(letters)) {
           tx.setAttribute('fill', 'none');
           paint(tx, { line: shape.line }, svg);
-          evenStroke(tx);
+          evenLetter(tx);
         }
         svg.appendChild(letters);
       }
@@ -4655,6 +4713,18 @@
     return views;
   }
 
+  /** How far the words keep from a shape at its left, top, right and bottom, its border included. */
+  function keptFrom(o) {
+    const half = o.line && o.line.width > 0 && o.kind !== 'line' ? o.line.width / 2 : 0;
+    return (o.wrap_dist || [9, 0, 9, 0]).map((v) => v + half);
+  }
+  /** Whether something at `r` ([left, top, right, bottom]), with `d` around it, covers all of a
+   * frame's text area, but for strips at the sides too narrow for text: no words go round that. */
+  function coversFrame(f, r, d) {
+    const m = f.text.margins || [0, 0, 0, 0], SIDE = 12;
+    return r[0] - d[0] <= f.x + m[0] + SIDE && r[1] - d[1] <= f.y + m[1] && r[2] + d[2] >= f.x + f.w - m[2] - SIDE && r[3] + d[3] >= f.y + f.h - m[3];
+  }
+
   // ---- text wrapping -------------------------------------------------------------------------
 
   // Publisher's rule (checked against Publisher itself with tools/makeprobe.ps1): text in a
@@ -4718,12 +4788,11 @@
         if (r[2] <= fr[0] || r[0] >= fr[2] || r[3] <= fr[1] || r[1] >= fr[3]) continue;
         // the distance is kept from the outer edge of a border half its width wide, even where the
         // border is drawn inside the frame (Cymru p50: text resumes 4.4pt after a 3pt-bordered box)
-        const half = o.line && o.line.width > 0 && o.kind !== 'line' ? o.line.width / 2 : 0;
-        const d = (o.wrap_dist || [9, 0, 9, 0]).map((v) => v + half);
+        const d = keptFrom(o);
         // a shape covering the frame's whole text area - but for strips at the sides too narrow
         // for text - doesn't push its text away
-        const m = f.text.margins || [0, 0, 0, 0], SIDE = 12;
-        if (r[0] - d[0] <= fr[0] + m[0] + SIDE && r[1] - d[1] <= fr[1] + m[1] && r[2] + d[2] >= fr[2] - m[2] - SIDE && r[3] + d[3] >= fr[3] - m[3]) continue;
+        const m = f.text.margins || [0, 0, 0, 0];
+        if (coversFrame(f, r, d)) continue;
         // a shape reaching only a sliver into the top of the text (less than 4pt, wrap distance
         // included) leaves the first line alone: it lies in the line's extra spacing, above the
         // letters (Cymru p1: a photo 3.4pt into "Enw: ____", which stays one line in Publisher).
@@ -4732,15 +4801,24 @@
         // the same at the bottom (0.4.1: the tick-box lists of Publisher's reply forms, where each
         // box touches the next: their first lines were pushed out of sight)
         if (mode === 'square' && r[3] + d[3] >= fr[3] - m[3] && fr[3] - m[3] - (r[1] - d[1]) < 4) continue;
+        // text on one side only: the other is closed to it (the wider: as Publisher, the right where
+        // both are the same; core/src/builder.rs compute_wraps does the same)
+        const one = mode === 'topbottom' ? '' : o.wrap_side || '';
+        const left = one === 'left' || (one === 'largest' && r[0] - d[0] - fr[0] - m[0] > fr[2] - m[2] - r[2] - d[2]);
+        const closed = (q) => (!one ? q : left ? [q[0], q[1], fr[2] + 1, q[3]] : [fr[0] - 1, q[1], q[2], q[3]]);
         const bands = (mode === 'tight' || mode === 'through') && !o.wordart ? outlineBands(o) : null;
         if (bands) {
-          for (const b of bands) rects.push([b[0] - d[0] - f.x, b[1] - f.y, b[2] + d[2] - f.x, b[3] - f.y, o.seq]);
+          for (const b of bands) {
+            const q = closed([b[0] - d[0], b[1], b[2] + d[2], b[3]]);
+            rects.push([q[0] - f.x, q[1] - f.y, q[2] - f.x, q[3] - f.y, o.seq]);
+          }
           continue;
         }
         // tight and through wrapping keep the distance at the sides only (measured: probe-wrap)
         const close = mode === 'tight' || mode === 'through';
         let w = [r[0] - d[0], close ? r[1] : r[1] - d[1], r[2] + d[2], close ? r[3] : r[3] + d[3]];
         if (mode === 'topbottom') w = [fr[0] - 1, w[1], fr[2] + 1, w[3]];
+        w = closed(w);
         rects.push([w[0] - f.x, w[1] - f.y, w[2] - f.x, w[3] - f.y]);
       }
       if (rects.length) out.set(f, rects);
@@ -4764,7 +4842,7 @@
   /** The horizontal extent of a shape's outline in thin bands (page coordinates), or null when
    * the outline is its bounding box. */
   function outlineBands(s) {
-    if (s.kind !== 'shape' || [1, 0, 75, 201, 202].includes(s.shape_type) || !s.w || !s.h) return null;
+    if ((s.kind !== 'shape' && s.kind !== 'text') || !s.shape_type || [1, 75, 201, 202].includes(s.shape_type) || !s.w || !s.h) return null;
     const geo = geometryOf(s);
     const p = geo && geo.paths && geo.paths.find((q) => q.fill !== false);
     if (!p) return null;
@@ -4873,5 +4951,5 @@
     return span;
   }
 
-  window.OpenPub = { drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

@@ -230,8 +230,9 @@ const caretAtEnd = () => {
       await wait(250);
       check(`${name}: no control hangs below the ribbon`, hanging(name).length === 0, hanging(name));
     }
-    const al = pick.closest('.grp');
-    check('"Line up with" is the Align group\'s last line, inside the ribbon', !!pick.offsetParent && !al.classList.contains('folded') && pick.getBoundingClientRect().top >= $('flipv').getBoundingClientRect().bottom - 1 && pick.getBoundingClientRect().bottom <= $('p-shape').getBoundingClientRect().bottom + 0.5 && al.getBoundingClientRect().bottom <= $('p-shape').getBoundingClientRect().bottom + 0.5, [pick.getBoundingClientRect().top, pick.getBoundingClientRect().bottom, $('flipv').getBoundingClientRect().bottom, $('p-shape').getBoundingClientRect().bottom, al.className]);
+    const al = pick.closest('.grp'), fold = al.classList.contains('folded'); // (one button that opens the group below it, 0.4.13)
+    if (fold) { al.querySelector('.gfold').click(); await wait(150); const r = pick.getBoundingClientRect(); check('"Line up with" is the last line of the opened Align group, inside the window', !!pick.offsetParent && r.top >= $('flipv').getBoundingClientRect().bottom - 1 && r.bottom <= innerHeight && r.right <= innerWidth, [r.top, r.bottom, r.right]); al.querySelector('.gfold').click(); await wait(100); }
+    else check('"Line up with" is the Align group\'s last line, inside the ribbon', !!pick.offsetParent && !al.classList.contains('folded') && pick.getBoundingClientRect().top >= $('flipv').getBoundingClientRect().bottom - 1 && pick.getBoundingClientRect().bottom <= $('p-shape').getBoundingClientRect().bottom + 0.5 && al.getBoundingClientRect().bottom <= $('p-shape').getBoundingClientRect().bottom + 0.5, [pick.getBoundingClientRect().top, pick.getBoundingClientRect().bottom, $('flipv').getBoundingClientRect().bottom, $('p-shape').getBoundingClientRect().bottom, al.className]);
     check('...and the group is no wider than its buttons need', al.getBoundingClientRect().width < 230, al.getBoundingClientRect().width);
     pick.value = 'margins';
     pick.dispatchEvent(new Event('change', { bubbles: true }));

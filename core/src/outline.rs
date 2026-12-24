@@ -198,7 +198,7 @@ pub fn outline(props: &HashMap<u16, u32>, complex: &HashMap<u16, Vec<u8>>, stric
         put(&mut d, 'L', &pts[1..]);
     }
     let d = d.trim().to_string();
-    (d.len() >= 3).then_some(Path { d, geo })
+    (d.len() >= 3).then_some(Path { d, geo, ..Default::default() })
 }
 
 #[cfg(test)]

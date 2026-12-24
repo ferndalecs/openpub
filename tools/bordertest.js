@@ -92,8 +92,8 @@ const check = (name, cond, detail) => {
     await wait(100);
     check('a shape can be given a picture border', !$('borderart').disabled && $('bordersize').disabled);
     const u0 = T.state().undo;
-    $('borderart').value = 'stars';
-    $('borderart').dispatchEvent(new Event('change', { bubbles: true }));
+    if ($('artpop').hidden) $('borderart').click();
+    document.querySelector('#artlist [data-art="a-stars"]').click();
     await wait(1500);
     check('choosing Stars puts a border of stars round it', r.border_art && r.border_art.tiles.length === 8 && r.border_art.tiles.every((t) => t === r.border_art.tiles[0]) && !r.line, r.border_art);
     const imgs = T.shapeEl(0, r).querySelectorAll('.op-borderart img');
@@ -108,16 +108,16 @@ const check = (name, cond, detail) => {
     T.addBasic(3);
     await wait(200);
     const e = T.state().sel.shape;
-    $('borderart').value = 'stars';
-    $('borderart').dispatchEvent(new Event('change', { bubbles: true }));
+    if ($('artpop').hidden) $('borderart').click();
+    document.querySelector('#artlist [data-art="a-stars"]').click();
     await wait(800);
     check('the same border on another shape reuses its picture', e.border_art && e.border_art.tiles[0] === r.border_art.tiles[0]);
-    $('borderart').value = 'hearts';
-    $('borderart').dispatchEvent(new Event('change', { bubbles: true }));
+    if ($('artpop').hidden) $('borderart').click();
+    document.querySelector('#artlist [data-art="a-hearts"]').click();
     await wait(1200);
     check('a different design changes it', e.border_art.tiles[0] !== r.border_art.tiles[0]);
-    $('borderart').value = '';
-    $('borderart').dispatchEvent(new Event('change', { bubbles: true }));
+    if ($('artpop').hidden) $('borderart').click();
+    document.querySelector('#artlist [data-art="none"]').click();
     await wait(300);
     check('No picture border takes it off', !e.border_art && !T.shapeEl(0, e).querySelector('.op-borderart img'));
     // kept by saving

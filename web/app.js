@@ -1574,22 +1574,17 @@
   function setFrame(sh, n) {
     const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
     const sx = o.w > 0 ? n.w / o.w : 1, sy = o.h > 0 ? n.h / o.h : 1;
-    if (sh.kind === 'group') {
-      const walk = (list) => {
-        for (const c of list) {
-          const cx = n.x + (c.x + c.w / 2 - o.x) * sx, cy = n.y + (c.y + c.h / 2 - o.y) * sy;
-          c.w *= sx;
-          c.h *= sy;
-          c.x = cx - c.w / 2;
-          c.y = cy - c.h / 2;
-          if (c.table) scaleTable(c.table, sx, sy);
-          if (c.children) walk(c.children);
-        }
-      };
-      walk(sh.children || []);
-    }
+    // (each by its own old and new frame: one lying on its side is turned in there, 0.4.13)
+    if (sh.kind === 'group') for (const c of sh.children || []) setFrame(c, scaledFrame(c, o, n));
     if (sh.table) scaleTable(sh.table, sx, sy);
     Object.assign(sh, n);
+  }
+  /** Where object `s` goes, and how big it is, when the box `o` round it and others becomes `n`. */
+  function scaledFrame(s, o, n) {
+    const sx = o.w > 0 ? n.w / o.w : 1, sy = o.h > 0 ? n.h / o.h : 1, on = Math.abs(Math.sin(rad(s.rotation || 0))) > 0.7;
+    // (one lying on its side gets wider as the box gets taller)
+    const w = s.w * (on ? sy : sx), h = s.h * (on ? sx : sy);
+    return { x: n.x + (s.x + s.w / 2 - o.x) * sx - w / 2, y: n.y + (s.y + s.h / 2 - o.y) * sy - h / 2, w, h };
   }
   function scaleTable(t, sx, sy) {
     t.cols = t.cols.map((v) => v * sx);
@@ -1723,7 +1718,7 @@
     const multi = sel.shapes.length > 1;
     for (const sh of sel.shapes) {
       const b = document.createElement('div');
-      b.className = 'selbox' + (multi ? ' multi' : '') + (sh.from_master ? ' master' : '');
+      b.className = 'selbox' + (multi ? ' multi' : '') + (sh.from_master ? ' master' : '') + (sh.kind === 'line' && !multi ? ' line' : '');
       if (editing && editing.shape === sh) b.classList.add('editing');
       if (sh.locked) b.classList.add('locked');
       placeBox(b, sh.x, sh.y, sh.w, sh.h, seenTurn(sh));
@@ -1741,6 +1736,8 @@
       const b = document.createElement('div');
       b.className = 'selbox union';
       placeBox(b, u.x, u.y, u.w, u.h, 0);
+      // (dragged by its corners all of them change size together, 0.4.13)
+      if (!editing && !sel.shapes.some((x) => x.locked)) for (const h of SIDES) b.appendChild(handle(h));
       s.el.appendChild(b);
       selBoxes.push(b);
     }
@@ -1754,7 +1751,9 @@
   }
   const SIDES = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'];
   function addHandles(b, sh) {
+    if (sh.kind === 'line') { addLineEnds(b, sh); addYellow(b, sh); return; }
     for (const h of SIDES) b.appendChild(handle(h));
+    addYellow(b, sh);
     const stem = document.createElement('div');
     stem.className = 'stem';
     b.appendChild(stem);
@@ -1763,6 +1762,74 @@
       const g = handle('grip', 'Drag to move the table; click to select all of it (Delete then takes it off the page)');
       g.textContent = '✥';
       b.appendChild(g);
+    }
+  }
+  // ---- the ends of a line, and the yellow handles (0.4.13) ------------------------------------
+  /** Where a line starts and ends, on the page. */
+  function lineEnds(s) {
+    const a = rad(seenTurn(s)), cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+    const at = (x, y) => ({ x: cx + (x - s.w / 2) * Math.cos(a) - (y - s.h / 2) * Math.sin(a), y: cy + (x - s.w / 2) * Math.sin(a) + (y - s.h / 2) * Math.cos(a) });
+    return [at(s.flip_h ? s.w : 0, s.flip_v ? s.h : 0), at(s.flip_h ? 0 : s.w, s.flip_v ? 0 : s.h)];
+  }
+  /** The frame of line `s` going from p to q. (A straight one is no longer turned: its ends say it all.) */
+  function frameOfEnds(s, p, q) {
+    const turn = s.shape_type === 20 ? 0 : seenTurn(s), a = rad(-turn), dx = q.x - p.x, dy = q.y - p.y;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a), w = Math.abs(lx) < 1e-6 ? 0 : Math.abs(lx), h = Math.abs(ly) < 1e-6 ? 0 : Math.abs(ly);
+    return { x: (p.x + q.x) / 2 - w / 2, y: (p.y + q.y) / 2 - h / 2, w, h, flip_h: lx < -1e-6, flip_v: ly < -1e-6, turn };
+  }
+  /** Point p level with, upright from or at 45 degrees to `from` (Shift held). */
+  function straightTo(p, from) {
+    const dx = p.x - from.x, dy = p.y - from.y, a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), len = dx * Math.cos(a) + dy * Math.sin(a);
+    return { x: from.x + Math.round(Math.cos(a) * len * 1000) / 1000, y: from.y + Math.round(Math.sin(a) * len * 1000) / 1000 };
+  }
+  function addLineEnds(b, sh) {
+    const at = (e, x, y) => { e.style.left = x * k() + 'px'; e.style.top = y * k() + 'px'; b.appendChild(e); };
+    // (its turning handle beside the middle, clear of the line)
+    let nx = sh.h * (sh.flip_v ? -1 : 1), ny = -sh.w * (sh.flip_h ? -1 : 1);
+    const n = Math.hypot(nx, ny) || 1;
+    if (ny > 0 || (ny === 0 && nx < 0)) { nx = -nx; ny = -ny; }
+    const r = handle('rot', 'Drag to turn the line (hold Shift for 15° steps)');
+    at(r, sh.w / 2 + nx / n * 26 / k(), sh.h / 2 + ny / n * 26 / k());
+    ['start', 'end'].forEach((name, i) => {
+      const e = handle('tip' + i, `Drag this end of the line (hold Shift to keep it level, upright or at 45°)`);
+      e.classList.add('tip');
+      at(e, (i === 0) === !!sh.flip_h ? sh.w : 0, (i === 0) === !!sh.flip_v ? sh.h : 0);
+    });
+  }
+  /** A yellow handle's place in the box, and back: a flipped shape has them on the other side. */
+  const flipPoint = (sh, p) => ({ x: sh.flip_h ? sh.w - p.x : p.x, y: sh.flip_v ? sh.h - p.y : p.y });
+  const yellowOf = (sh) => (window.OpenPubGeometry && !sh.wordart && sh.kind !== 'table' && sh.kind !== 'group' ? OpenPubGeometry.handles(sh) || [] : []);
+  /** Where yellow handle `p` is shown: one on top of a white handle is moved a little into the
+   * shape, so that both can be taken hold of (the top of a triangle). */
+  function yellowAt(sh, p) {
+    const q = flipPoint(sh, p), z = k();
+    const at = [0, sh.w / 2, sh.w].flatMap((x, i) => [0, sh.h / 2, sh.h].map((y, j) => [x, y, 1 - i, 1 - j])).find(([x, y, i, j]) => (i || j) && Math.hypot(q.x - x, q.y - y) * z < 8);
+    return at && sh.kind !== 'line' ? { x: q.x + at[2] * 14 / z, y: q.y + at[3] * 14 / z } : q;
+  }
+  function addYellow(b, sh) {
+    yellowOf(sh).forEach((p, i) => {
+      const e = handle('adj' + i, 'Drag to change the shape: the point of a bubble, how round the corners are, how thick an arrow is...'), q = yellowAt(sh, p);
+      e.classList.add('adj');
+      e.style.left = q.x * k() + 'px';
+      e.style.top = q.y * k() + 'px';
+      b.appendChild(e);
+    });
+  }
+  /** The outline `sh` would have, drawn thinly in the selection box `b` while it is changed. */
+  function showOutline(b, sh) {
+    let svg = b.querySelector('.outline'), g = null;
+    if (!svg) {
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'outline');
+      b.appendChild(svg);
+    }
+    if (sh.shape_type !== 20) try { g = OpenPubGeometry(sh); } catch (e) { g = null; }
+    svg.textContent = '';
+    for (const p of g ? g.paths : [{ d: `M0 0L${sh.w} ${sh.h}` }]) {
+      const n = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      n.setAttribute('d', p.d);
+      n.setAttribute('transform', `translate(${sh.flip_h ? sh.w * k() : 0} ${sh.flip_v ? sh.h * k() : 0}) scale(${sh.flip_h ? -k() : k()} ${sh.flip_v ? -k() : k()})`);
+      svg.appendChild(n);
     }
   }
   function placeBox(b, x, y, w, h, rot) {
@@ -1841,6 +1908,7 @@
     return kindName(s) + (w ? ': ' + (w.length > 60 ? w.slice(0, 57) + '…' : w) : '');
   }
 
+  const plainBox = (s) => !s.shape_type || s.shape_type === 1 || s.shape_type === 202;
   function kindName(s) {
     if (s.kind === 'table') return `Table (${s.table.rows.length} × ${s.table.cols.length})`;
     if (s.kind === 'group' && (s.children || []).some((c) => c.role === 'caption') && picIn(s)) return picIn(s).image != null ? 'Picture with a caption' : 'Picture placeholder with a caption';
@@ -1850,7 +1918,7 @@
     if (s.placeholder && s.image == null) return 'Picture placeholder';
     if (s.kind === 'picture' || s.image != null) return 'Picture';
     if (s.kind === 'line') return 'Line';
-    if (s.kind === 'text') return 'Text box';
+    if (s.kind === 'text') return plainBox(s) ? 'Text box' : 'Shape'; // (one given another shape: Change shape)
     return 'Shape';
   }
   /** The picture that stands for an object in the Objects list. */
@@ -1860,7 +1928,7 @@
     if (s.wordart) return 'i-wa';
     if (s.placeholder && s.image == null) return 'i-frame';
     if (s.kind === 'picture' || s.image != null || s.merge_picture) return 'i-pic';
-    return s.kind === 'line' ? 'i-line' : s.kind === 'text' ? 'i-text' : 'i-shapes';
+    return s.kind === 'line' ? 'i-line' : s.kind === 'text' && plainBox(s) ? 'i-text' : 'i-shapes';
   }
   function updateSelInfo(text) {
     let t = text || '';
@@ -2030,7 +2098,7 @@
       e.preventDefault();
       commitEdit();
       if (current !== page) setCurrent(page, true);
-      drag = { kind: 'draw', page, sheetEl, p0: sheetPoint(sheetEl, e.clientX, e.clientY), p: null, box: null, targets: snapTargets(page, null) };
+      drag = { kind: 'draw', line: tool.kind === 'line' ? tool.type || 20 : 0, page, sheetEl, p0: sheetPoint(sheetEl, e.clientX, e.clientY), p: null, box: null, targets: snapTargets(page, null) };
       if (!e.altKey) {
         const sx = snap1([drag.p0.x], drag.targets.xs, snapTol()), sy = snap1([drag.p0.y], drag.targets.ys, snapTol());
         if (sx) drag.p0.x += sx.d;
@@ -2067,8 +2135,9 @@
     }
     let collapse = false, typeAt = null, off = null;
     if (add) {
-      // (Ctrl on something selected: a click takes it out of the selection, a drag makes a copy)
-      if (ctrl && !e.shiftKey && sel && sel.page === page && sel.shapes.includes(shape)) {
+      // (on something selected: a click takes it out of the selection; dragged with Ctrl it is
+      // copied, and with Shift it moves straight across or straight down, 0.4.13)
+      if (sel && sel.page === page && sel.shapes.includes(shape)) {
         off = shape;
         if (editing) commitEdit();
       } else if (sel && sel.page === page) select(page, shape, 'toggle'); else select(page, shape);
@@ -2106,13 +2175,35 @@
       commitEdit();
       const box = selBoxes[0];
       if (!box) return;
-      const r = box.getBoundingClientRect();
-      drag = { kind: 'rot', shape: sh, cx: r.left + r.width / 2, cy: r.top + r.height / 2, a: seenTurn(sh), moved: false, el: shapeEl(sel.page, sh) };
+      const r = box.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      drag = { kind: 'rot', page: sel.page, shape: sh, cx, cy, x0: e.clientX, y0: e.clientY, a: seenTurn(sh), moved: false, el: shapeEl(sel.page, sh) };
+      // (from where the handle was taken hold of: a press a little beside its middle turns nothing)
+      drag.off = seenTurn(sh) - (Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI + 90);
+      if (sh.kind === 'line') {
+        // (its handle is beside the line, wherever that is; steps of 15° are of the line itself)
+        const [p, q] = lineEnds(sh);
+        drag.lies = Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI - seenTurn(sh);
+      }
       capture(e);
       return;
     }
-    const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
-    drag = { kind: cropMode ? 'crop' : 'size', h: hd, x0: e.clientX, y0: e.clientY, o, n: null };
+    const sheetEl = sheets[sel.page].el, at = sheetPoint(sheetEl, e.clientX, e.clientY);
+    if (/^tip/.test(hd)) {
+      commitEdit();
+      const which = +hd.slice(3), ends = lineEnds(sh);
+      drag = { kind: 'tip', page: sel.page, sheetEl, which, ends, grab: { x: ends[which].x - at.x, y: ends[which].y - at.y }, x0: e.clientX, y0: e.clientY, targets: snapTargets(sel.page, sel.shapes), f: null };
+      capture(e);
+      return;
+    }
+    if (/^adj/.test(hd)) {
+      commitEdit();
+      const which = +hd.slice(3), p = yellowOf(sh)[which], l = flipPoint(sh, toLocal(sh, at));
+      if (p) drag = { kind: 'adjust', page: sel.page, sheetEl, which, grab: { x: p.x - l.x, y: p.y - l.y }, x0: e.clientX, y0: e.clientY, adjust: null };
+      if (p) capture(e);
+      return;
+    }
+    const several = sel.shapes.length > 1, o = several ? union(sel.shapes.map(aabb)) : { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
+    drag = { kind: cropMode ? 'crop' : 'size', h: hd, x0: e.clientX, y0: e.clientY, o, n: null, several };
     if (cropMode) {
       const vc = visCrop(sh);
       Object.assign(drag, { vc0: vc, vc, iw: o.w / Math.max(0.01, 1 - vc[0] - vc[2]), ih: o.h / Math.max(0.01, 1 - vc[1] - vc[3]) });
@@ -2233,12 +2324,14 @@
     if (lockedSel(d.told)) { d.told = true; return; }
     if (!d.moved) dropMarks(d.page);
     d.moved = true;
-    d.last = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
+    d.last = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey };
     document.body.classList.toggle('copying', e.ctrlKey || e.metaKey);
     if (!d.u0) { d.u0 = union(sel.shapes.map(aabb)); d.targets = new Map(); }
     const u = d.u0, thumb = masterMode ? null : thumbAt(e);
     // (what was scrolled meanwhile counts as well)
     let mx = (e.clientX - d.x0 + view.scrollLeft - d.scroll0[0]) / k(), my = (e.clientY - d.y0 + view.scrollTop - d.scroll0[1]) / k(), gx = null, gy = null;
+    const flat = e.shiftKey && Math.abs(mx) >= Math.abs(my), upright = e.shiftKey && !flat;
+    if (flat) my = 0; else if (upright) mx = 0;
     d.to = d.at = thumb ? thumb.index : pageUnder(d, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
     // clear of the pages, with the pointer over the grey: beside them. (As in Publisher, what is
     // still partly on a page is on that page; a hair's breadth doesn't count.)
@@ -2248,8 +2341,8 @@
       if (!d.targets.has(d.to)) d.targets.set(d.to, snapTargets(d.to, sel.shapes));
       const t = d.targets.get(d.to), tol = snapTol(), x = u.x + mx - o.x, y = u.y + my - o.y;
       const sx = snap1([x, x + u.w / 2, x + u.w], t.xs, tol), sy = snap1([y, y + u.h / 2, y + u.h], t.ys, tol);
-      if (sx) { mx += sx.d; gx = sx.at; }
-      if (sy) { my += sy.d; gy = sy.at; }
+      if (sx && !upright) { mx += sx.d; gx = sx.at; }
+      if (sy && !flat) { my += sy.d; gy = sy.at; }
     }
     clearGuides();
     if (o && !thumb && !isPark(d.to)) showGuides(sheets[d.to].el, gx, gy);
@@ -2350,9 +2443,11 @@
       dragObjects(d, e);
     } else if (d.kind === 'size' || d.kind === 'crop') {
       if (!sel) return;
-      const sh = sel.shape, o = d.o, h = d.h, rot = seenTurn(sh), a = rad(rot);
+      const sh = sel.shape, o = d.o, h = d.h, rot = d.several ? 0 : seenTurn(sh), a = rad(rot);
       const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
-      const dd = [h.includes('w') ? lx : 0, h.includes('n') ? ly : 0, h.includes('e') ? lx : 0, h.includes('s') ? ly : 0];
+      // (Ctrl: the middle stays where it is, 0.4.13)
+      const middle = d.kind === 'size' && (e.ctrlKey || e.metaKey);
+      let dd = [h.includes('w') ? lx : 0, h.includes('n') ? ly : 0, h.includes('e') ? lx : 0, h.includes('s') ? ly : 0];
       if (d.kind === 'crop') {
         const vc = d.vc0;
         dd[0] = Math.max(dd[0], -vc[0] * d.iw);
@@ -2363,22 +2458,24 @@
         if (o.h - dd[1] + dd[3] < 6) { if (h.includes('n')) dd[1] = o.h + dd[3] - 6; else dd[3] = 6 - o.h + dd[1]; }
         d.vc = [vc[0] + dd[0] / d.iw, vc[1] + dd[1] / d.ih, vc[2] - dd[2] / d.iw, vc[3] - dd[3] / d.ih];
       } else {
-        const min = sh.kind === 'line' ? 0 : 6;
-        let w = o.w - dd[0] + dd[2], ht = o.h - dd[1] + dd[3];
+        const min = d.several ? [Math.min(6, o.w), Math.min(6, o.h)] : [6, 6], both = middle ? 2 : 1;
+        let w = o.w + (dd[2] - dd[0]) * both, ht = o.h + (dd[3] - dd[1]) * both;
         // Shift on a corner keeps the proportions; a picture's corner always does, as in Publisher
-        d.keep = h.length === 2 && o.w > 0 && o.h > 0 && (e.shiftKey || (sh.kind === 'picture' && sh.image != null));
+        const photo = d.several ? sel.shapes.some((s) => picIn(s)) : sh.kind === 'picture' && sh.image != null;
+        d.keep = h.length === 2 && o.w > 0 && o.h > 0 && (e.shiftKey || photo);
         if (d.keep) {
           const f = Math.max(w / o.w, ht / o.h);
           w = o.w * f;
           ht = o.h * f;
         }
-        w = Math.max(min, w);
-        ht = Math.max(min, ht);
-        if (h.includes('w')) dd[0] = o.w - w; else if (h.includes('e')) dd[2] = w - o.w;
-        if (h.includes('n')) dd[1] = o.h - ht; else if (h.includes('s')) dd[3] = ht - o.h;
+        w = Math.max(min[0], w);
+        ht = Math.max(min[1], ht);
+        if (middle) dd = [(o.w - w) / 2, (o.h - ht) / 2, (w - o.w) / 2, (ht - o.h) / 2];
+        else if (h.includes('w')) dd[0] = o.w - w; else if (h.includes('e')) dd[2] = w - o.w;
+        if (middle) { /* (both sides are set) */ } else if (h.includes('n')) dd[1] = o.h - ht; else if (h.includes('s')) dd[3] = ht - o.h;
       }
       d.n = reframe(o, dd, rot);
-      if (d.kind === 'size' && !rot && !e.shiftKey && !e.altKey && sh.kind !== 'line') {
+      if (d.kind === 'size' && !rot && !middle && !e.shiftKey && !e.altKey) {
         if (!d.targets) d.targets = snapTargets(sel.page, sel.shapes);
         const t = d.targets, tol = snapTol(), n = d.n;
         let gx = null, gy = null;
@@ -2392,14 +2489,50 @@
           else { const r = n.x + n.w; n.w = n.h * o.w / o.h; if (h.includes('w')) n.x = r - n.w; }
         }
         if (sheets[sel.page]) showGuides(sheets[sel.page].el, gx, gy);
-      }
-      const box = selBoxes[0];
+      } else if (d.kind === 'size') clearGuides();
+      const box = d.several ? selBoxes[selBoxes.length - 1] : selBoxes[0];
       if (box) placeBox(box, d.n.x, d.n.y, d.n.w, d.n.h, rot);
+      if (d.several) { d.frames = sel.shapes.map((s) => scaledFrame(s, o, d.n)); d.frames.forEach((q, i) => placeBox(selBoxes[i], q.x, q.y, q.w, q.h, seenTurn(sel.shapes[i]))); }
       if (d.kind === 'crop') placeGhost(box, d.n.w, d.n.h, d.vc);
       updateSelInfo(`${fmtLen(d.n.w)} × ${fmtLen(d.n.h)} ${prefs.unit}`);
+    } else if (d.kind === 'tip') {
+      if (!sel || (!d.f && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 2)) return;
+      const q = sheetPoint(d.sheetEl, e.clientX, e.clientY), other = d.ends[1 - d.which];
+      let p = { x: q.x + d.grab.x, y: q.y + d.grab.y }, gx = null, gy = null;
+      if (e.shiftKey) p = straightTo(p, other);
+      else if (!e.altKey) {
+        let sx = snap1([p.x], d.targets.xs.concat(other.x), snapTol()), sy = snap1([p.y], d.targets.ys.concat(other.y), snapTol());
+        // (level with the other end or upright from it, but not on top of it)
+        if (sx && sy && sx.at === other.x && sy.at === other.y) { if (Math.abs(sx.d) > Math.abs(sy.d)) sx = null; else sy = null; }
+        if (sx) { p.x += sx.d; gx = sx.at; }
+        if (sy) { p.y += sy.d; gy = sy.at; }
+      }
+      showGuides(d.sheetEl, gx, gy);
+      const f = d.f = frameOfEnds(sel.shape, d.which ? other : p, d.which ? p : other), box = selBoxes[0];
+      if (box) {
+        placeBox(box, f.x, f.y, f.w, f.h, f.turn);
+        const now = Object.assign({}, sel.shape, f);
+        for (const [i, n] of [...box.querySelectorAll('.h.tip')].entries()) { n.style.left = ((i === 0) === f.flip_h ? f.w : 0) * k() + 'px'; n.style.top = ((i === 0) === f.flip_v ? f.h : 0) * k() + 'px'; }
+        for (const n of box.querySelectorAll('.h.rot, .h.adj')) n.style.display = 'none';
+        showOutline(box, now);
+      }
+      updateSelInfo(`${fmtLen(Math.hypot(f.w, f.h))} ${prefs.unit} long`);
+    } else if (d.kind === 'adjust') {
+      if (!sel || (!d.adjust && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 2)) return;
+      const sh = sel.shape, l = flipPoint(sh, toLocal(sh, sheetPoint(d.sheetEl, e.clientX, e.clientY)));
+      const adjust = OpenPubGeometry.handles(sh, [d.which, l.x + d.grab.x, l.y + d.grab.y]), box = selBoxes[0];
+      if (!adjust) return;
+      d.adjust = adjust;
+      const now = Object.assign({}, sh, { adjust });
+      if (box) {
+        const at = yellowOf(now).map((p) => yellowAt(sh, p));
+        box.querySelectorAll('.h.adj').forEach((n, i) => { if (at[i]) { n.style.left = at[i].x * k() + 'px'; n.style.top = at[i].y * k() + 'px'; } });
+        showOutline(box, now);
+      }
     } else if (d.kind === 'rot') {
-      let a = Math.atan2(e.clientY - d.cy, e.clientX - d.cx) * 180 / Math.PI + 90;
-      if (e.shiftKey) a = Math.round(a / 15) * 15;
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 2) return;
+      let a = Math.atan2(e.clientY - d.cy, e.clientX - d.cx) * 180 / Math.PI + 90 + (d.off || 0);
+      if (e.shiftKey) a = Math.round((a + (d.lies || 0)) / 15) * 15 - (d.lies || 0);
       a = normDeg(a);
       d.a = a;
       if (!d.moved && sel) dropMarks(sel.page);
@@ -2413,7 +2546,7 @@
       if (!d.box) {
         if (Math.hypot(p.x - d.p0.x, p.y - d.p0.y) * k() < 4) return;
         d.box = document.createElement('div');
-        d.box.className = 'band draw';
+        d.box.className = d.line ? 'selbox line' : 'band draw';
         d.sheetEl.appendChild(d.box);
       }
       let gx = null, gy = null;
@@ -2426,9 +2559,8 @@
         const ddx = p.x - d.p0.x, ddy = p.y - d.p0.y;
         if (tool && tool.kind === 'line') {
           // lines at 45° steps
-          const a = Math.round(Math.atan2(ddy, ddx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(ddx, ddy);
-          p.x = d.p0.x + Math.round(Math.cos(a) * len * 1000) / 1000;
-          p.y = d.p0.y + Math.round(Math.sin(a) * len * 1000) / 1000;
+          Object.assign(p, straightTo(p, d.p0));
+          gx = gy = null;
         } else {
           // squares and circles
           const m = Math.max(Math.abs(ddx), Math.abs(ddy));
@@ -2439,6 +2571,7 @@
       d.p = p;
       showGuides(d.sheetEl, gx, gy);
       placeBox(d.box, Math.min(p.x, d.p0.x), Math.min(p.y, d.p0.y), Math.abs(p.x - d.p0.x), Math.max(Math.abs(p.y - d.p0.y), 1 / k()), 0);
+      if (d.line) showOutline(d.box, { kind: 'line', shape_type: d.line, x: 0, y: 0, w: Math.abs(p.x - d.p0.x), h: Math.abs(p.y - d.p0.y), flip_h: p.x < d.p0.x, flip_v: p.y < d.p0.y });
       updateSelInfo(`${fmtLen(Math.abs(p.x - d.p0.x))} × ${fmtLen(Math.abs(p.y - d.p0.y))} ${prefs.unit}`);
     } else if (d.kind === 'band') {
       const p = sheetPoint(d.sheetEl, e.clientX, e.clientY);
@@ -2569,15 +2702,34 @@
         Object.assign(sh, d.n);
         setCropArr(sh, visCrop(sh, d.vc));
       } else {
-        const ddx = d.n.x - sh.x, ddy = d.n.y - sh.y;
-        setFrame(sh, d.n);
-        fixWraps(page, sh, ddx, ddy, false);
+        (d.several ? sel.shapes : [sh]).forEach((s, i) => {
+          const n = d.several ? d.frames[i] : d.n, ddx = n.x - s.x, ddy = n.y - s.y;
+          setFrame(s, n);
+          fixWraps(page, s, ddx, ddy, false);
+        });
       }
+      rerender(page);
+      if (d.kind === 'size') settlePlace();
+    } else if (d.kind === 'tip' && d.f) {
+      const s = sel.shape, f = d.f, ddx = f.x - s.x, ddy = f.y - s.y;
+      // (its ends on top of each other: a line of no length could not be seen or picked again)
+      if (Math.hypot(f.w, f.h) < 1) { rerender(page); showSel(); placeParks(); updateSelInfo(); syncToolbar(); return; }
+      pushUndo(page);
+      Object.assign(s, { x: f.x, y: f.y, w: f.w, h: f.h });
+      for (const key of ['flip_h', 'flip_v']) if (f[key]) s[key] = true; else delete s[key];
+      setSeenTurn(s, f.turn);
+      fixWraps(page, s, ddx, ddy, false);
+      rerender(page);
+      settlePlace();
+    } else if (d.kind === 'adjust' && d.adjust) {
+      pushUndo(page);
+      sel.shape.adjust = d.adjust;
       rerender(page);
     } else if (d.kind === 'rot' && d.moved) {
       pushUndo(page);
       setSeenTurn(d.shape, d.a);
       rerender(page);
+      settlePlace();
     } else if (d.kind === 'grid' && d.d) {
       pushUndo(page);
       const t = d.shape.table;
@@ -5783,29 +5935,39 @@
 
   // Office shape types (the numbers of the drawing format), by family
   const GALLERY = [
-    ['Lines', [[20, 'Line']]],
-    ['Basic shapes', [[1, 'Rectangle'], [2, 'Rounded rectangle'], [3, 'Ellipse'], [5, 'Triangle'], [6, 'Right-angled triangle'], [4, 'Diamond'], [7, 'Parallelogram'], [8, 'Trapezoid'], [56, 'Pentagon'], [9, 'Hexagon'], [10, 'Octagon'], [11, 'Cross'], [16, 'Cube'], [22, 'Cylinder'], [84, 'Bevel'], [23, 'Ring'], [65, 'Folded corner'], [96, 'Smiley face'], [74, 'Heart'], [73, 'Lightning bolt'], [183, 'Sun'], [184, 'Moon'], [185, 'Square brackets'], [186, 'Curly brackets']]],
-    ['Block arrows', [[13, 'Right arrow'], [66, 'Left arrow'], [68, 'Up arrow'], [67, 'Down arrow'], [69, 'Left-right arrow'], [70, 'Up-down arrow'], [76, 'Four-way arrow'], [91, 'Bent arrow'], [101, 'U-turn arrow'], [15, 'Pentagon arrow'], [55, 'Chevron'], [78, 'Right arrow callout']]],
+    // (a line's third is its arrowheads: at the end, or at both; its name says which way to draw it)
+    ['Lines', [[20, 'Line'], [20, 'Arrow', 'end'], [20, 'Double arrow', 'both'], [34, 'Elbow connector'], [34, 'Elbow arrow', 'end'], [38, 'Curved connector'], [38, 'Curved arrow', 'end']]],
+    ['Basic shapes', [[1, 'Rectangle'], [2, 'Rounded rectangle'], [3, 'Ellipse'], [5, 'Triangle'], [6, 'Right-angled triangle'], [4, 'Diamond'], [7, 'Parallelogram'], [8, 'Trapezoid'], [56, 'Pentagon'], [9, 'Hexagon'], [10, 'Octagon'], [11, 'Cross'], [16, 'Cube'], [22, 'Cylinder'], [84, 'Bevel'], [23, 'Ring'], [65, 'Folded corner'], [96, 'Smiley face'], [74, 'Heart'], [73, 'Lightning bolt'], [183, 'Sun'], [184, 'Moon'], [57, 'No symbol'], [19, 'Arc'], [185, 'Square brackets'], [186, 'Curly brackets']]],
+    ['Block arrows', [[13, 'Right arrow'], [66, 'Left arrow'], [68, 'Up arrow'], [67, 'Down arrow'], [69, 'Left-right arrow'], [70, 'Up-down arrow'], [76, 'Four-way arrow'], [91, 'Bent arrow'], [101, 'U-turn arrow'], [102, 'Curved right arrow'], [103, 'Curved left arrow'], [104, 'Curved up arrow'], [105, 'Curved down arrow'], [15, 'Pentagon arrow'], [55, 'Chevron'], [78, 'Right arrow callout']]],
     ['Flowchart', [[109, 'Process'], [116, 'Terminator'], [110, 'Decision'], [111, 'Data'], [114, 'Document'], [117, 'Preparation'], [118, 'Manual input'], [119, 'Manual operation'], [120, 'Connector']]],
     ['Stars and banners', [[187, '4-point star'], [12, '5-point star'], [58, '8-point star'], [59, '16-point star'], [92, '24-point star'], [60, '32-point star'], [71, 'Explosion 1'], [72, 'Explosion 2'], [53, 'Ribbon down'], [54, 'Ribbon up'], [64, 'Wave'], [98, 'Horizontal scroll'], [97, 'Vertical scroll']]],
-    ['Callouts', [[61, 'Rectangular callout'], [62, 'Rounded callout'], [63, 'Oval callout'], [106, 'Cloud callout']]],
+    ['Callouts', [[61, 'Rectangular callout'], [62, 'Rounded callout'], [63, 'Oval callout'], [106, 'Cloud callout'], [47, 'Line callout'], [48, 'Bent line callout'], [50, 'Line callout with a bar']]],
   ];
-  function buildShapeGallery() {
-    const pop = $('shapepop');
+  const LINE_NAMES = { Line: 'line', Arrow: 'arrow', 'Double arrow': 'arrow' };
+  /** The shapes, as buttons in `pop`. `only`: which families; `pick(type, name, arrows)`: what one does. */
+  function buildShapeGallery(pop, only, pick) {
     const NS = 'http://www.w3.org/2000/svg';
     for (const [title, items] of GALLERY) {
+      if (only && !only(title)) continue;
       const cells = mk('div', 'cells');
-      for (const [type, name] of items) {
+      for (const [type, name, arrows] of items) {
         let geo = null;
-        const probe = { kind: type === 20 ? 'line' : 'shape', shape_type: type, x: 0, y: 0, w: 24, h: type === 20 ? 0 : 20 };
+        const probe = { kind: title === 'Lines' ? 'line' : 'shape', shape_type: type, x: 0, y: 0, w: 24, h: type === 20 ? 0 : 20 };
+        // (a line callout's line runs outside its box: the box is drawn smaller)
+        if ([47, 48, 50].includes(type)) Object.assign(probe, { w: 15, h: 12 });
         try { geo = window.OpenPubGeometry ? window.OpenPubGeometry(probe) : null; } catch (e) { geo = null; }
         if (type === 20) geo = { paths: [{ d: 'M2 18L22 2', fill: false }] };
+        // (its arrowheads: along a slanting line, or along the level ends of a bent one)
+        if (geo && arrows) {
+          const tip = (x, y, a) => `M${x - 6 * Math.cos(a - 0.5)} ${y - 6 * Math.sin(a - 0.5)}L${x} ${y}L${x - 6 * Math.cos(a + 0.5)} ${y - 6 * Math.sin(a + 0.5)}`, a = Math.atan2(-16, 20);
+          geo = { paths: geo.paths.concat(type === 20 ? [{ d: tip(22, 2, a), fill: false }] : [{ d: tip(24, 20, 0), fill: false }], arrows === 'both' ? [{ d: tip(2, 18, a + Math.PI), fill: false }] : []) };
+        }
         if (!geo || !geo.paths || !geo.paths.length) continue; // only shapes that can be drawn
         const b = mk('button');
         b.title = name;
         b.setAttribute('aria-label', name);
         const svg = document.createElementNS(NS, 'svg');
-        svg.setAttribute('viewBox', type === 20 ? '0 0 24 20' : '-1 -1 26 22');
+        svg.setAttribute('viewBox', type === 20 ? '0 0 24 20' : probe.w === 15 ? '-9 -3 26 22' : '-1 -1 26 22');
         for (const p of geo.paths) {
           const node = document.createElementNS(NS, 'path');
           node.setAttribute('d', p.d);
@@ -5816,13 +5978,34 @@
           svg.appendChild(node);
         }
         b.appendChild(svg);
-        b.addEventListener('click', () => (type === 20 ? armTool('line', 20) : armTool('shape', type, 'a ' + name.toLowerCase())));
+        b.dataset.shape = type + (arrows ? '-' + arrows : '');
+        b.addEventListener('click', () => pick(type, name, arrows, title === 'Lines'));
         cells.appendChild(b);
       }
       if (!cells.children.length) continue;
       pop.appendChild(mk('h3', '', title));
       pop.appendChild(cells);
     }
+  }
+
+  const drawFromGallery = (type, name, arrows, line) => {
+    const say = LINE_NAMES[name] || name.toLowerCase();
+    armTool(line ? 'line' : 'shape', type, (/^[aeiou]/.test(say) && !/^u-/.test(say) ? 'an ' : 'a ') + say, arrows);
+  };
+  // ---- another shape for what is on the page (0.4.13; Publisher's Change Shape) -----------------
+  /** Those of the selected objects that can be another shape: shapes and text boxes. */
+  const reshapable = () => (sel ? leaves(sel.shapes).filter((s) => (s.kind === 'shape' || s.kind === 'text') && !s.wordart && s.image == null && !s.placeholder && !s.merge_picture) : []);
+  function changeShape(type) {
+    const list = reshapable();
+    if (!list.length) return;
+    editShapes((s) => {
+      if (!list.includes(s)) return;
+      s.shape_type = type;
+      delete s.adjust; // (the new shape's own proportions)
+      delete s.path;
+    });
+    // (a text box has neither line nor colour to begin with: nothing would seem to happen)
+    if (list.every((s) => !s.fill && !s.line && !s.border_art)) showNotes(['It is that shape now, but it has no colour and no line to show it. Choose a Fill or a Line beside this button.'], 7000);
   }
 
   // The looks of Insert > WordArt (0.4.10): name, shape, height, font, and the rest made from the
@@ -5894,6 +6077,28 @@
       if (type && type !== s.shape_type) { s.shape_type = type; delete s.adjust; }
     }, true);
   }
+  /** Letters one above the other: the shape is turned a quarter, as Publisher keeps it (0.4.13). */
+  function setUpright() {
+    if (lockedSel()) { syncToolbar(); return; }
+    const on = !(single() && sel.shape.wordart && sel.shape.wordart.vertical);
+    editShapes((s) => {
+      if (!s.wordart || !!s.wordart.vertical === on) return;
+      if (on) s.wordart.vertical = true; else delete s.wordart.vertical;
+      setSeenTurn(s, seenTurn(s) + (on ? 90 : -90));
+      // (it must not stick out of the page because of it)
+      if (isPark(sel.page)) return;
+      const b = aabb(s), into = (at, size, room) => (size <= room ? Math.max(0, Math.min(room - size, at)) : (room - size) / 2) - at;
+      if (b.y < 0 || b.y + b.h > doc.height) shift(s, 0, into(b.y, b.h, doc.height));
+      if (b.x < 0 || b.x + b.w > doc.width) shift(s, into(b.x, b.w, doc.width), 0);
+    }, true);
+  }
+  function setArtLetters(change) {
+    editShapes((s) => {
+      if (!s.wordart) return;
+      if ('spacing' in change) { if (Math.abs(change.spacing - 1) < 0.005) delete s.wordart.spacing; else s.wordart.spacing = change.spacing; }
+      if ('align' in change) { if (change.align) s.wordart.align = change.align; else delete s.wordart.align; }
+    }, true);
+  }
   /** A pattern (16 hex digits, see model.rs) in the fill colour on white; '' for none. */
   function setPattern(bits) {
     editShapes((s) => {
@@ -5908,29 +6113,86 @@
       s.fill.back = s.fill.back || '#ffffff';
     });
   }
-  /** dir: null = no gradient, a number = its angle; color2: the second colour. */
+  /** dir: null = no gradient, a number = its angle, 'middle' = from the edges in; color2: the second
+   * colour (of a pattern too). What isn't given stays as it is, a file's own gradient as well (0.4.13). */
   function setGradient(dir, color2) {
     editShapes((s) => {
       // (a box with no fill, or a picture in it: the gradient starts from the colour of the Fill box)
       if (dir !== null && (!s.fill || s.fill.image != null) && s.image == null && (s.kind === 'shape' || s.kind === 'text')) s.fill = { color: $('fill').value, opacity: 1 };
       if (!s.fill || s.fill.image != null || s.kind === 'line') return;
-      // (a gradient set here has the two colours chosen: a file's own colour list and
-      // middle-out style go)
-      for (const k of ['stops', 'radial', 'blend', 'rect', 'shaped']) delete s.fill[k];
-      if (dir === null) { delete s.fill.color2; delete s.fill.angle; return; }
-      delete s.fill.pattern;
-      delete s.fill.back;
-      s.fill.color2 = color2 || s.fill.color2 || $('fill2').value;
-      s.fill.blend = 'soft'; // (as Publisher blends the gradients made in it: 0.4.2)
-      if (dir !== undefined) s.fill.angle = dir;
-      else if (s.fill.angle == null) s.fill.angle = 180;
+      const g = s.fill;
+      if (dir === null) { for (const k of ['stops', 'radial', 'blend', 'rect', 'shaped', 'color2', 'angle']) delete g[k]; return; }
+      if (color2 && g.pattern) { g.back = color2; return; }
+      const fresh = !g.color2;
+      for (const k of ['pattern', 'back']) delete g[k];
+      if (fresh || color2) {
+        // (two colours: what a file had between them goes, its direction stays)
+        delete g.stops;
+        g.color2 = color2 || $('fill2').value;
+        if (g.color2 === g.color) g.color2 = g.color === '#ffffff' ? '#1e88e5' : '#ffffff'; // (else nothing would be seen)
+      }
+      if (fresh || dir !== undefined) {
+        for (const k of ['radial', 'rect', 'shaped', 'angle']) delete g[k];
+        if (dir === 'middle') g.radial = true; else g.angle = dir === undefined ? 180 : dir;
+        g.blend = 'soft'; // (as Publisher blends the gradients made in it: 0.4.2)
+      }
     });
+  }
+  const noDepth = (s) => { delete s.extrude; if (s.wordart) delete s.wordart.extrude; };
+  /** A shadow is kept in its object's own directions and turns with it; the menu speaks of the
+   * page's. (x, y) of object `s` as it is seen on the page, and back (0.4.13). */
+  const spin = ([x, y], a) => [x * Math.cos(rad(a)) - y * Math.sin(rad(a)), x * Math.sin(rad(a)) + y * Math.cos(rad(a))];
+  const mirrored = ([x, y], g) => [g.flip_h ? -x : x, g.flip_v ? -y : y];
+  function groupsRound(s) {
+    const out = [], find = (list) => list.some((x) => x === s || (!!x.children && find(x.children) && !!out.push(x)));
+    if (sel) find(sel.shapes);
+    return out; // (the nearest first)
+  }
+  const onPage = (s, x, y) => groupsRound(s).reduce((v, g) => spin(mirrored(v, g), g.rotation || 0), spin([x || 0, y || 0], seenTurn(s)));
+  function inShape(s, x, y) {
+    const v = spin(groupsRound(s).reverse().reduce((q, g) => mirrored(spin(q, -(g.rotation || 0)), g), [x, y]), -seenTurn(s)).map((n) => Math.round(n * 100) / 100 || 0);
+    return { dx: v[0], dy: v[1] };
   }
   function setShadow(on, color) {
     editShapes((s) => {
       if (!on) { delete s.shadow; return; }
-      delete s.extrude; // (a shape has a shadow or depth, as in Publisher)
-      s.shadow = Object.assign({ color: $('shadowcolor').value, opacity: 1, dx: 3, dy: 3 }, s.shadow, color ? { color } : {});
+      noDepth(s); // (a shape has a shadow or depth, as in Publisher)
+      s.shadow = Object.assign({ color: $('shadowcolor').value, opacity: 1 }, inShape(s, 3, 3), s.shadow, color ? { color } : {});
+    });
+  }
+  // ---- the kinds of shadow in the Effects menu (0.4.13): soft and hard, which way, all round
+  const SHADOW_WAYS = [['Down, right', 1, 1], ['Down, left', -1, 1], ['Up, right', 1, -1], ['Up, left', -1, -1]];
+  const SHADOWS = SHADOW_WAYS.map(([name, x, y]) => ({ name, title: `Soft shadow going ${name.toLowerCase()}`, look: { dx: 3 * x, dy: 3 * y, blur: 6, opacity: 0.6 } }))
+    .concat([{ name: 'All round', title: 'A soft shadow all round', look: { dx: 0, dy: 0, blur: 10, opacity: 0.7 } }])
+    .concat(SHADOW_WAYS.map(([name, x, y]) => ({ name: 'Hard ' + (y > 0 ? (x > 0 ? '↘' : '↙') : x > 0 ? '↗' : '↖'), title: `Hard shadow going ${name.toLowerCase()}`, look: { dx: 4 * x, dy: 4 * y, blur: 0, opacity: 1 } })));
+  const SHADOW_DIRS = [['0', 'Right'], ['45', 'Down, right'], ['90', 'Down'], ['135', 'Down, left'], ['180', 'Left'], ['225', 'Up, left'], ['270', 'Up'], ['315', 'Up, right']];
+  function setShadowLook(look) {
+    editShapes((s) => {
+      if (!look) { delete s.shadow; return; }
+      noDepth(s);
+      const was = s.shadow;
+      s.shadow = Object.assign({ color: $('shadowcolor').value }, was && !was.matrix ? was : was ? Object.assign({ color: was.color }, was.sc ? { sc: was.sc } : {}) : {}, look, inShape(s, look.dx, look.dy));
+      if (!(s.shadow.blur > 0)) delete s.shadow.blur;
+    });
+  }
+  /** How soft or see-through the shadows there are; where they lie, and a slant, stay. */
+  function setShadowValue(key, v) {
+    editShapes((s) => {
+      if (!s.shadow) return;
+      if (key === 'blur' && !(v > 0)) delete s.shadow.blur; else s.shadow[key] = v;
+    });
+  }
+  /** Its distance and direction (degrees clockwise from the right), changed one at a time. */
+  function setShadowPlace(change) {
+    editShapes((s) => {
+      const q = s.shadow;
+      if (!q) return;
+      const [x, y] = onPage(s, q.dx, q.dy), far = Math.hypot(x, y);
+      const d = change.distance != null ? change.distance : far || (change.angle != null ? 4 : 0);
+      const a = rad(change.angle != null ? change.angle : far ? Math.atan2(y, x) * 180 / Math.PI : 45);
+      Object.assign(q, inShape(s, d * Math.cos(a), d * Math.sin(a)));
+      delete q.matrix;
+      delete q.origin;
     });
   }
   // ---- soft edges and reflections (0.3.97; Publisher's own choices, with its numbers)
@@ -5950,9 +6212,19 @@
     ['Turned 4', 'Turned, showing its left side and its top', { rot_x: -25, rot_y: -25, key: [-50000, 50000] }],
   ].map(([name, title, q]) => ({ name, title, view: Object.assign({ depth: 36, rot_x: 0, rot_y: 0, parallel: false, skew_angle: 225, skew_amount: 0.5, vx: 0, vy: 0, vz: 708.66, ox: 0, oy: 0, ambient: 0.3384, light_face: true, metallic: false }, q,
     { key: [q.key[0], q.key[1], 10000, 0.667], fill: [-q.key[0], 0, 10000, 0.667] }) }));
+  /** A shape's depth, or WordArt's, which is kept with its words. */
+  const depthOf = (s) => (s.wordart ? s.wordart.extrude : s.extrude) || null;
   function setSolid(view) {
     editShapes((s) => {
-      if (!view) { delete s.extrude; return; }
+      if (!view) { noDepth(s); return; }
+      if (s.wordart) {
+        // (its letters keep their own colour in front: `deep`)
+        const v = depthOf(s) && depthOf(s).view, d = v && v.depth;
+        s.wordart.extrude = { dx: 0, dy: 0, view: Object.assign(clone(view), { light_face: false }, d > 0 && d <= 400 ? { depth: d } : {}) };
+        delete s.shadow;
+        delete s.extrude;
+        return;
+      }
       if (!OpenPub.canBeSolid(s)) return;
       const was = s.extrude && s.extrude.view && s.extrude.view.depth;
       s.extrude = Object.assign({ dx: 0, dy: 0 }, s.extrude, { view: Object.assign(clone(view), was > 0 && was <= 400 ? { depth: was } : {}) });
@@ -5962,7 +6234,7 @@
   }
   function setDepth(v) {
     const d = Math.max(1, Math.min(400, Number(v) || 0));
-    editShapes((s) => { if (s.extrude && s.extrude.view) s.extrude.view.depth = d; });
+    editShapes((s) => { const x = depthOf(s); if (x && x.view) x.view.depth = d; });
   }
   /** The objects the Effects menu is for: not tables, nor the empty box round a group. */
   const fxShapes = () => (sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : []);
@@ -5998,6 +6270,58 @@
       delete s.extrude; // (edges or depth: OpenPub draws one of them)
     });
   }
+  /** Which of the menu's shadows object `p` has (0: none, -1: another). */
+  function shadowNow(p) {
+    const q = p.shadow, near = (a, b, d) => Math.abs((a || 0) - (b || 0)) <= d;
+    if (!q) return 0;
+    const [x, y] = onPage(p, q.dx, q.dy);
+    return (!q.matrix && 1 + SHADOWS.findIndex(({ look: l }) => near(l.dx, x, 0.1) && near(l.dy, y, 0.1) && near(l.blur, q.blur, 0.1) && near(l.opacity, q.opacity == null ? 1 : q.opacity, 0.02))) || -1;
+  }
+  /** Its numbers in the open menu. (The menu is not made again: whatever is being clicked or
+   * tabbed to in it must stay.) */
+  function syncShadow() {
+    const p = fxShapes()[0], q = p && p.shadow;
+    if (!q || !$('fxshdir')) return;
+    const [x, y] = onPage(p, q.dx, q.dy), away = Math.hypot(x, y), turn = (Math.round(Math.atan2(y, x) * 180 / Math.PI) + 360) % 360, now = shadowNow(p);
+    $('fxshblur').value = Math.round((q.blur || 0) * 10) / 10;
+    $('fxshclear').value = Math.round((1 - (q.opacity == null ? 1 : q.opacity)) * 100);
+    $('fxshaway').value = Math.round(away * 10) / 10;
+    $('fxshdir').querySelector('[value=asis]').textContent = away >= 0.05 ? turn + '°' : 'All round';
+    $('fxshdir').value = away >= 0.05 && SHADOW_DIRS.some(([v]) => +v === turn) ? String(turn) : 'asis';
+    for (const b of document.querySelectorAll('#fxpop [data-fx^=h]')) b.setAttribute('aria-checked', String(b.dataset.fx === 'h' + now));
+  }
+  /** The shadows in the Effects menu, and the boxes that change the one there is. */
+  function fillShadows(pop, p, group) {
+    const q = p.shadow, at = shadowNow(p);
+    group('Shadow', 34, [{ key: 'h0', name: 'None', title: 'No shadow', value: null, show: () => ({}) }].concat(SHADOWS.map((c, i) => (
+      { key: 'h' + (i + 1), name: c.name, title: c.title, value: c.look, show: () => ({ shadow: Object.assign({ color: q && isHex(q.color) ? q.color : $('shadowcolor').value }, c.look, { dx: c.look.dx * 0.8, dy: c.look.dy * 0.8, blur: c.look.blur * 0.7 }) }) }))), q && !at ? -1 : at, setShadowLook);
+    if (!q) return;
+    const box = mk('div', 'shade'), field = (id, name, max, say, set) => {
+      const l = mk('label', 'popfield', name + ' '), n = mk('input', '');
+      Object.assign(n, { type: 'number', min: 0, max, id });
+      n.setAttribute('aria-label', say);
+      // (the menu stays open: the others are often changed too)
+      n.addEventListener('change', () => { const v = Math.max(0, Math.min(max, parseFloat(n.value))); if (isFinite(v)) set(v); syncShadow(); });
+      l.appendChild(n);
+      box.appendChild(l);
+    };
+    field('fxshblur', 'Softness (pt)', 100, 'How soft the shadow is, in points', (v) => setShadowValue('blur', v));
+    field('fxshclear', 'See-through (%)', 100, 'How see-through the shadow is, in percent', (v) => setShadowValue('opacity', Math.round(100 - v) / 100));
+    field('fxshaway', 'Distance (pt)', 200, 'How far away the shadow is, in points', (v) => setShadowPlace({ distance: v }));
+    const l = mk('label', 'popfield', 'Going '), d = mk('select', '');
+    d.id = 'fxshdir';
+    d.setAttribute('aria-label', 'Which way the shadow goes');
+    for (const [v, name] of SHADOW_DIRS) { const o = mk('option', '', name); o.value = v; d.appendChild(o); }
+    const o = mk('option', '', '');
+    o.value = 'asis';
+    o.hidden = true;
+    d.appendChild(o);
+    d.addEventListener('change', () => { if (d.value !== 'asis') setShadowPlace({ angle: +d.value }); syncShadow(); });
+    l.appendChild(d);
+    box.appendChild(l);
+    pop.appendChild(box);
+    syncShadow();
+  }
   /** Fills the Effects menu: the selected object itself with each choice. */
   function fillEffects() {
     const pop = $('fxpop'), p = fxShapes()[0];
@@ -6010,7 +6334,7 @@
       const cells = mk('div', 'partcells');
       cells.setAttribute('role', 'radiogroup');
       cells.setAttribute('aria-label', title);
-      const z = Math.min(56 / Math.max(1, p.w), tall / Math.max(1, p.h)), least = p.kind === 'line' ? [0, 0] : [6, 4], w = Math.max(least[0], p.w * z), h = Math.max(least[1], p.h * z);
+      const z = Math.min(48 / Math.max(1, p.w), tall / Math.max(1, p.h)), least = p.kind === 'line' ? [0, 0] : [6, 4], w = Math.max(least[0], p.w * z), h = Math.max(least[1], p.h * z);
       list.forEach((c, i) => {
         const b = mk('button', 'part'), pic = mk('span', 'partpic');
         b.dataset.fx = c.key;
@@ -6022,8 +6346,9 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); pick(c.value); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
+        if (s.wordart) delete s.wordart.extrude;
         for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art', 'extrude', 'glow', 'bevel']) delete s[k];
-        Object.assign(s, { x: 4, y: 4, w, h, seq: 1, rotation: 0 }, c.show(z));
+        Object.assign(s, { x: 4, y: 4, w, h, seq: 1, rotation: 0 }, c.show(z, s));
         if (bare || p.border_art) s.fill = { color: '#9aa5b1', opacity: 1 };
         if (s.line && s.line.width) s.line.width = Math.max(0.5, s.line.width * z);
         const high = c.key.startsWith('r') ? h * 2 + 6 : h + 8;
@@ -6035,6 +6360,7 @@
       });
       pop.appendChild(cells);
     };
+    fillShadows(pop, p, group);
     const soft = p.soft_edge || 0, r = p.reflection;
     group('Soft edges', 34, [{ key: 's0', name: 'None', title: 'No soft edges', value: 0, show: () => ({}) }].concat(SOFT_EDGES.map((v) => (
       { key: 's' + v, name: v + ' pt', title: `Soft edges, ${v} pt`, value: v, show: (z) => ({ soft_edge: v * z }) }))), [0, ...SOFT_EDGES].findIndex((v) => Math.abs(v - soft) < 0.05), setSoftEdge);
@@ -6063,11 +6389,13 @@
         { key: 'b-' + k, name, title: `Bevel: ${name.toLowerCase()}`, value: k, show: () => ({ bevel: { kind: k, w: 5, h: 5 } }) }))),
       p.bevel ? 1 + BEVELS.findIndex((q) => q[0] === p.bevel.kind) || -1 : 0, setBevel);
     }
-    if (!OpenPub.canBeSolid(p)) return;
-    const x = p.extrude && p.extrude.view, off = (a, b) => ['ox', 'oy', 'rot_x', 'rot_y'].reduce((t, k) => t + Math.abs((a[k] || 0) - (b[k] || 0)), 0);
+    if (!OpenPub.canBeSolid(p) && !p.wordart) return;
+    const x = depthOf(p) && depthOf(p).view, off = (a, b) => ['ox', 'oy', 'rot_x', 'rot_y'].reduce((t, k) => t + Math.abs((a[k] || 0) - (b[k] || 0)), 0);
+    // (WordArt from older files has depth with no view of its own: none of these is it)
+    const plain = !x && depthOf(p), thick = (z, q) => ({ dx: 0, dy: 0, view: Object.assign({}, q.view, { depth: 14, vx: q.view.vx * z, vy: q.view.vy * z, vz: 180, light_face: !p.wordart }) });
     group('3-D', 34, [{ key: 'd0', name: 'None', title: 'Flat', value: null, show: () => ({}) }].concat(SOLIDS.map((q, i) => (
-      { key: 'd' + (i + 1), name: q.name, title: q.title, value: q.view, show: (z) => ({ extrude: { dx: 0, dy: 0, view: Object.assign({}, q.view, { depth: 14, vx: q.view.vx * z, vy: q.view.vy * z, vz: 180 }) } }) }))),
-    x ? (x.parallel ? -1 : 1 + SOLIDS.findIndex((q) => off(q.view, x) < 0.5) || -1) : 0, setSolid);
+      { key: 'd' + (i + 1), name: q.name, title: q.title, value: q.view, show: (z, s) => (p.wordart ? { wordart: Object.assign({}, s.wordart, { extrude: thick(z, q) }) } : { extrude: thick(z, q) }) }))),
+    plain ? -1 : x ? (x.parallel ? -1 : 1 + SOLIDS.findIndex((q) => off(q.view, x) < 0.5) || -1) : 0, setSolid);
     if (!x || x.parallel) return;
     const dl = mk('label', 'popfield', 'Depth (pt) '), dn = mk('input', '');
     Object.assign(dn, { type: 'number', min: 1, max: 400, step: 6, id: 'fxdepth', value: Math.round(Math.min(400, x.depth) * 10) / 10 });
@@ -6868,19 +7196,22 @@
     ['dash', 'Dashes', { width: 2.25, dash: 6 }], ['dot', 'Dots', { width: 3, dash: 5 }], ['dashdot', 'Dash, dot', { width: 2.25, dash: 8 }],
     ['round', 'Rounded', { width: 3 }],
   ];
-  const BORDER_ART_NAMES = { stars: 'Stars', hearts: 'Hearts', dots: 'Big dots', flowers: 'Flowers', squares: 'Squares', checks: 'Checks', apples: 'Apples', smiles: 'Smiles' };
+  const BORDER_ART_NAMES = { stars: 'Stars', hearts: 'Hearts', dots: 'Big dots', flowers: 'Flowers', squares: 'Squares', checks: 'Checks', apples: 'Apples', smiles: 'Smiles', diamonds: 'Diamonds', snow: 'Snowflakes', holly: 'Holly', trees: 'Fir trees', balloons: 'Balloons', footballs: 'Footballs', books: 'Books', pencils: 'Pencils', leaves: 'Leaves', daffodils: 'Daffodils', music: 'Music', paws: 'Paw prints' };
   const borderPick = { color: '#000000', size: 16 }; // what the next border is made with
   const borderRoom = () => Math.min(doc.width, doc.height) / 4.2; // (the furthest in it can go: still round most of the page)
   const borderGap = () => Math.min(36, doc.width / 8, doc.height / 8);
   /** An outline round the page: one made here, or one that lies as they do. */
   function isPageBorder(s) {
     if (s.hidden || s.rotation) return false;
-    if (s.role === 'pageborder') return s.w >= doc.width / 2 && s.h >= doc.height / 2;
+    if (s.role === 'pageborder') return (s.kind === 'group' || !!s.line || !!s.border_art) && s.w >= doc.width / 2 && s.h >= doc.height / 2;
     return !s.role && [1, 2].includes(s.shape_type) && isHollow(s) && !!(s.line || s.border_art) && s.w >= doc.width * 0.8 && s.h >= doc.height * 0.8
       && Math.abs(2 * s.x + s.w - doc.width) < 6 && Math.abs(2 * s.y + s.h - doc.height) < 6;
   }
   /** The borders round page `i`, of the page itself or, on the master page, of that. */
   const bordersOf = (i, master = masterMode) => (doc.pages[i] ? doc.pages[i].shapes.filter((s) => !!s.from_master === master && isPageBorder(s)) : []);
+  /** Page borders whose line or pictures were taken off in Shape Format: nothing to be seen, and in
+   * the way of the next one. */
+  const spentBorders = (i, master = masterMode) => doc.pages[i].shapes.filter((s) => !!s.from_master === master && s.role === 'pageborder' && !s.line && !s.border_art && !s.locked && isHollow(s));
   let menuBorders = []; // the publication's own picture borders, as the menu lists them
   const theBorder = () => (doc ? bordersOf(current).pop() || null : null);
   /** Which of the menu's borders `s` is. */
@@ -6888,8 +7219,8 @@
     if (!s) return 'none';
     if (s.kind === 'group') return '';
     if (s.border_art) {
-      const t = s.border_art.tiles || [], own = [...borderImages.entries()].find(([, i]) => t.length && t.every((x) => x === i));
-      return own ? 'a-' + own[0] : 'doc:' + menuBorders.findIndex((d) => d.tiles.join(',') === t.join(','));
+      const t = s.border_art.tiles || [], own = designOf(s.border_art);
+      return own ? 'a-' + artName(own) : 'doc:' + menuBorders.findIndex((d) => d.tiles.join(',') === t.join(','));
     }
     const l = s.line;
     if (!l) return '';
@@ -6905,6 +7236,7 @@
     if (was.some((s) => s.locked)) { showNotes(["This page's border is locked in place. Right-click it and choose Unlock first."], 5000); return false; }
     pushUndo(current);
     const made = change(was);
+    if (made) dropBorders(current, spentBorders(current));
     if (made) insertShapes(current, [Object.assign(made, { seq: nextSeq++ })]);
     borderDone();
     rerender(current);
@@ -6927,6 +7259,7 @@
     for (const s of list) if (!plain(s)) for (const key of ['line', 'border_art', 'role']) delete s[key];
     pg.shapes = pg.shapes.filter((s) => !list.includes(s) || !plain(s));
   }
+  const sameArt = (s, art) => !!s.border_art && !s.line && (s.border_art.tiles || []).join(',') === art.tiles.join(',');
   /** Puts border `key` round this page ('none': takes it off): BORDER_LINES, 'a-' and a picture
    * border, or 'doc:' and the number of one already in the publication. `more(border)`: what else
    * to change about it, in the same step. */
@@ -6941,6 +7274,8 @@
     }
     const old = theBorder();
     if (key === 'none' && !old) return;
+    // (the one there is chosen again: nothing to undo)
+    if (!more && key !== 'none' && bordersOf(current).length === 1 && old.kind !== 'group' && (art ? sameArt(old, art) : borderKey(old) === key && Object.entries(line[2]).every(([n, v]) => old.line[n] === v))) return;
     changeBorder((was) => {
       // (one plain outline keeps its place and its colour; anything else makes way for a new one)
       const keep = key !== 'none' && was.length === 1 && was[0].kind !== 'group' ? was[0] : null;
@@ -6972,7 +7307,25 @@
   function setBorderColor(c) {
     if (!doc || !isHex(c)) return;
     borderPick.color = c;
-    editPageBorder((b) => { if (b.line) { b.line.color = c; delete b.line.sc; } }, true);
+    recolourBorders(c.toLowerCase());
+  }
+  function ownBorderColors() {
+    if (doc && bordersOf(current).some((b) => b.border_art && artColor(designOf(b.border_art)))) recolourBorders(null);
+  }
+  /** This page's borders in colour `c` (null: picture borders in their own), and nothing else
+   * about them: each stays where it is and as big as it is. */
+  async function recolourBorders(c) {
+    const d = doc, page = current, master = masterMode, arts = new Map(), nameOf = (b) => (b.kind !== 'group' && b.border_art && designOf(b.border_art) ? artName(designOf(b.border_art)) : '');
+    for (const name of new Set(bordersOf(page).map(nameOf).filter(Boolean))) {
+      const art = await borderTiles(name + (c ? '|' + c : ''));
+      if (!art || doc !== d || current !== page || masterMode !== master) return;
+      arts.set(name, art);
+    }
+    editPageBorder((b) => {
+      const art = arts.get(nameOf(b));
+      if (art) Object.assign(b.border_art, clone(art));
+      else if (c && b.line) { b.line.color = c; delete b.line.sc; }
+    }, true);
   }
   function setBorderWidth(v) {
     if (!doc || !(v > 0)) { syncBorders(); return; }
@@ -6994,7 +7347,7 @@
     if (pages.some((i) => bordersOf(i).some((s) => s.locked))) { showNotes(['A border on one of the pages is locked in place. Right-click it and choose Unlock first.'], 5000); return; }
     pushUndo();
     for (const i of pages) {
-      dropBorders(i, bordersOf(i));
+      dropBorders(i, bordersOf(i).concat(spentBorders(i)));
       const mark = (s) => { s.seq = nextSeq++; delete s.locked; (s.children || []).forEach(mark); };
       for (const s of mine) {
         // (the frame, not what has been written in it here; and one that is filled lies under
@@ -7014,7 +7367,7 @@
     showNotes([off ? 'No page has a border now. Undo puts them back.' : 'Every page has this border now.'], 4000);
   }
   /** A small picture of a border, in the colour chosen. */
-  function borderPicture(key, color) {
+  function borderPicture(key, color, list = menuBorders) {
     const c = isHex(color) ? color : '#000000', box = (at, w, more) => `<rect x="${at}" y="${at}" width="${44 - 2 * at}" height="${44 - 2 * at}" fill="none" stroke="${c}" stroke-width="${w}" ${more || ''}/>`;
     const lines = {
       thin: box(5, 0.8), medium: box(5, 1.6), thick: box(5, 4), double: box(4, 1.3) + box(8, 1.3), triple: box(3.5, 1.1) + box(6.7, 1.1) + box(9.9, 1.1),
@@ -7023,7 +7376,7 @@
     };
     let inner = lines[key];
     if (!inner) {
-      const own = BORDER_ART[key.slice(2)], t = own ? null : (menuBorders[+key.slice(4)] || { tiles: [] }).tiles;
+      const own = ownArt(key.slice(2)) && artSvg(key.slice(2) + (color ? '|' + color : '')), t = own ? null : (list[+key.slice(4)] || { tiles: [] }).tiles;
       const at = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3], [0, 3], [0, 2], [0, 1]], tile = [0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7];
       inner = at.map(([x, y], i) => (own ? `<svg x="${x * 11 + 0.5}" y="${y * 11 + 0.5}" width="10" height="10" viewBox="0 0 64 64">${own}</svg>`
         : Number.isInteger(t[tile[i]]) ? `<image x="${x * 11 + 0.5}" y="${y * 11 + 0.5}" width="10" height="10" href="${imageUrl(t[tile[i]])}"/>` : '')).join('');
@@ -7033,22 +7386,12 @@
   function fillBorders() {
     const box = $('pgblist');
     box.textContent = '';
-    menuBorders = docBorderArt().filter(({ tiles: t }) => !([...borderImages.values()].includes(t[0]) && t.every((x) => x === t[0])));
-    const group = (title, list) => {
-      if (!list.length) return;
-      box.appendChild(mk('h3', '', title));
-      const grid = mk('div', 'partcells');
-      for (const [key, name] of list) {
-        const b = mk('button', 'part'), pic = mk('span', 'partpic');
-        b.dataset.border = key;
-        b.title = key === 'none' ? 'Takes the border off this page' : 'Page border: ' + name;
-        b.append(pic, mk('span', '', name));
-        // (the menu stays open: the colour, the width and how far in are chosen beside it)
-        b.addEventListener('click', (e) => { e.stopPropagation(); setPageBorder(key); });
-        grid.appendChild(b);
-      }
-      box.appendChild(grid);
-    };
+    menuBorders = docBorderArt();
+    const group = (title, list) => borderCells(box, title, list, 'border', (key, name) => (key === 'none' ? 'Takes the border off this page' : 'Page border: ' + name), (key) => {
+      // (another design in the colour chosen for the last)
+      const c = key.startsWith('a-') && theBorder() ? artColor(designOf(theBorder().border_art)) : null;
+      setPageBorder(key + (c ? '|' + c : ''));
+    });
     group('Lines', [['none', 'No border'], ...BORDER_LINES]);
     group('Pictures', Object.keys(BORDER_ART).map((k) => ['a-' + k, BORDER_ART_NAMES[k] || k]));
     group('In this publication', menuBorders.map((b, i) => ['doc:' + i, 'Border ' + (i + 1)]));
@@ -7058,14 +7401,16 @@
   function syncBorders(opening) {
     if (!doc || (!opening && $('pgborderpop').hidden)) return;
     const s = theBorder(), key = borderKey(s), art = !!(s && s.border_art), group = !!s && s.kind === 'group', color = s && s.line && isHex(s.line.color) ? s.line.color : borderPick.color;
+    const design = art ? designOf(s.border_art) : null, tint = artColor(design);
     const active = document.activeElement, setv = (id, v) => { if ($(id) !== active) $(id).value = v; };
     for (const b of $('pgblist').querySelectorAll('[data-border]')) {
       b.setAttribute('aria-pressed', String(b.dataset.border === key));
-      const pic = b.firstChild, look = b.dataset.border + (/^(a-|doc:|none)/.test(b.dataset.border) ? '' : color);
-      if (pic.opLook !== look) { pic.opLook = look; pic.innerHTML = borderPicture(b.dataset.border, color); }
+      const pic = b.firstChild, own = b.dataset.border.startsWith('a-'), look = b.dataset.border + (own ? tint || '' : /^(doc:|none)/.test(b.dataset.border) ? '' : color);
+      if (pic.opLook !== look) { pic.opLook = look; pic.innerHTML = borderPicture(b.dataset.border, own ? tint : color); }
     }
-    $('pbcolor').value = color;
-    $('pbcolor').disabled = art || group;
+    $('pbcolor').value = design ? tint || BORDER_ART_COLORS[artName(design)][0] : color;
+    $('pbcolor').disabled = (art && !design) || group;
+    $('pbown').hidden = !tint;
     $('pbwidth').disabled = $('pbgap').disabled = group;
     $('pbwhat').textContent = art ? 'Size of the pictures' : 'Width';
     setv('pbwidth', group ? '' : fmtPt(art ? s.border_art.size : s && s.line ? s.line.width : 1.5));
@@ -7663,6 +8008,31 @@
   /** Makes a box as tall as its text. */
   function growBox(page, sh) {
     const keep = { h: sh.h, valign: sh.text.valign };
+    // (in a triangle or an oval the room for the words grows with the height: the least height at
+    // which they all show, 0.4.13)
+    if (!plainBox(sh)) {
+      if (textBottom(page, sh) == null) return; // (no words, or turned on their side)
+      // (the last words have to end inside the shape's own room: one line counts as showing as
+      // long as half of it does)
+      const under = (sh.text.margins ? sh.text.margins[3] : 0) + (sh.line ? (sh.line.width || 0) / 2 : 0);
+      const fits = (h) => {
+        sh.h = h;
+        layoutAgain(page);
+        let g = null;
+        try { g = OpenPubGeometry(sh); } catch (e) { /* (drawn as a box) */ }
+        const end = textBottom(page, sh);
+        return !overflowing(page, sh) && end != null && end + under <= Math.min(h, !g || !g.text ? h : sh.flip_v ? h - g.text[1] : g.text[3]) + 0.5; // (upside down: so is its room)
+      };
+      let lo = 12, hi = Math.max(12, Math.ceil(keep.h)), room = true;
+      sh.text.valign = 'top';
+      // (most often it is right as it is: every try draws the page)
+      if (fits(hi)) { if (hi > lo && !fits(hi - 1)) lo = hi; } else { lo = hi + 1; hi = Math.ceil(Math.max(lo, doc.height * 2)); room = fits(hi); }
+      while (room && lo < hi) { const mid = (lo + hi) >> 1; if (fits(mid)) hi = mid; else lo = mid + 1; }
+      if (keep.valign === undefined) delete sh.text.valign; else sh.text.valign = keep.valign;
+      sh.h = room ? hi : keep.h;
+      layoutAgain(page);
+      return;
+    }
     // laid out from the top in a very tall box, to see where the text ends
     sh.text.valign = 'top';
     sh.h = Math.max(sh.h, doc.height * 2);
@@ -7851,16 +8221,18 @@
   // size, or a drag draws it at the size wanted. Esc (or Cancel) puts the tool down.
   let tool = null;
   const TOOL_NAMES = { text: 'a text box', line: 'a line' };
-  function armTool(kind, type, name) {
+  function armTool(kind, type, name, arrows) {
     if (!doc) return;
     commitEdit();
     closeMenus();
-    tool = { kind, type };
+    tool = { kind, type, arrows };
     document.body.classList.add('drawing');
     const what = name || TOOL_NAMES[kind] || 'the shape';
-    $('toolhint').firstChild.textContent = kind === 'line' ? 'Drag on the page from one end of the line to the other.' : `Click on the page to add ${what}, or drag to draw it the size you want.`;
+    $('toolhint').firstChild.textContent = kind === 'line' ? `Drag on the page from one end of the line to the other${arrows === 'end' ? ', where the arrowhead goes' : ''}. Or press Enter.` : `Click on the page to add ${what}, or drag to draw it the size you want. Or press Enter.`;
     $('toolhint').hidden = false;
     updateSelInfo('Drawing ' + what + ' – Esc to cancel');
+    announce('Press Enter to add ' + what + ', Escape to cancel.');
+    view.focus({ preventScroll: true }); // (so that Enter reaches the page, 0.4.13)
   }
   function cancelTool() {
     if (!tool) return false;
@@ -7880,15 +8252,26 @@
     if (current !== page) setCurrent(page, true);
     if (t.kind === 'text') addShape({ kind: 'text', shape_type: 202, x: f.x, y: f.y, w: f.w, h: f.h, text: newTextBody() }, true);
     else if (t.kind === 'line') {
-      const s = { kind: 'line', shape_type: 20, x: f.x, y: f.y, w: f.w, h: f.h, line: { color: '#000000', width: 1 } };
+      const s = { kind: 'line', shape_type: t.type || 20, x: f.x, y: f.y, w: f.w, h: f.h, line: { color: '#000000', width: 1 } };
+      if (t.arrows) Object.assign(s.line, { start_arrow: t.arrows === 'both' ? 1 : 0, end_arrow: 1, start_arrow_w: 1, start_arrow_l: 1, end_arrow_w: 1, end_arrow_l: 1, width: 1.5 });
       if (flip && flip.h) s.flip_h = true;
       if (flip && flip.v) s.flip_v = true;
       addShape(s, false);
-    } else addShape({ kind: 'shape', shape_type: t.type, x: f.x, y: f.y, w: f.w, h: f.h, line: { color: '#000000', width: 0.75 }, fill: { color: '#ffffff', opacity: 1 } }, false);
+    } else {
+      const s = { kind: 'shape', shape_type: t.type, x: f.x, y: f.y, w: f.w, h: f.h, line: { color: '#000000', width: 0.75 }, fill: { color: '#ffffff', opacity: 1 } };
+      if (t.type === 19) delete s.fill; // (an arc is a line)
+      addShape(s, false);
+    }
+  }
+  /** Enter with a tool chosen: what it draws goes in the middle of what is seen of the page. */
+  function placeByKey() {
+    const [w, h] = toolSize(tool), p = visibleSpot(w, h);
+    placeTool(current, { x: p.x, y: p.y, w, h });
+    if (!editing) view.focus({ preventScroll: true });
   }
   /** The usual size of what a tool puts on the page with a click. */
   function toolSize(t) {
-    return t.kind === 'text' ? [220, 60] : t.kind === 'line' ? [150, 0] : [140, 90];
+    return t.kind === 'text' ? [220, 60] : t.kind === 'line' ? [150, t.type && t.type !== 20 ? 60 : 0] : [140, 90];
   }
 
   // ---- lining things up while moving, sizing and drawing ------------------------------------------
@@ -8007,6 +8390,7 @@
       add(ctxItem('Send to back', 'Ctrl+Shift+[', () => reorder(false)));
       // (the Wrap text list opens under its button on the Shape Format tab, after this click)
       add(ctxItem('Wrap text…', '', () => { openRibbonMenu('shape', 'wrapbtn'); }));
+      if (reshapable().length) add(ctxItem('Change shape…', '', () => { openRibbonMenu('shape', 'chshbtn'); }));
       if (one) add(ctxItem('Format painter', '', () => armPainter()));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
@@ -8015,7 +8399,10 @@
       sep();
       if (sel && isPark(sel.page)) add(ctxItem('Put on this page', '', unparkSelected));
       else if (sel && !masterMode) add(ctxItem('Put beside the page', '', parkSelected));
-      if (one) add(ctxItem(shape.locked ? 'Unlock' : 'Lock in place', '', () => lockObject(shape, !shape.locked)));
+      if (sel) {
+        const n = sel.shapes.length, shut = sel.shapes.some((s) => s.locked);
+        add(ctxItem((shut ? 'Unlock' : 'Lock in place') + (n > 1 ? ` (all ${n})` : ''), '', () => lockSelected(!shut)));
+      }
       if (one) add(ctxItem('Hide', '', () => { hideObject(shape, true); if (!objOpen()) showObjects(true); }));
       add(ctxItem('Objects list', 'Alt+F10', () => showObjects(true)));
     } else {
@@ -8045,6 +8432,15 @@
     add('Page numbers…', '', () => { openRibbonMenu('insert', 'pnbtn'); });
     openCtx(x, y);
   }
+  let menuKey = -1e9; // when the Menu key last opened a menu: the event Windows sends after it is ignored
+  function menuFromKeys() {
+    const v = view.getBoundingClientRect(), into = (n, a, b) => Math.max(a, Math.min(b, n));
+    const b = sel && selBoxes.length ? selBoxes[selBoxes.length - 1].getBoundingClientRect() : null;
+    if (b) { showCtx(into(b.left + Math.min(40, b.width / 2), v.left, v.right - 40), into(b.top + Math.min(30, b.height / 2), v.top, v.bottom - 40), sel.page, sel.shape); return; }
+    if (!sheets[current]) return;
+    const s = sheets[current].el.getBoundingClientRect(), x = into(s.left + s.width / 3, v.left, v.right - 40), y = into(s.top + s.height / 4, v.top, v.bottom - 40);
+    showCtx(x, y, current, null, { x: (x - s.left) / k(), y: (y - s.top) / k() });
+  }
   function openCtx(x, y) {
     const m = $('ctxmenu');
     m.hidden = false;
@@ -8060,6 +8456,8 @@
     // in text being typed, and in boxes to type in: Windows' own menu (spelling, cut, copy, paste)
     if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
     e.preventDefault();
+    if ($('ctxmenu').contains(t)) return; // (the Menu key let go: the menu it opened stays)
+    if (performance.now() - menuKey < 700) return;
     hideCtx();
     if (!doc || busy || drag) return;
     const thumb = t.closest && t.closest('.thumb');
@@ -8107,7 +8505,7 @@
     '#e57373', '#ffb74d', '#fff176', '#81c784', '#4db6ac', '#4fc3f7', '#64b5f6', '#7986cb', '#ba68c8', '#f06292',
     '#ffcdd2', '#ffe0b2', '#fff9c4', '#c8e6c9', '#b2dfdb', '#b3e5fc', '#bbdefb', '#c5cae9', '#e1bee7', '#f8bbd0',
   ];
-  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor', 'bgc1', 'bgc2', 'pbcolor'];
+  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor', 'bgc1', 'bgc2', 'pbcolor', 'artcolor'];
   const recentColours = [];
   let swatchFor = null;
   /** The colours the publication uses most (up to 10). */
@@ -8161,7 +8559,7 @@
         b.setAttribute('aria-label', names ? names.get(c) : 'Colour ' + c);
         b.addEventListener('mousedown', (e) => e.preventDefault());
         b.addEventListener('click', (e) => {
-          if (input.closest('#bgpop, #pgborderpop')) e.stopPropagation(); // (that menu stays open for more)
+          if (input.closest('#bgpop, #pgborderpop, #artpop')) e.stopPropagation(); // (that menu stays open for more)
           chooseColour(input, c);
         });
         g.appendChild(b);
@@ -8214,12 +8612,25 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('swatchpop').hidden) { hideSwatches(); e.stopPropagation(); e.opDone = true; } }, true);
 
   // ---- arrowheads -------------------------------------------------------------------------------
+  const TIPS = [['0', 'None'], ['1', 'Triangle'], ['2', 'Pointed'], ['5', 'Open'], ['3', 'Diamond'], ['4', 'Dot']], TIP_SIZES = [['0', 'Small'], ['1', 'Medium'], ['2', 'Large']];
+  for (const [ids, list] of [[['tipstart', 'tipend'], TIPS], [['tipstartsize', 'tipendsize'], TIP_SIZES]]) for (const id of ids) for (const [v, name] of list) { const o = mk('option', '', name); o.value = v; $(id).appendChild(o); }
+  /** One end's arrowhead (0.4.13): which end, its kind (or null: as it is), its size (or null). */
+  function setTip(end, kind, size) {
+    editShapes((s) => {
+      if (s.kind !== 'line' || !s.line) return;
+      const key = end + '_arrow';
+      if (kind != null) s.line[key] = kind;
+      for (const q of ['_w', '_l']) if (size != null) s.line[key + q] = size; else if (s.line[key + q] == null) s.line[key + q] = 1;
+    });
+  }
   function setArrows(v) {
     editShapes((s) => {
       if (s.kind !== 'line' || !s.line) return;
       const start = v === 'start' || v === 'both', end = v === 'end' || v === 'both';
-      s.line.start_arrow = start ? 1 : 0;
-      s.line.end_arrow = end ? 1 : 0;
+      // (an end that has one keeps its kind; a new one is like the other end's)
+      const kind = s.line.end_arrow || s.line.start_arrow || 1;
+      s.line.start_arrow = start ? s.line.start_arrow || kind : 0;
+      s.line.end_arrow = end ? s.line.end_arrow || kind : 0;
       for (const key of ['start_arrow_w', 'start_arrow_l', 'end_arrow_w', 'end_arrow_l']) if (s.line[key] == null) s.line[key] = 1;
     });
   }
@@ -8317,16 +8728,52 @@
   // ---- picture borders (BorderArt) -------------------------------------------------------------
   // Built-in borders are drawn here as small pictures (one picture for every position: they are
   // the same all round); borders already in the publication (from Publisher) can be chosen too.
+  // {c} is a design's main colour and {d} its outline (BORDER_ART_COLORS), which can be changed.
   const BORDER_ART = {
-    stars: '<path d="M32 4l8.2 17.6 19.3 2.3-14.2 13.2 3.7 19.1L32 46.8 15 56.2l3.7-19.1L4.5 23.9l19.3-2.3z" fill="#f9c80e" stroke="#c98a00" stroke-width="2"/>',
-    hearts: '<path d="M32 56S6 40 6 22c0-9 7-15 14-15 6 0 10 4 12 8 2-4 6-8 12-8 7 0 14 6 14 15 0 18-26 34-26 34z" fill="#e53935" stroke="#a31515" stroke-width="2"/>',
-    dots: '<circle cx="32" cy="32" r="14" fill="#23211d"/>',
-    flowers: '<g fill="#ec407a"><circle cx="32" cy="16" r="11"/><circle cx="47" cy="27" r="11"/><circle cx="41" cy="45" r="11"/><circle cx="23" cy="45" r="11"/><circle cx="17" cy="27" r="11"/></g><circle cx="32" cy="32" r="8" fill="#fdd835"/>',
-    squares: '<rect x="12" y="12" width="40" height="40" rx="4" fill="#1e88e5" stroke="#0d47a1" stroke-width="2"/>',
-    checks: '<rect width="64" height="64" fill="#fff"/><rect width="32" height="32" fill="#23211d"/><rect x="32" y="32" width="32" height="32" fill="#23211d"/>',
-    apples: '<path d="M32 18c-4-4-14-5-19 2-6 9-1 26 8 32 4 3 7 2 11 0 4 2 7 3 11 0 9-6 14-23 8-32-5-7-15-6-19-2z" fill="#d32f2f" stroke="#8e1b1b" stroke-width="2"/><path d="M32 18c0-6 2-10 6-12" stroke="#5d4037" stroke-width="3" fill="none"/><path d="M34 12c6-6 14-4 16 0-6 4-12 4-16 0z" fill="#43a047"/>',
-    smiles: '<circle cx="32" cy="32" r="26" fill="#fdd835" stroke="#c98a00" stroke-width="2"/><circle cx="23" cy="26" r="4" fill="#23211d"/><circle cx="41" cy="26" r="4" fill="#23211d"/><path d="M19 37q13 13 26 0" stroke="#23211d" stroke-width="3.5" fill="none" stroke-linecap="round"/>',
+    stars: '<path d="M32 4l8.2 17.6 19.3 2.3-14.2 13.2 3.7 19.1L32 46.8 15 56.2l3.7-19.1L4.5 23.9l19.3-2.3z" fill="{c}" stroke="{d}" stroke-width="2"/>',
+    hearts: '<path d="M32 56S6 40 6 22c0-9 7-15 14-15 6 0 10 4 12 8 2-4 6-8 12-8 7 0 14 6 14 15 0 18-26 34-26 34z" fill="{c}" stroke="{d}" stroke-width="2"/>',
+    dots: '<circle cx="32" cy="32" r="14" fill="{c}"/>',
+    flowers: '<g fill="{c}"><circle cx="32" cy="16" r="11"/><circle cx="47" cy="27" r="11"/><circle cx="41" cy="45" r="11"/><circle cx="23" cy="45" r="11"/><circle cx="17" cy="27" r="11"/></g><circle cx="32" cy="32" r="8" fill="#fdd835"/>',
+    squares: '<rect x="12" y="12" width="40" height="40" rx="4" fill="{c}" stroke="{d}" stroke-width="2"/>',
+    checks: '<rect width="64" height="64" fill="#fff"/><rect width="32" height="32" fill="{c}"/><rect x="32" y="32" width="32" height="32" fill="{c}"/>',
+    apples: '<path d="M32 18c-4-4-14-5-19 2-6 9-1 26 8 32 4 3 7 2 11 0 4 2 7 3 11 0 9-6 14-23 8-32-5-7-15-6-19-2z" fill="{c}" stroke="{d}" stroke-width="2"/><path d="M32 18c0-6 2-10 6-12" stroke="#5d4037" stroke-width="3" fill="none"/><path d="M34 12c6-6 14-4 16 0-6 4-12 4-16 0z" fill="#43a047"/>',
+    smiles: '<circle cx="32" cy="32" r="26" fill="{c}" stroke="{d}" stroke-width="2"/><circle cx="23" cy="26" r="4" fill="#23211d"/><circle cx="41" cy="26" r="4" fill="#23211d"/><path d="M19 37q13 13 26 0" stroke="#23211d" stroke-width="3.5" fill="none" stroke-linecap="round"/>',
+    diamonds: '<path d="M32 5L55 32 32 59 9 32z" fill="{c}" stroke="{d}" stroke-width="2"/>',
+    snow: '<g stroke="{c}" stroke-width="4" stroke-linecap="round" fill="none"><path d="M32 5v54M8.600 18.500l46.800 27M8.600 45.500l46.800-27"/><path d="M25 10l7 7 7-7M25 54l7-7 7 7M9 28l9.500-3L16 15.500M55 36l-9.500 3L48 48.500M9 36l9.500 3L16 48.500M55 28l-9.500-3L48 15.500" stroke-width="3"/></g>',
+    holly: '<g fill="{c}" stroke="{d}" stroke-width="2" stroke-linejoin="round"><path d="M32 40C26 42 24 36 20 40 18 34 12 36 12 30 7 28 8 22 4 18 11 19 14 14 19 18 24 15 26 22 31 22 30 28 36 32 32 40z"/><path d="M32 40C38 42 40 36 44 40 46 34 52 36 52 30 57 28 56 22 60 18 53 19 50 14 45 18 40 15 38 22 33 22 34 28 28 32 32 40z"/></g><g fill="#d32f2f" stroke="#8e1b1b" stroke-width="1.500"><circle cx="32" cy="38" r="6.500"/><circle cx="24" cy="48" r="6.500"/><circle cx="40" cy="48" r="6.500"/></g>',
+    trees: '<path d="M27 50h10v10H27z" fill="#6d4c41"/><path d="M32 8l13 17h-6l10 13h-7l11 14H11l11-14h-7l10-13h-6z" fill="{c}" stroke="{d}" stroke-width="2" stroke-linejoin="round"/><g fill="#fdd835"><circle cx="32" cy="8" r="4.500"/><circle cx="27" cy="33" r="2.500"/><circle cx="38" cy="43" r="2.500"/><circle cx="23" cy="46" r="2.500"/></g>',
+    balloons: '<path d="M32 44c-3 6 4 8 0 17" stroke="#5f6368" stroke-width="2" fill="none"/><path d="M32 3c11 0 18 8 18 18 0 11-10 21-18 21S14 32 14 21C14 11 21 3 32 3z" fill="{c}" stroke="{d}" stroke-width="2"/><path d="M28 47l4-6 4 6z" fill="{d}"/><path d="M22 20c0-5 3-9 7-10" stroke="#fff" stroke-width="3.500" stroke-linecap="round" fill="none"/>',
+    footballs: '<circle cx="32" cy="32" r="26" fill="#fff" stroke="{c}" stroke-width="3"/><path d="M32 21l10.500 7.600-4 12.400h-13l-4-12.400z" fill="{c}"/><path d="M32 21V9M42.500 28.600l11-4M38.500 41l7 10M25.500 41l-7 10M21.500 28.600l-11-4" stroke="{c}" stroke-width="3"/><path d="M25 7l7 5 7-5zM57 20l-5 6 5 9zM50 50l-8 1 1 6zM14 50l8 1-1 6zM7 20l5 6-5 9z" fill="{c}"/>',
+    books: '<path d="M32 16C25 10 14 9 5 12v38c9-3 20-2 27 4 7-6 18-7 27-4V12c-9-3-20-2-27 4z" fill="{c}" stroke="{d}" stroke-width="2" stroke-linejoin="round"/><path d="M29 18c-5-4-12-5-19-4v29c7-1 14 0 19 4zM35 18c5-4 12-5 19-4v29c-7-1-14 0-19 4z" fill="#fff"/><path d="M14 21c4 0 8 1 11 3M14 28c4 0 8 1 11 3M50 21c-4 0-8 1-11 3M50 28c-4 0-8 1-11 3" stroke="#9aa0a6" stroke-width="2" fill="none"/>',
+    pencils: '<path d="M46 6l12 12-34 34-12-12z" fill="{c}" stroke="{d}" stroke-width="2" stroke-linejoin="round"/><path d="M46 6l12 12-6 6-12-12z" fill="#f48fb1" stroke="#ad5073" stroke-width="2" stroke-linejoin="round"/><path d="M12 40l12 12-18 6z" fill="#ffe0b2" stroke="#a1887f" stroke-width="2" stroke-linejoin="round"/><path d="M9 49l6 6-9 3z" fill="#23211d"/>',
+    leaves: '<path d="M10 54C6 30 20 8 56 8c0 34-20 50-46 46z" fill="{c}" stroke="{d}" stroke-width="2"/><path d="M5 60L44 20M20 45V28M29 36V20M20 45h17M29 36h16" stroke="{d}" stroke-width="2.500" stroke-linecap="round" fill="none"/>',
+    daffodils: '<g fill="{c}" stroke="{d}" stroke-width="1.500"><ellipse cx="32" cy="14" rx="8" ry="12"/><ellipse cx="32" cy="50" rx="8" ry="12"/><ellipse cx="32" cy="14" rx="8" ry="12" transform="rotate(60 32 32)"/><ellipse cx="32" cy="50" rx="8" ry="12" transform="rotate(60 32 32)"/><ellipse cx="32" cy="14" rx="8" ry="12" transform="rotate(-60 32 32)"/><ellipse cx="32" cy="50" rx="8" ry="12" transform="rotate(-60 32 32)"/></g><circle cx="32" cy="32" r="11" fill="#fb8c00" stroke="#c25e00" stroke-width="2"/><circle cx="32" cy="32" r="5" fill="#c25e00"/>',
+    music: '<path d="M23 48V13l29-6v35" stroke="{c}" stroke-width="5" fill="none" stroke-linejoin="round"/><path d="M23 13l29-6v9l-29 6z" fill="{c}"/><ellipse cx="16" cy="49" rx="9.500" ry="7.500" fill="{c}" transform="rotate(-18 16 49)"/><ellipse cx="45" cy="43" rx="9.500" ry="7.500" fill="{c}" transform="rotate(-18 45 43)"/>',
+    paws: '<g fill="{c}"><path d="M32 30c9 0 17 11 17 19 0 6-5 8-9 7-3-1-5-2-8-2s-5 1-8 2c-4 1-9-1-9-7 0-8 8-19 17-19z"/><ellipse cx="24" cy="15" rx="6" ry="9"/><ellipse cx="40" cy="15" rx="6" ry="9"/><ellipse cx="11" cy="28" rx="5.500" ry="8" transform="rotate(-20 11 28)"/><ellipse cx="53" cy="28" rx="5.500" ry="8" transform="rotate(20 53 28)"/></g>',
   };
+  const BORDER_ART_COLORS = {
+    stars: ['#f9c80e', '#c98a00'], hearts: ['#e53935', '#a31515'], dots: ['#23211d'], flowers: ['#ec407a'], squares: ['#1e88e5', '#0d47a1'], checks: ['#23211d'],
+    apples: ['#d32f2f', '#8e1b1b'], smiles: ['#fdd835', '#c98a00'], diamonds: ['#00897b', '#00564d'], snow: ['#29a3dc'], holly: ['#2e7d32', '#174a1a'], trees: ['#2e7d32', '#174a1a'],
+    balloons: ['#e53935', '#a31515'], footballs: ['#23211d'], books: ['#1565c0', '#0b3c78'], pencils: ['#fbc02d', '#b28500'], leaves: ['#ef6c00', '#9c4300'], daffodils: ['#fdd835', '#c9a000'],
+    music: ['#23211d'], paws: ['#6d4c41'],
+  };
+  // A design as it is asked for and kept: its name, with "|" and a colour if it isn't its own.
+  const artName = (design) => String(design || '').split('|')[0];
+  const artColor = (design) => { const c = String(design || '').split('|')[1]; return isHex(c) ? c.toLowerCase() : null; };
+  const ownArt = (design) => Object.prototype.hasOwnProperty.call(BORDER_ART, artName(design));
+  function artSvg(design) {
+    const own = BORDER_ART_COLORS[artName(design)], c = artColor(design);
+    const dark = (x) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(x.substr(i, 2), 16) * 0.62).toString(16).padStart(2, '0')).join('');
+    return BORDER_ART[artName(design)].split('{c}').join(c || own[0]).split('{d}').join(c ? dark(c) : own[1] || own[0]);
+  }
+  /** Which of OpenPub's own designs a shape's picture border is, or null. */
+  function designOf(art) {
+    if (!art) return null;
+    if (art.design && ownArt(art.design)) return art.design;
+    const t = art.tiles || [], own = [...borderImages.entries()].find(([, i]) => t.length && t.every((x) => x === i));
+    return own ? own[0] : null;
+  }
+  const borderWait = new Map(); // design -> { doc, got: the promise of its picture }
   const borderImages = new Map(); // design -> picture number (for this publication)
   let imageWait = new Map(), imageToken = 0;
   function svgToPng(inner, px) {
@@ -8365,25 +8812,29 @@
   /** A picture border's eight pictures (corners and sides): { tiles, long }, or null. */
   async function borderTiles(design) {
     if (design.startsWith('doc:')) return docBorderArt()[parseInt(design.slice(4), 10)] || null;
-    if (!BORDER_ART[design]) return null;
+    if (!ownArt(design)) return null;
+    design = artName(design) + (artColor(design) ? '|' + artColor(design) : '');
     if (!borderImages.has(design)) {
-      const d = doc, png = await svgToPng(BORDER_ART[design], 96);
-      const got = await addImages([png]);
+      // (asked for twice at once: made and stored once)
+      const d = doc;
+      if (!borderWait.has(design) || borderWait.get(design).doc !== d) borderWait.set(design, { doc: d, got: svgToPng(artSvg(design), 96).then((png) => addImages([png])) });
+      const got = await borderWait.get(design).got;
       if (doc !== d) return null;
+      borderWait.delete(design);
       if (!got || !Number.isInteger(got[0])) { showNotes(["The picture border couldn't be made."]); return null; }
       borderImages.set(design, got[0]);
     }
-    return { tiles: new Array(8).fill(borderImages.get(design)) };
+    return { tiles: new Array(8).fill(borderImages.get(design)), design };
   }
   /** Gives the selected shapes a picture border (`design`: a built-in name, or "doc:<n>" for the
    * n-th border already in the publication), or takes it off (''). */
   async function setBorderArt(design) {
     if (!sel || !doc) return;
-    const shapes = sel.shapes.filter((s) => s.kind !== 'line' && s.kind !== 'group' && s.kind !== 'table');
+    const shapes = artShapes();
     if (!shapes.length) return;
-    if (!design) { editShapes((s) => { if (shapes.includes(s)) delete s.border_art; }, true); return; }
-    const art = await borderTiles(design);
-    if (!art) return;
+    if (!design) { if (shapes.some((s) => s.border_art)) editShapes((s) => { if (shapes.includes(s)) delete s.border_art; }, true); return; }
+    const art = design.startsWith('doc:') && artMenu.length ? artMenu[+design.slice(4)] : await borderTiles(design);
+    if (!art || !sel || shapes.some((s) => !sel.shapes.includes(s)) || shapes.every((s) => sameArt(s, art))) return;
     const size = Math.max(4, Math.min(72, num('bordersize') || 16));
     editShapes((s) => {
       if (!shapes.includes(s)) return;
@@ -8392,34 +8843,73 @@
     }, true);
   }
   function setBorderSize(v) {
-    if (!(v > 0)) return;
+    if (!(v > 0) || !sel || !sel.shapes.some((s) => s.border_art)) { syncToolbar(); return; }
     v = Math.max(4, Math.min(72, v));
     editShapes((s) => { if (s.border_art) s.border_art.size = v; }, true);
   }
-  /** The picture borders already in the publication: { tiles, long (edge pictures longer than wide) }. */
+  /** The picture borders already in the publication, but OpenPub's own designs: { tiles, long (edge pictures longer than wide) }. */
   function docBorderArt() {
     const seen = new Map();
     const walk = (s) => {
       const b = s.border_art;
-      if (b && Array.isArray(b.tiles)) seen.set(b.tiles.join(','), Object.assign({ tiles: b.tiles.slice() }, b.long && b.long.length ? { long: b.long.slice() } : {}));
+      if (b && Array.isArray(b.tiles) && !designOf(b)) seen.set(b.tiles.join(','), Object.assign({ tiles: b.tiles.slice() }, b.long && b.long.length ? { long: b.long.slice() } : {}));
       (s.children || []).forEach(walk);
     };
     if (doc) for (const p of everyPage()) p.shapes.forEach(walk);
     return [...seen.values()];
   }
   const docBorders = () => docBorderArt().map((b) => b.tiles);
-  /** The border list: the built-in ones, then the publication's own. */
-  function fillBorderList() {
-    const sel_ = $('borderart');
-    for (const o of [...sel_.querySelectorAll('option[data-doc]')]) o.remove();
-    docBorders().forEach((t, i) => {
-      if (BORDER_ART && [...borderImages.values()].includes(t[0]) && t.every((x) => x === t[0])) return; // (a built-in one)
-      const o = document.createElement('option');
-      o.value = 'doc:' + i;
-      o.dataset.doc = '1';
-      o.textContent = 'From this publication ' + (i + 1);
-      sel_.appendChild(o);
+  // ---- Shape Format > Picture border (0.4.13): the designs, in a menu that stays open
+  let artMenu = []; // the publication's own borders, as this menu lists them
+  const artShapes = () => (sel ? sel.shapes.filter((s) => s.kind !== 'line' && s.kind !== 'group' && s.kind !== 'table') : []);
+  function borderCells(box, title, list, attr, say, pick) {
+    if (!list.length) return;
+    box.appendChild(mk('h3', '', title));
+    const grid = mk('div', 'partcells');
+    for (const [key, name] of list) {
+      const b = mk('button', 'part'), pic = mk('span', 'partpic');
+      b.dataset[attr] = key;
+      b.title = say(key, name);
+      b.append(pic, mk('span', '', name));
+      // (the menu stays open: the colour, the width and how far in are chosen beside it)
+      b.addEventListener('click', (e) => { e.stopPropagation(); if (e.detail < 2) pick(key); }); // (a double-click is one choice)
+      grid.appendChild(b);
+    }
+    box.appendChild(grid);
+  }
+  function fillArt() {
+    const box = $('artlist');
+    box.textContent = '';
+    artMenu = docBorderArt();
+    const add = (title, list) => borderCells(box, title, list, 'art', (key, name) => (key === 'none' ? 'Takes the picture border off' : 'Picture border: ' + name), (key) => {
+      const now = artShapes().map((s) => designOf(s.border_art)).find(Boolean), c = artColor(now);
+      // (another design in the colour chosen for the last)
+      setBorderArt(key === 'none' ? '' : key.startsWith('doc:') ? key : key.slice(2) + (c ? '|' + c : ''));
     });
+    add('Pictures', [['none', 'No border'], ...Object.keys(BORDER_ART).map((k) => ['a-' + k, BORDER_ART_NAMES[k] || k])]);
+    add('In this publication', artMenu.map((b, i) => ['doc:' + i, 'Border ' + (i + 1)]));
+    syncArt(true);
+  }
+  /** What that menu shows of the selected shape's border. */
+  function syncArt(opening) {
+    if (!doc || (!opening && $('artpop').hidden)) return;
+    const s = artShapes().find((x) => x.border_art), d = s ? designOf(s.border_art) : null, c = artColor(d);
+    const key = !s ? 'none' : d ? 'a-' + artName(d) : 'doc:' + artMenu.findIndex((b) => b.tiles.join(',') === s.border_art.tiles.join(','));
+    for (const b of $('artlist').querySelectorAll('[data-art]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.art === key));
+      const pic = b.firstChild, own = b.dataset.art.startsWith('a-'), look = b.dataset.art + (own ? c || '' : '');
+      if (pic.opLook !== look) { pic.opLook = look; pic.innerHTML = borderPicture(b.dataset.art, c, artMenu); }
+    }
+    $('artcolor').disabled = !d;
+    $('artown').disabled = !c;
+    if (d) $('artcolor').value = c || BORDER_ART_COLORS[artName(d)][0];
+  }
+  /** The selected shapes' picture borders in another colour (null: their own colours). */
+  async function setArtColor(c) {
+    const page = sel && sel.page, shapes = artShapes().filter((s) => designOf(s.border_art)), arts = new Map();
+    for (const s of shapes) { const n = artName(designOf(s.border_art)); if (!arts.has(n)) arts.set(n, await borderTiles(n + (c ? '|' + c : ''))); }
+    if (!shapes.length || !sel || sel.page !== page || shapes.some((s) => !sel.shapes.includes(s)) || [...arts.values()].includes(null)) return;
+    editShapes((s) => { if (shapes.includes(s) && s.border_art) Object.assign(s.border_art, clone(arts.get(artName(designOf(s.border_art))))); }, true);
   }
 
   // ---- linked text boxes ------------------------------------------------------------------------
@@ -9094,7 +9584,8 @@
     const list = objShapes(), on = new Set(sel && sel.page === current ? sel.shapes : []);
     const rows = list.map((s) => [s.seq, objName(s), !!s.hidden, !!s.locked, on.has(s)]);
     const sig = JSON.stringify([current, masterMode, rows]);
-    $('objup').disabled = $('objdown').disabled = !on.size;
+    $('objup').disabled = !stepPast(true);
+    $('objdown').disabled = !stepPast(false);
     $('objall').disabled = !list.some((s) => s.hidden);
     if (sig === objSig) return;
     objSig = sig;
@@ -9157,6 +9648,12 @@
   }
   function lockObject(s, lock) {
     changeObject(s, (o) => { if (lock) o.locked = true; else delete o.locked; });
+  }
+  function lockSelected(lock) {
+    if (!sel) return;
+    editShapes((s) => { if (lock) s.locked = true; else delete s.locked; }, true);
+    showSel();
+    updateButtons();
   }
   function showAllObjects() {
     const list = objShapes().filter((s) => s.hidden);
@@ -9623,21 +10120,17 @@
     if (ln) setv('arrows', ln.line.start_arrow && ln.line.end_arrow ? 'both' : ln.line.start_arrow ? 'start' : ln.line.end_arrow ? 'end' : 'none');
     // gradient, shadow, link, WordArt
     const grad = f && f.fill.color2 ? f.fill : null;
-    setv('graddir', grad ? String(grad.angle || 0) : '');
+    setv('graddir', !grad ? '' : grad.radial ? 'middle' : String(grad.angle || 0));
     setv('pattern', f && f.fill.pattern ? f.fill.pattern : '');
     const ba = sel && sel.shapes.find((s) => s.border_art);
-    if (ba) {
-      fillBorderList();
-      const t = ba.border_art.tiles || [];
-      let v = [...borderImages.entries()].find(([, i]) => t.every((x) => x === i));
-      if (v) setv('borderart', v[0]);
-      else { const i = docBorders().findIndex((d) => d.join(',') === t.join(',')); setv('borderart', i >= 0 ? 'doc:' + i : ''); }
-      setv('bordersize', fmtPt(ba.border_art.size));
-    } else { setv('borderart', ''); setv('bordersize', ''); }
+    setv('bordersize', ba ? fmtPt(ba.border_art.size) : '');
+    $('bordersize').disabled = !ba || busy;
+    syncArt();
     if ($('pattern').selectedIndex < 0) $('pattern').selectedIndex = 0;
-    if ($('graddir').selectedIndex < 0) $('graddir').value = '180';
-    if (grad && isHex(grad.color2)) $('fill2').value = grad.color2;
-    bare('fill2', inked.length && !grad);
+    if ($('graddir').selectedIndex < 0) $('graddir').value = 'asis'; // (one from a file, in another direction)
+    const second = grad ? grad.color2 : f && f.fill.pattern ? f.fill.back || '#ffffff' : null;
+    if (isHex(second)) $('fill2').value = second;
+    bare('fill2', inked.length && !second);
     const shd = lv.find((s) => s.shadow);
     bare('shadowcolor', lv.length && !shd);
     tog('shadowbtn', !!shd);
@@ -9652,11 +10145,32 @@
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', String(on));
       }
+      const sides = sel ? [...new Set(sel.shapes.map((x) => x.wrap_side || ''))] : [], round = modes.length > 0 && modes.every((m) => m === 'square' || m === 'tight');
+      for (const b of document.querySelectorAll('#wrappop [data-side]')) {
+        const on = round && sides.length === 1 && sides[0] === b.dataset.side;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+      const gaps = sel ? sel.shapes.map((x) => x.wrap_dist || [9, 0, 9, 0]) : [], beside = modes.some((m) => m !== 'topbottom') ? 0 : 1;
+      setv('wrapgap', gaps.length && gaps.every((g) => Math.abs(g[beside] - gaps[0][beside]) < 0.05 && Math.abs(g[beside + 2] - gaps[0][beside]) < 0.05) ? fmtLen(gaps[0][beside]) : '');
+      $('wrapgap').disabled = !modes.some((m) => m !== 'front' && m !== 'behind');
     }
     if ($('linkpop').hidden) setv('linkurl', linked && !isPageLink(linked.link) ? linked.link : '');
     const wa = sel && sel.shapes.length === 1 && sel.shape.wordart ? sel.shape : null;
     $('wagrp').hidden = !wa;
-    if (wa) { setv('wafont', wa.wordart.font); setv('wastyle', String(wa.shape_type)); }
+    if (wa) {
+      const q = wa.wordart;
+      setv('wafont', q.font);
+      setv('wastyle', String(wa.shape_type));
+      tog('wabold', q.bold);
+      tog('waital', q.italic);
+      $('waupright').setAttribute('aria-checked', String(!!q.vertical));
+      setv('waspace', Math.round((q.spacing || 1) * 100));
+      for (const b of document.querySelectorAll('[data-wasp]')) b.setAttribute('aria-checked', String(Math.abs((q.spacing || 1) - +b.dataset.wasp) < 0.005));
+      // (letters down the page are spread out as it is; one line has none shorter than it)
+      for (const b of document.querySelectorAll('[data-wasp], [data-waal], #waspace')) b.disabled = !!q.vertical;
+      for (const b of document.querySelectorAll('[data-waal]')) b.setAttribute('aria-checked', String((q.align || '') === b.dataset.waal));
+    }
     // picture adjustments
     const picSel = selAnyPicture();
     setv('picbri', picSel ? Math.round((picSel.brightness || 0) + (picSel.lum_bright || 0) * 200) : '');
@@ -9666,9 +10180,31 @@
     syncTextLang(st, !!editing || !!textSel || (!!sel && targetOwners().length > 0));
     if (picSel) { setv('picshape', String(picSel.shape_type)); if ($('picshape').selectedIndex < 0) $('picshape').value = '75'; }
     if (sel) {
-      const lw = l ? l.line.width : 0;
-      const opt = [...$('linewidth').options].reduce((a, o) => (Math.abs(o.value - lw) < Math.abs(a.value - lw) ? o : a));
-      $('linewidth').value = opt.value;
+      const lw = l ? l.line.width : 0, list = $('linewidth');
+      // (its true width, also one that isn't in the list, 0.4.13)
+      for (const o of [...list.querySelectorAll('[data-own]')]) o.remove();
+      let opt = [...list.options].find((o) => Math.abs(o.value - lw) < 0.01);
+      if (!opt) {
+        opt = mk('option', '', fmtPt(lw) + ' pt');
+        opt.value = String(lw);
+        opt.dataset.own = '1';
+        list.insertBefore(opt, [...list.options].find((o) => +o.value > lw) || null);
+      }
+      list.value = opt.value;
+      setv('linew', l ? fmtPt(lw) : '');
+      const kind = l ? l.line.compound || 0 : -1;
+      const several = lv.some((s) => OpenPub.canBeDouble(s));
+      for (const b of document.querySelectorAll('#linepop [data-compound]')) {
+        b.setAttribute('aria-checked', String(+b.dataset.compound === kind));
+        b.disabled = !several && +b.dataset.compound > 0;
+      }
+      for (const end of ['start', 'end']) {
+        const q = ln ? ln.line : {}, size = q[end + '_arrow_w'] == null ? 1 : q[end + '_arrow_w'];
+        setv('tip' + end, String(q[end + '_arrow'] || 0));
+        setv('tip' + end + 'size', String(size));
+        $('tip' + end).disabled = !ln;
+        $('tip' + end + 'size').disabled = !ln || !q[end + '_arrow'];
+      }
       $('dash').value = String(l && l.line.dash ? l.line.dash : 0);
       if (!$('dash').value) $('dash').value = '0';
     }
@@ -9684,8 +10220,9 @@
       const u = union(sel.shapes.map(aabb));
       setv('gx', fmtLen(u.x));
       setv('gy', fmtLen(u.y));
-      setv('gw', '');
-      setv('gh', '');
+      const same = (key) => (sel.shapes.every((s) => Math.abs(s[key] - sel.shape[key]) < 0.05) ? fmtLen(sel.shape[key]) : '');
+      setv('gw', same('w'));
+      setv('gh', same('h'));
       setv('grot', fmtPt(seenTurn(sel.shape)));
     } else for (const id of ['gx', 'gy', 'gw', 'gh', 'grot']) setv(id, '');
 
@@ -9779,12 +10316,14 @@
     // (not for a table: Publisher draws no shadow, soft edges or reflection on one)
     en(['shadowbtn', 'shadowcolor', 'fxbtn', 'p-fxbtn'], s && lv.length > 0);
     en(['addwa'], has);
-    en(['linecolor', 'linewidth', 'dash'], s && lv.length > 0);
+    en(['linecolor', 'linewidth', 'dash', 'linemore'], s && lv.length > 0);
+    en(['chshbtn'], s && reshapable().length > 0);
+    en(['wabold', 'waital', 'waletters'], s && n === 1 && !!sel.shape.wordart);
     en(['arrows'], s && lv.some((x) => x.kind === 'line'));
     en(['borderart'], s && sel.shapes.some((x) => x.kind !== 'line' && x.kind !== 'group' && x.kind !== 'table'));
     en(['bordersize'], s && sel.shapes.some((x) => x.border_art));
     en(['gx', 'gy', 'grot', 'rotl', 'rotr', 'rot0'], s);
-    en(['gw', 'gh'], s && n === 1);
+    en(['gw', 'gh'], s);
     en(['gkeep'], s && canKeep());
     en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap', 'colbtn'], s && lv.some((x) => x.text));
     en(['fitbox', 'fittext'], s && !busy && fitTargets().length > 0);
@@ -9918,11 +10457,15 @@
    * on a narrow window the button may be in a folded group, which is opened first. */
   function openRibbonMenu(tab, id) {
     showTab(tab);
-    setTimeout(() => {
+    // (once the ribbon has been fitted, or a group could fold over the menu just opened: 0.4.13)
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       const g = $(id).closest('.grp');
       if (g && g.classList.contains('folded') && !g.classList.contains('open')) { const f = g.querySelector(':scope > .gfold'); if (f) f.click(); }
       $(id).click();
-    }, 0);
+      // (and the keyboard is in it: the arrow keys would move the object instead)
+      const m = $($(id).getAttribute('aria-controls')), first = m && !m.hidden && [...m.querySelectorAll('button, select, input')].find((x) => !x.disabled && x.offsetParent);
+      if (first) first.focus({ preventScroll: true });
+    }));
   }
   window.addEventListener('resize', fitRibbon);
   function updateTabs() {
@@ -10068,7 +10611,19 @@
   function stepStack(up) {
     if (!sel) return false;
     commitEdit();
-    const page = sel.page, list = doc.pages[page].shapes;
+    const past = stepPast(up);
+    if (!past) return false;
+    const page = sel.page, list = doc.pages[page].shapes, items = selOrdered();
+    pushUndo(page);
+    for (const s of items) list.splice(list.indexOf(s), 1);
+    list.splice(list.indexOf(past) + (up ? 1 : 0), 0, ...items);
+    rerender(page);
+    return true;
+  }
+  /** The object the selected ones would go past, or null when they are in front (or at the back) already. */
+  function stepPast(up) {
+    if (!sel || !doc.pages[sel.page]) return null;
+    const list = doc.pages[sel.page].shapes;
     const items = selOrdered();
     const mine = new Set(items);
     const at = items.map((s) => list.indexOf(s));
@@ -10076,15 +10631,10 @@
     for (let i = up ? Math.max(...at) + 1 : Math.min(...at) - 1; i >= 0 && i < list.length; i += up ? 1 : -1) {
       if (!mine.has(list[i]) && inMode(list[i])) others.push(list[i]);
     }
-    if (!others.length) return false;
+    if (!others.length) return null;
     const b = union(items.map(aabb));
     const touches = (o) => { const q = aabb(o); return q.x < b.x + b.w && q.x + q.w > b.x && q.y < b.y + b.h && q.y + q.h > b.y; };
-    const past = others.find(touches) || others[0];
-    pushUndo(page);
-    for (const s of items) list.splice(list.indexOf(s), 1);
-    list.splice(list.indexOf(past) + (up ? 1 : 0), 0, ...items);
-    rerender(page);
-    return true;
+    return others.find(touches) || others[0];
   }
   /** The selected objects to the front or the back of their page (no undo step, no redraw). */
   function stackSel(front) {
@@ -10121,17 +10671,97 @@
     return over.length && over.every((o) => list.indexOf(o) > at) ? 'behind' : 'front';
   }
   const aabbOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const isWords = (o) => o.text && !o.wordart && o.kind !== 'table';
+  /** The text boxes on page `page` that `s` lies over or under. */
+  const wordsAt = (page, s) => doc.pages[page].shapes.filter((o) => o !== s && !o.hidden && isWords(o) && !!o.from_master === !!s.from_master && aabbOverlap(aabb(s), aabb(o)));
+  /** What is selected and lies under all the text boxes it meets, whatever its wrapping says. */
+  const behindText = (page) => {
+    const all = doc.pages[page].shapes;
+    return sel.shapes.filter((s) => { const o = wordsAt(page, s); return o.length && o.every((x) => all.indexOf(x) > all.indexOf(s)); });
+  };
+  /** Whether `s` covers all the words of the text box `f`: they can't go round it (as computeWraps
+   * in render.js has it, WordArt wrapped tightly included). */
+  const coversWords = (s, f) => {
+    const b = aabb(s), c = s.wordart && ['tight', 'through'].includes(s.wrap) ? b.h * 0.2 : 0;
+    return OpenPub.coversFrame(f, [b.x, b.y + c, b.x + b.w, b.y + b.h - c], OpenPub.keptFrom(s));
+  };
+  /** Words only go round what lies above them: each of `list` goes just above the text boxes it
+   * was behind, and they keep their order (0.4.13). What lies on it goes with it (a caption, a logo). It
+   * doesn't pass only text boxes all of whose words it covers: they could not be read any more. */
+  function overText(page, list) {
+    const all = doc.pages[page].shapes, at = (s) => all.indexOf(s), moved = [];
+    for (const s of all.filter((x) => list.includes(x))) {
+      const met = wordsAt(page, s).filter((x) => !list.includes(x)), covered = met.filter((x) => coversWords(s, x));
+      let top = met.filter((x) => !covered.includes(x)).sort((x, y) => at(y) - at(x))[0];
+      if (!top || at(top) < at(s)) continue;
+      for (const m of moved) if (at(m) > at(top) && aabbOverlap(aabb(m), aabb(s))) top = m;
+      const on = all.slice(at(s) + 1, at(top)).filter((o) => !list.includes(o) && !moved.includes(o) && !!o.from_master === !!s.from_master && aabbOverlap(aabb(o), aabb(s)) && (!isWords(o) || covered.includes(o)));
+      for (const o of [s, ...on]) all.splice(at(o), 1);
+      all.splice(at(top) + 1, 0, s, ...on);
+      moved.push(s, ...on);
+    }
+  }
+  /** Says why nothing happens when words are to go round something that covers all of them. */
+  function tellCovered(page) {
+    const all = doc.pages[page].shapes;
+    const stuck = (s) => {
+      if (s.wrap === 'none') return false;
+      const met = wordsAt(page, s), covered = met.filter((x) => coversWords(s, x));
+      return covered.length && !met.some((x) => !covered.includes(x) && all.indexOf(x) < all.indexOf(s));
+    };
+    if (sel.shapes.some(stuck)) showNotes(['There is no room for the words to go round this: it covers the whole text box. Make it smaller first.'], 6000);
+  }
+  /** A Publisher file says for each text box which objects its words go round (`wrap_with`): those
+   * of `list` are among them from now on (0.4.13). */
+  function letWrap(page, list) {
+    for (const s of list) {
+      if (!(s.seq < 1000000) || s.wrap === 'none') continue;
+      for (const f of doc.pages[page].shapes) {
+        const names = f !== s && !!f.from_master === !!s.from_master && f.text && f.text.wrap_with;
+        if (Array.isArray(names) && !names.includes(s.seq)) names.push(s.seq);
+      }
+    }
+  }
   function setWrap(mode) {
     if (!sel || !WRAP_MODES.includes(mode)) return;
     commitEdit();
-    const page = sel.page;
+    const page = sel.page, plain = mode === 'front' || mode === 'behind', under = plain ? [] : behindText(page);
     pushUndo(page);
-    for (const s of sel.shapes) s.wrap = mode === 'front' || mode === 'behind' ? 'none' : mode;
+    for (const s of sel.shapes) s.wrap = plain ? 'none' : mode;
     // (in front: above the text; behind: under it)
-    if (mode === 'front' || mode === 'behind') stackSel(mode === 'front');
+    if (plain) stackSel(mode === 'front');
+    overText(page, under);
+    letWrap(page, sel.shapes);
     rerender(page);
     showSel();
     syncToolbar();
+    tellCovered(page);
+  }
+
+  /** Which side of the object the words go: '' both, left, right, largest (0.4.13). */
+  function setWrapSide(side) {
+    if (!sel) return;
+    commitEdit();
+    const page = sel.page, under = behindText(page);
+    pushUndo(page);
+    for (const s of sel.shapes) {
+      if (side) s.wrap_side = side; else delete s.wrap_side;
+      // (chosen for something the words don't go round: they go round it from now on)
+      if (['none', 'topbottom'].includes(s.wrap)) s.wrap = 'square';
+    }
+    overText(page, under);
+    letWrap(page, sel.shapes);
+    rerender(page);
+    showSel();
+    syncToolbar();
+    tellCovered(page);
+  }
+  function setWrapGap(v) {
+    if (!sel || v == null || !(v >= 0)) { syncToolbar(); return; }
+    v = Math.min(v, 144);
+    const page = sel.page, named = (s) => doc.pages[page].shapes.some((f) => f.text && (f.text.wrap_with || []).includes(s.seq));
+    editShapes((s) => { s.wrap_dist = [v, v, v, v]; if (!named(s)) letWrap(page, [s]); }, true);
+    showSel();
   }
 
   function groupSel() {
@@ -10217,12 +10847,14 @@
   function settlePlace() {
     if (!sel || masterMode || !undoStack.length) return;
     const page = sel.page, u = union(sel.shapes.map(aabb)), W = doc.width, H = doc.height;
-    const off = u.x + u.w <= 0 || u.x >= W || u.y + u.h <= 0 || u.y >= H;
+    // (a line along the very edge of the page is on it; what comes from the grey has to reach over)
+    const t = isPark(page) ? 0 : 0.5, off = u.x + u.w <= -t || u.x >= W + t || u.y + u.h <= -t || u.y >= H + t;
     if (off === isPark(page)) { if (off) placeParks(); return; }
     const was = undoStack[undoStack.length - 1];
     if (was.all || was.more || was.page !== page) return;
-    const row = off ? rowOf(page) : null, left = u.x + u.w / 2 < W / 2;
-    carryToPage(off ? (left ? PARK_L : PARK_R) : current, [0, 0], false, row && (left ? row[0] : row[row.length - 1]));
+    // (of two pages side by side, the one next to the grey it goes to or comes from)
+    const row = rowOf(off ? page : current), left = off ? u.x + u.w / 2 < W / 2 : page === PARK_L, side = left ? row[0] : row[row.length - 1];
+    carryToPage(off ? (left ? PARK_L : PARK_R) : side, [0, 0], false, off ? side : undefined);
     // (the step just made has both pages as they were after the move: its own page is the one of before)
     const step = undoStack.pop();
     step.json = was.json;
@@ -10232,33 +10864,26 @@
   /** Whether a typed width changes the height with it: for a picture, as in Publisher, unless the
    * button beside the boxes says otherwise for what is selected (0.4.12). */
   let keepShape = null;
-  const canKeep = () => !!single() && sel.shape.w > 0 && sel.shape.h > 0;
-  const keepsShape = () => canKeep() && (keepShape == null ? !!picIn(sel.shape) : keepShape);
+  const canKeep = () => !!sel && sel.shapes.some((s) => s.w > 0 && s.h > 0);
+  // (one picture among them keeps the shape of them all, as when a corner is dragged)
+  const keepsShape = () => canKeep() && (keepShape == null ? sel.shapes.some((s) => !!picIn(s)) : keepShape);
   /** Exact position / size from the ribbon (points). */
   function setGeom(key, v) {
     if (!sel || v == null || !isFinite(v)) return;
     if (lockedSel()) { syncToolbar(); return; }
     v = Math.max(-14400, Math.min(14400, v)); // (200 inches either way)
     commitEdit();
-    const page = sel.page;
+    const page = sel.page, keep = keepsShape();
     pushUndo(page);
-    if (sel.shapes.length > 1) {
-      const u = union(sel.shapes.map(aabb));
-      for (const s of sel.shapes) {
-        if (key === 'x') shift(s, v - u.x, 0);
-        if (key === 'y') shift(s, 0, v - u.y);
-      }
-    } else {
-      const sh = sel.shape;
-      if (key === 'x') shift(sh, v - sh.x, 0);
-      else if (key === 'y') shift(sh, 0, v - sh.y);
-      else {
-        v = Math.max(sh.kind === 'line' ? 0 : 1, v);
-        const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
-        let nw = key === 'w' ? v : o.w, nh = key === 'h' ? v : o.h;
-        if (keepsShape()) { if (key === 'w') nh = o.h * v / o.w; else nw = o.w * v / o.h; }
-        setFrame(sh, reframe(o, [0, 0, nw - o.w, nh - o.h], seenTurn(sh)));
-      }
+    if (key === 'x' || key === 'y') {
+      const u = sel.shapes.length > 1 ? union(sel.shapes.map(aabb)) : sel.shape;
+      for (const s of sel.shapes) shift(s, key === 'x' ? v - u.x : 0, key === 'y' ? v - u.y : 0);
+    } else for (const sh of sel.shapes) {
+      // (several: each gets this width or height, and stays where it is, 0.4.13)
+      const to = Math.max(sh.kind === 'line' ? 0 : 1, v), o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
+      let nw = key === 'w' ? to : o.w, nh = key === 'h' ? to : o.h;
+      if (o.w > 0 && o.h > 0 && keep) { if (key === 'w') nh = o.h * to / o.w; else nw = o.w * to / o.h; }
+      setFrame(sh, reframe(o, [0, 0, nw - o.w, nh - o.h], seenTurn(sh)));
     }
     rerender(page);
     settlePlace();
@@ -10279,7 +10904,7 @@
       if (color) {
         const old = s.fill && !s.fill.image ? s.fill : null;
         s.fill = { color, opacity: old && old.opacity != null ? old.opacity : 1 };
-        if (old && old.color2) { s.fill.color2 = old.color2; if (old.angle) s.fill.angle = old.angle; if (old.blend) s.fill.blend = old.blend; }
+        if (old && old.color2) for (const key of ['color2', 'angle', 'blend', 'radial', 'rect', 'shaped']) if (old[key]) s.fill[key] = clone(old[key]); // (its direction stays)
         if (old && old.pattern) { s.fill.pattern = old.pattern; s.fill.back = old.back || '#ffffff'; }
       }
       else delete s.fill;
@@ -10293,8 +10918,12 @@
   function setLine(change) {
     editShapes((s) => {
       if ('width' in change && !change.width) { delete s.line; return; }
+      if (change.compound && !OpenPub.canBeDouble(s)) return; // (a bent line, or letters)
       s.line = Object.assign({ color: '#000000', width: 0.75 }, s.line, change);
       if (!s.line.dash) delete s.line.dash;
+      if (!s.line.compound) delete s.line.compound;
+      // (two or three lines in one need room to be seen)
+      else if ('compound' in change && s.line.width < 3) s.line.width = change.compound === 1 ? 3 : 4.5;
     });
   }
 
@@ -11073,13 +11702,17 @@
       const r = s.el.getBoundingClientRect(), v = view.getBoundingClientRect();
       const top = Math.max(r.top, v.top), bottom = Math.min(r.bottom, v.bottom);
       if (bottom > top) cy = ((top + bottom) / 2 - r.top) / k();
+      // (across: the middle of the page, or of what is seen of it when that is out of sight)
+      const left = Math.max(r.left, v.left), right = Math.min(r.right, v.right), mid = r.left + cx * k();
+      if (right > left && (mid < left || mid > right)) cx = ((left + right) / 2 - r.left) / k();
     }
     return { x: Math.max(0, Math.min(doc.width - w, cx - w / 2)), y: Math.max(0, Math.min(doc.height - h, cy - h / 2)) };
   }
 
-  function addShape(shape, thenEdit) {
+  function addShape(shape, thenEdit, before) {
     commitEdit();
     pushUndo(current);
+    if (before) before(); // (what makes way for it)
     shape.seq = nextSeq++;
     insertShapes(current, [shape]);
     sel = { page: current, shape, shapes: [shape] };
@@ -11145,6 +11778,8 @@
     const L = layoutOf(current);
     const look = partLook(), made = OpenPubParts.build(id, { W: doc.width, H: doc.height, left: L.left, top: L.top, right: L.right, bottom: L.bottom }, look);
     if (!made) return null;
+    const border = /^b-/.test(id) && !!made.page, was = border ? bordersOf(current).concat(spentBorders(current)) : [];
+    if (was.some((s) => s.locked)) { showNotes(["This page's border is locked in place. Right-click it and choose Unlock first."], 5000); return null; }
     dressPart(made.shapes, look);
     for (const s of made.shapes) s.seq = nextSeq++;
     const u = union(made.shapes.map(aabb));
@@ -11159,7 +11794,8 @@
       p.y = Math.max(Math.min(L.top, doc.height - u.h), Math.min(p.y, doc.height - L.bottom - u.h));
       shift(part, p.x - u.x, p.y - u.y);
     }
-    addShape(part, false);
+    // (a page has one border: the new one takes the old one's place, in the same step to undo)
+    addShape(part, false, was.length ? () => dropBorders(current, was) : null);
     const fonts = new Set(), page = current;
     for (const s of leaves([part])) for (const o of owners(s)) for (const pa of o.paras) for (const r of pa.runs) fonts.add(r.font);
     meetFonts([...fonts]).then((met) => { if (met && doc.pages[page] && !editing) rerender(page); });
@@ -11434,6 +12070,16 @@
     for (const [title, parts] of M.groups) {
       pop.appendChild(mk('h3', '', title));
       const cells = mk('div', 'partcells');
+      if (parts.some((p) => /^b-/.test(p.id))) {
+        const b = mk('button', 'part'), pic = mk('span', 'partpic');
+        b.dataset.part = 'none';
+        b.title = 'Takes the border off this page';
+        b.disabled = !doc || !bordersOf(current).length;
+        pic.innerHTML = borderPicture('none');
+        b.append(pic, mk('span', '', 'No border'));
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); setPageBorder('none'); });
+        cells.appendChild(b);
+      }
       for (const part of parts) {
         const b = mk('button', 'part'), pic = mk('span', 'partpic');
         b.dataset.part = part.id;
@@ -11444,6 +12090,13 @@
         try { partPicture(pic, part, kind, look); } catch (e) { /* (its name alone) */ }
       }
       pop.appendChild(cells);
+      if (parts.some((p) => /^b-/.test(p.id))) {
+        const b = mk('button', '', 'More borders: lines, pictures, colour and width…');
+        b.id = 'moreborders';
+        b.title = 'Page Design > Page border';
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); openRibbonMenu('page', 'pgborder'); });
+        pop.appendChild(b);
+      }
     }
   }
   /** A small picture of a part, as it would come on an A4 page. */
@@ -12123,12 +12776,12 @@
     if (!fileOpen()) resumeTyping();
   }
 
-  const mk = (tag, cls, text) => {
+  function mk(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
     return e;
-  };
+  }
 
   async function fillRecent() {
     const box = $('recent');
@@ -12782,7 +13435,7 @@
           }
           // empty text boxes added here and never typed in (a publication's own empty boxes are
           // usually spaces left to write in; the later boxes of linked text fill as text flows)
-          if (sh.kind === 'text' && !sh.wordart && sh.text && sh.seq >= 1000000 && !chains.has(sh.text.story) && !textOfShape(sh).trim()) add(page, sh, 'Empty text box', 'Type in it or delete it');
+          if (sh.kind === 'text' && plainBox(sh) && !sh.wordart && sh.text && sh.seq >= 1000000 && !chains.has(sh.text.story) && !textOfShape(sh).trim()) add(page, sh, 'Empty text box', 'Type in it or delete it');
           if (sh.placeholder && sh.image == null && !sh.merge_picture) add(page, sh, 'Empty picture frame', 'Click it to add a picture, or delete it');
           // a link to a page that has been deleted
           let dead = false;
@@ -13354,7 +14007,7 @@
         delete copy.as_picture;
         const b = aabb(s), solid = s.extrude && OpenPub.solidBox(s);
         // room around it: a shadow, an outline, the depth of letters turned in space
-        const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + 6 : 0;
+        const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + (s.shadow.blur > 0 && s.shadow.blur <= 200 ? s.shadow.blur / 2 : 0) + 6 : 0;
         // (the lines of words round a circle lie outside and inside it; a reflection hangs below)
         const round = s.wordart && s.shape_type >= 144 && s.shape_type <= 147 && /\n/.test(String(s.wordart.text || '').trim());
         const mirror = s.reflection ? (s.reflection.size || 0) * b.h + (s.reflection.distance || 0) + 4 : 0;
@@ -13399,10 +14052,30 @@
     const n = String(name || '').trim().toLowerCase();
     return !n || COMMON_FONTS.some((f) => n === f || n.startsWith(f + ' '));
   }
+  // Word knows most shapes by name, and what their yellow handles changed; of these only the name.
+  const NO_WORD_HANDLES = new Set([17, 19, 76, 77, 78, 79, 80, 81, 82, 83, 89, 90, 91, 95, 99, 100, 101, 102, 103, 104, 105, 107, 108, 182]); // (action buttons lose their shading as an outline: those keep the name)
+  /** The publication for the Word export: such a shape with its handles moved goes as its outline (0.4.13). */
+  function forWord(json) {
+    const d = JSON.parse(json);
+    let some = false;
+    const walk = (s) => {
+      (s.children || []).forEach(walk);
+      if (s.path || s.wordart || !NO_WORD_HANDLES.has(s.shape_type) || !(s.adjust || []).some((v) => v != null)) return;
+      let g = null;
+      try { g = OpenPubGeometry(s); } catch (e) { g = null; }
+      if (!g || !g.paths.length || !(s.w > 0) || !(s.h > 0)) return;
+      s.path = { d: g.paths.map((p) => p.d).join(''), geo: [0, 0, s.w, s.h],
+        parts: g.paths.map((p) => ({ d: p.d, fill: p.fill !== false, stroke: p.stroke !== false, shade: p.shade || 0 })) };
+      if (g.text && g.text.length === 4 && g.text.every(isFinite)) s.path.text = g.text;
+      some = true;
+    };
+    for (const p of (d.pages || []).concat(d.masters || [])) (p.shapes || []).forEach(walk);
+    return some ? JSON.stringify(d) : json;
+  }
   /** File > Export > Word document: `same` for the one whose pages look as they do here. */
   async function exportDocx(same) {
     if (!doc || busy) return;
-    if (!same) { send({ cmd: 'docx', doc: docJson(), path: exportDocx.path }); return; }
+    if (!same) { send({ cmd: 'docx', doc: forWord(docJson()), path: exportDocx.path }); return; }
     commitEdit();
     showNotes(['Making the Word document\u2026'], 120000);
     const touched = [];
@@ -13421,7 +14094,7 @@
       clearExact(touched);
       if (printRestore) printRestore();
     }
-    if (json) send({ cmd: 'docx', doc: json, extra: pictures, path: exportDocx.path });
+    if (json) send({ cmd: 'docx', doc: forWord(json), extra: pictures, path: exportDocx.path });
   }
   /**
    * Before printing or making a PDF: waits until every picture in `root` has loaded - pictures,
@@ -14095,11 +14768,19 @@
   on('prevbox', () => stepLinked(-1));
   on('nextbox', () => stepLinked(1));
   onChange('wastyle', (v) => setWordArt(null, parseInt(v, 10)));
-  onChange('graddir', (v) => setGradient(v === '' ? null : parseFloat(v)));
+  on('wabold', () => format({ bold: 'toggle' }));
+  on('waital', () => format({ italic: 'toggle' }));
+  on('waupright', () => { closeMenus(); setUpright(); });
+  for (const b of document.querySelectorAll('[data-wasp]')) b.addEventListener('click', () => { closeMenus(); setArtLetters({ spacing: +b.dataset.wasp }); });
+  for (const b of document.querySelectorAll('[data-waal]')) b.addEventListener('click', () => { closeMenus(); setArtLetters({ align: b.dataset.waal }); });
+  onChange('waspace', (v) => { const n = parseFloat(v); if (isFinite(n)) setArtLetters({ spacing: Math.max(50, Math.min(500, n)) / 100 }); else syncToolbar(); });
+  onChange('graddir', (v) => { if (v !== 'asis') setGradient(v === '' ? null : v === 'middle' ? v : parseFloat(v)); });
   onChange('pattern', (v) => setPattern(v));
-  onChange('borderart', (v) => setBorderArt(v));
+  $('borderart').addEventListener('click', () => { if (doc && $('artpop').hidden) fillArt(); }, true);
+  onChange('artcolor', (c) => { if (isHex(c)) setArtColor(c); });
+  $('artown').addEventListener('click', (e) => { e.stopPropagation(); setArtColor(null); }); // (the menus stay open)
+  $('pbown').addEventListener('click', (e) => { e.stopPropagation(); ownBorderColors(); });
   onChange('bordersize', () => setBorderSize(num('bordersize')));
-  $('borderart').addEventListener('focus', fillBorderList);
   onChange('fill2', (v) => setGradient(undefined, v));
   on('shadowbtn', () => setShadow(!$('shadowbtn').classList.contains('on')));
   onChange('shadowcolor', (v) => setShadow(true, v));
@@ -14157,7 +14838,7 @@
       select(current, s, e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'add' : undefined);
       const el = shapeEl(current, s);
       if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
+    } else showNotes(['This is hidden. Click the eye beside it to show it.'], 5000);
   });
   on('caok', () => answerCal(true));
   on('cacancel', () => answerCal(false));
@@ -14277,7 +14958,8 @@
   on('pgbgnone', () => setPageFill(null));
   // (a gradient or a picture behind the page goes with it)
   on('pgbgall', () => { const pg = doc && doc.pages[current]; if (pg) setPageBackground(pg.background || null, true, pg.background_fill && clone(pg.background_fill), pg.background_sc); });
-  buildShapeGallery();
+  buildShapeGallery($('shapepop'), null, drawFromGallery);
+  buildShapeGallery($('chshpop'), (title) => title !== 'Lines', (type) => { closeMenus(); changeShape(type); });
   on('findnext', () => findNext());
   on('findclose', hideFind);
   on('replone', replaceOne);
@@ -14467,6 +15149,12 @@
   onChange('linecolor', (v) => setLine({ color: v }));
   onChange('linewidth', (v) => setLine({ width: parseFloat(v) }));
   onChange('dash', (v) => setLine({ dash: parseInt(v, 10) }));
+  onChange('linew', (v) => { const n = parseLen(v, 'pt'); if (n == null || n < 0) syncToolbar(); else setLine({ width: Math.min(n, 144) }); });
+  for (const b of document.querySelectorAll('#linepop [data-compound]')) b.addEventListener('click', () => { closeMenus(); setLine({ compound: +b.dataset.compound }); });
+  for (const end of ['start', 'end']) {
+    onChange('tip' + end, (v) => setTip(end, +v, null));
+    onChange('tip' + end + 'size', (v) => setTip(end, null, +v));
+  }
   for (const [id, key] of [['gx', 'x'], ['gy', 'y'], ['gw', 'w'], ['gh', 'h']]) onChange(id, (v) => setGeom(key, parseLen(v)));
   on('gkeep', () => { keepShape = !keepsShape(); syncToolbar(); });
   onChange('grot', (v) => setRotation(parseFloat(String(v).replace(',', '.'))));
@@ -14608,6 +15296,16 @@
   });
   $('pageno').addEventListener('focus', (e) => e.target.select());
   view.addEventListener('scroll', onScroll, { passive: true });
+  // a value typed in a menu's box counts before the button clicked after it does its work, whether
+  // that button closes the menu first or not (0.4.13; a box with data-esc sees to itself)
+  $('bar').addEventListener('click', (e) => {
+    const f = document.activeElement, own = f && f.tagName === 'INPUT' && !f.dataset.esc && f.closest('.pop');
+    if (!own || own.hidden || !e.target.closest('button')) return;
+    const carry = e.target.closest('#pncarry'), was = carry && carry.getAttribute('aria-checked');
+    f.blur();
+    // (a first page number just typed has taken this tick off already: the click would put it back)
+    if (was === 'true' && carry.getAttribute('aria-checked') === 'false') e.stopPropagation();
+  }, true);
   // Enter in a ribbon field applies it (the field's change event) and goes back to the page
   $('bar').addEventListener('keydown', (e) => {
     const t = e.target;
@@ -14641,6 +15339,8 @@
 
   // drop-down menus
   for (const b of document.querySelectorAll('#wrappop [data-wrap]')) b.addEventListener('click', () => setWrap(b.dataset.wrap));
+  for (const b of document.querySelectorAll('#wrappop [data-side]')) b.addEventListener('click', () => setWrapSide(b.dataset.side));
+  onChange('wrapgap', (v) => setWrapGap(parseLen(v)));
   on('painter', () => armPainter());
   $('painter').addEventListener('dblclick', () => armPainter(true));
   on('checkpub', showCheck);
@@ -14649,7 +15349,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
+  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
     ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pgborder', 'pgborderpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
@@ -14685,6 +15385,9 @@
   /** Closes the drop-down menus and folded ribbon groups (but not the folded group holding `keep`). */
   function closeMenus(keep) {
     const inside = keep && keep.closest('.pop'); // a colour box in a menu: that menu stays
+    // (a value typed in a menu's box counts from now on: before what was clicked, not after it, 0.4.13)
+    const f = document.activeElement, own = f && f.tagName === 'INPUT' && f.closest('.pop');
+    if (own && own !== inside && !own.hidden) f.blur();
     for (const m of document.querySelectorAll('.pop')) if (m !== inside) m.hidden = true;
     for (const b of document.querySelectorAll('[aria-haspopup]:not(.gfold)')) if (!inside || !inside.parentElement.contains(b)) b.setAttribute('aria-expanded', 'false');
     closeFolds(keep);
@@ -14692,7 +15395,7 @@
   document.addEventListener('click', (e) => {
     const t = e.target;
     // fields inside a menu keep it open
-    if (t.closest && t.closest('.pop') && t.closest('label, input')) return;
+    if (t.closest && t.closest('.pop') && t.closest('label, input, select')) return;
     // and inside an opened ribbon group: its fields and lists keep it open (a button closes it)
     if (t.closest && t.closest('.grp.open > .gb') && t.closest('label, input, select')) {
       for (const m of document.querySelectorAll('.pop')) if (!m.contains(t)) m.hidden = true;
@@ -14705,6 +15408,13 @@
     const g = e.key === 'Escape' && !e.opDone && !(e.target.dataset && e.target.dataset.esc) && document.querySelector('.grp.open');
     if (!g) return;
     e.stopPropagation();
+    // (a menu open in it goes first, 0.4.13: left as it was, it came up again with the group)
+    const m = g.querySelector('.pop:not([hidden])'), b = m && g.querySelector(`[aria-controls="${m.id}"]`);
+    if (m) {
+      m.hidden = true;
+      if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); }
+      return;
+    }
     closeFolds();
     g.querySelector(':scope > .gfold').focus();
   }, true);
@@ -14859,6 +15569,17 @@
     if (e.key === 'F10' && e.altKey && !ctrl) { e.preventDefault(); if (doc) showObjects(!objOpen()); return; }
     const t = e.target;
     if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.tagName === 'SELECT' && !((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)))) return;
+    if (e.key === 'Enter' && !ctrl && tool && ['text', 'line', 'shape'].includes(tool.kind) && !drag && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) placeByKey(); return; }
+    // the Menu key, or Shift+F10: the menu of what is selected, beside it; else the page's (0.4.13)
+    if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !ctrl && !e.altKey)) && doc && !busy && !drag) {
+      if (t.closest && t.closest('#ctxmenu, .thumb')) return;
+      e.preventDefault();
+      menuKey = performance.now();
+      cancelTool();
+      closeMenus();
+      menuFromKeys();
+      return;
+    }
     // keys typed on a ribbon button (reached with Tab) are for the ribbon, not the page
     if (!ctrl && t.closest && t.closest('#bar')) return;
     // (Enter and Space on any other button press it: they are not for what is selected on the page)
