@@ -324,6 +324,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     somebody else has saved and opening a link ask in OpenPub's own box, as New and Open did
     (`openAsk` in `web/app.js`, `Question` in `app/src/main.rs`). Windows' box is only used when the
     page has stopped answering, or WebView2 is missing.
+  * **Every control checked, part 1** (0.4.12): all 587 controls were compared with Publisher's, and the
+    46 faults that lost work or did the wrong thing are put right. *Delete*, *Cut* and *Copy* act on
+    the selected words or cells (`deleteButton`, `cellsHere`, `pasteCells`); choosing a page lets go of
+    what was selected on another (`turnTo`); a smaller page size keeps headers, footers and page
+    numbers on the page and puts what no longer fits beside it, and back when there is room again (`setPageSize`); turned and flipped
+    objects line up by what is seen (`seenTurn`, `settlePlace`); a typed width keeps a picture's shape
+    (`keepsShape`, the *Keep* button); the text buttons change WordArt too (`lettering`); typing goes
+    on after saving. Suites `controltest`, `controltest2` and `controltest3`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

@@ -387,6 +387,9 @@ body:not(.has-doc) #status { visibility: hidden; }
 @media (max-width: 1100px) { .panel > .grp:not(.folded) { padding: 0 4px; } #font { width: 116px; } #bar .ribbon .split.tall > .big { padding: 0 2px 0 4px; min-width: 48px; } }
 .swatch { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; cursor: pointer; }
 .swatch input { width: 22px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
+/* (nothing in it: no fill, no line - crossed out, 0.4.12) */
+.swatch.none input { background: linear-gradient(to top right, #fff calc(50% - 1.2px), #c62828 calc(50% - 1px), #c62828 calc(50% + 1px), #fff calc(50% + 1.2px)); outline: 1px solid #8a8a8a; outline-offset: -1px; }
+.swatch.none input::-webkit-color-swatch { opacity: 0; }
 .fld { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
 .fld input { color: var(--ink); }
 #bar .fld input { width: 58px; padding: 0 6px; user-select: text; }

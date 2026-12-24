@@ -129,6 +129,7 @@
     <symbol id="i-alnt" viewBox="0 0 16 16"><path d="M1.5 2h13"/><rect x="3.5" y="4" width="3.5" height="9"/><rect x="9" y="4" width="3.5" height="5.5"/></symbol>
     <symbol id="i-alnm" viewBox="0 0 16 16"><path d="M1.5 8h13" stroke-dasharray="1.6 1.2"/><rect x="3.5" y="3" width="3.5" height="10"/><rect x="9" y="5" width="3.5" height="6"/></symbol>
     <symbol id="i-alnb" viewBox="0 0 16 16"><path d="M1.5 14h13"/><rect x="3.5" y="3" width="3.5" height="9"/><rect x="9" y="6.5" width="3.5" height="5.5"/></symbol>
+    <symbol id="i-keep" viewBox="0 0 16 16"><path d="M2 3.5h12v9H2z"/><path d="M5 10l6-4M8.6 6H11v2.2M7.4 10H5V7.8"/></symbol>
     <symbol id="i-fliph" viewBox="0 0 16 16"><path d="M8 1.5v13" stroke-dasharray="1.6 1.2"/><path d="M6 4v8L1.5 12z"/><path d="M10 4v8l4.5 0z" opacity=".55"/></symbol>
     <symbol id="i-flipv" viewBox="0 0 16 16"><path d="M1.5 8h13" stroke-dasharray="1.6 1.2"/><path d="M4 6h8L12 1.5z"/><path d="M4 10h8l0 4.5z" opacity=".55"/></symbol>
     <symbol id="i-spell" viewBox="0 0 16 16"><path d="M1.2 8.6L3.6 2h.8l2.4 6.6M2 6.4h4M9 2v6.4M9 5.8c.3-1 1-1.5 1.9-1.5 1.2 0 2 .9 2 2.1s-.8 2.1-2 2.1c-.9 0-1.6-.5-1.9-1.5"/><path d="M5.5 12l2.2 2.3 5-4.3"/></symbol>
@@ -967,6 +968,7 @@
             <label class="fld" title="Height (cm)">H<input id="gh" type="text" inputmode="decimal" aria-label="Height in centimetres"></label>
           </div>
         </div>
+        <button id="gkeep" class="tog ib" title="Keep proportions: a new width changes the height with it, and the other way round" aria-pressed="false"><svg class="i"><use href="#i-keep"/></svg>Keep</button>
         <div class="gl">Size &amp; position (cm)</div>
       </div>
       <div class="grp" role="group" aria-label="Align and flip" data-fold="6">
@@ -1448,6 +1450,7 @@
           <div class="posterset">
             <label class="askfield">Paper <select id="sheetspaper" aria-label="Paper in the printer"><option value="a4">A4</option><option value="a3">A3</option></select></label>
             <label class="askfield">Print <select id="sheetswhat" aria-label="What goes on each sheet"><option value="once">Every page once</option><option value="same">Each page over and over, to fill a sheet</option></select></label>
+            <label id="sheetsfulllab" class="tick" hidden title="Pages up to the edge of the paper: a printer may leave a thin strip of them out"><input type="checkbox" id="sheetsfull"> <span id="sheetsfulln">Use the whole sheet</span></label>
             <p class="lead" id="sheetsinfo" aria-live="polite"></p>
             <p><button id="sheetsgo" class="primary" title="Opens Windows' print window">Print the sheets</button> <button id="sheetspdf" title="Save the sheets as a PDF, to print later or somewhere else">Save as PDF</button></p>
           </div>
@@ -1555,14 +1558,14 @@
       </div>
       <h2>Tables and calendars</h2>
       <div class="howto">
-        <div><h3>Make a table look good</h3><p>Click in the table, then <b>Table</b> &gt; <b>Styles</b>: choose a colour, then a look. Undo takes it back.</p></div>
+        <div><h3>Make a table look good</h3><p>Click in the table, then <b>Table</b> &gt; <b>Styles</b>: choose a colour, then a look. Undo takes it back. Drag over some cells and press <kbd>Delete</kbd> to empty just those.</p></div>
         <div><h3>Cells from Excel</h3><p>Copy the cells in Excel, click on the page (not in a text box) and press <kbd>Ctrl+V</kbd>: they become a table you can change here.</p></div>
         <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing. For a line across a corner cell, use <b>Table</b> &gt; <b>Diagonal line</b> (in Borders): click it again for a line the other way.</p></div>
         <div><h3>Change a calendar to another month</h3><p>Click the calendar, then <b>Table</b> &gt; <b>Next month</b>, <b>Month before</b> or <b>Another month…</b>, or right-click it. It keeps its colours, fonts and size. Words typed in the days are taken out with the month; <b>Undo</b> brings them back. Calendars from Publisher files can be changed too.</p></div>
       </div>
       <h2>Pages, headers and page numbers</h2>
       <div class="howto">
-        <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page. For several blank pages at once: <b>Insert</b> &gt; the arrow by <b>Page</b>.</p></div>
+        <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. If the new size is smaller, what no longer fits is put beside the page, on the grey, for you to drag back. Things on the master page appear on every page. For several blank pages at once: <b>Insert</b> &gt; the arrow by <b>Page</b>.</p></div>
         <div><h3>A border round the page</h3><p><b>Page Design</b> &gt; <b>Page border</b>: lines, dashes, stars, hearts and more. Its colour, width and how far it is from the edge are in the same menu. <b>No border</b> takes it off again.</p></div>
         <div><h3>A background for the page</h3><p><b>Page Design</b> &gt; <b>Background</b>: a pale colour, a blend, a texture or a picture of your own, faint enough to read over. Under <b>Make your own</b>, mix two colours or choose a pattern. <b>None</b> or <b>Remove</b> takes it off again, and <b>Apply to all pages</b> is in the same menu. A picture already on the page: right-click it and choose <b>Make it the page background</b>.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
@@ -1586,7 +1589,7 @@
         <div><h3>Check before printing</h3><p><b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> (or <b>File</b> &gt; <b>Print</b> &gt; <b>Check first</b>) lists text that doesn't fit, things off the page, blurry pictures and placeholder text left in. <b>Show</b> takes you to each one.</p></div>
         <div><h3>Print a large poster</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a large poster</b>. Choose how many sheets, print, cut along the dashed lines and glue the sheets together.</p></div>
         <div><h3>Print a folded booklet</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a folded booklet</b>, then print on both sides, flipping on the short edge. Fold the stack in half and staple it.</p></div>
-        <div><h3>Print badges or tickets several to a sheet</h3><p>When the pages are small: <b>File</b> &gt; <b>Print</b> &gt; <b>Print several to a sheet</b>. Small marks show where to cut.</p></div>
+        <div><h3>Print badges or tickets several to a sheet</h3><p>When the pages are small: <b>File</b> &gt; <b>Print</b> &gt; <b>Print several to a sheet</b>. Small marks show where to cut, when there is room round the pages.</p></div>
         <div><h3>Pages as pictures</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>Pictures of every page</b> saves each page as a PNG or JPG picture in a new folder, for a website, a slide show or a screen.</p></div>
       </div>
       <h2>Mail merge</h2>

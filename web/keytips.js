@@ -16,7 +16,7 @@
     paste: 'V', cut: 'X', copy: 'C', bold: '1', italic: '2', underline: '3', strike: '4', sub: '5', super: '6',
     painter: 'FP', font: 'FF', size: 'FS', grow: 'FG', shrink: 'FK', color: 'FC', hilite: 'I', casebtn: '7', textfx: 'FT',
     al: 'AL', ac: 'AC', ar: 'AR', aj: 'AJ', bul: 'U', num: 'N', indl: 'AO', indr: 'AI', spbtn: 'K', dropbtn: 'RC', stylebtn: 'L', findbtn: 'FD', spellbtn: 'S',
-    objbtn: 'AP', group: 'GG', ungroup: 'GU', fwd: 'BR', bwd: 'BW', fwdmenu: 'BF', bwdmenu: 'BB',
+    objbtn: 'AP', gkeep: 'KS', group: 'GG', ungroup: 'GU', fwd: 'BR', bwd: 'BW', fwdmenu: 'BF', bwdmenu: 'BB',
     pastemenu: 'PM', clearfmt: 'E', colbtn: 'J', marks: '8', 'h-wrap': 'TW', 'h-align': 'AA', 'h-rot': 'AY',
     'rv-spell': 'S', 'rv-lang': 'L', 'rv-check': 'C', 'rv-under': 'U', vnormal: 'N', vmaster: 'M', vsingle: 'S', vtwo: 'T', vz100: 'Q', vzpage: 'P', vzwidth: 'I', vzsel: 'E', vzoom: 'K',
     // (0.4.10: the letters these had, now that there are more controls beside them)

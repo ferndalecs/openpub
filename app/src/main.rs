@@ -1001,7 +1001,15 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 Err(e) => {
-                    let title = state.lock().unwrap().path.as_deref().map(|p| format!("{} – OpenPub", file_name(p))).unwrap_or_else(|| "OpenPub".into());
+                    // (what is still open keeps its name on the window, saved yet or not)
+                    let title = {
+                        let st = state.lock().unwrap();
+                        match st.path.as_deref() {
+                            Some(p) => format!("{} – OpenPub", file_name(p)),
+                            None if st.json.is_some() && !st.name.is_empty() => format!("{} – OpenPub", st.name),
+                            None => "OpenPub".into(),
+                        }
+                    };
                     window.set_title(&title);
                     if !path.is_file() {
                         recent::remove(&path);
@@ -1127,7 +1135,7 @@ fn main() -> wry::Result<()> {
                             let named = if newer && is_opub(p) { copy_name(p).unwrap_or_else(|| p.clone()) } else { p.clone() };
                             dlg = dlg.set_file_name(format!("{}.opub", named.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())));
                         } else {
-                            dlg = dlg.set_file_name("Publication.opub");
+                            dlg = dlg.set_file_name(format!("{}.opub", unsaved_name(&state)));
                             if let Some(dir) = options::folder() {
                                 dlg = dlg.set_directory(dir);
                             }
@@ -1902,6 +1910,13 @@ fn own_folder(state: &Mutex<State>) -> Option<PathBuf> {
     path.as_deref().and_then(|p| p.parent()).map(Path::to_path_buf).or_else(options::folder)
 }
 
+/// The name offered for a publication that has no file yet: the one its window shows, such as the
+/// ready-made design it was started from.
+fn unsaved_name(state: &Mutex<State>) -> String {
+    let name = state.lock().unwrap().name.clone();
+    templates::file_name_of(&name).unwrap_or_else(|| "Publication".into())
+}
+
 /// Asks where to export to, suggesting the document's name with the new extension.
 fn export_target(state: &Mutex<State>, window: &tao::window::Window, title: &str, kind: &str, ext: &str) -> Option<PathBuf> {
     let current = state.lock().unwrap().path.clone();
@@ -1909,9 +1924,11 @@ fn export_target(state: &Mutex<State>, window: &tao::window::Window, title: &str
     if let Some(dir) = own_folder(state) {
         dlg = dlg.set_directory(dir);
     }
-    if let Some(p) = &current {
-        dlg = dlg.set_file_name(format!("{}.{ext}", p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())));
-    }
+    let name = match &current {
+        Some(p) => p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into()),
+        None => unsaved_name(state),
+    };
+    dlg = dlg.set_file_name(format!("{name}.{ext}"));
     dlg.save_file().map(|p| if p.extension().map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false) { p } else { with_ext(p, ext) })
 }
 
@@ -2094,7 +2111,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         // (0.3.70) a QR code for some words (a web address, mostly), added as a picture
         Some("addQr") => {
             let text = msg["text"].as_str().unwrap_or("").trim();
-            if text.is_empty() || text.len() > 600 {
+            if text.is_empty() || text.encode_utf16().count() > 600 {
                 return;
             }
             let Ok(code) = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M) else { return };

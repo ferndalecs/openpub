@@ -36,7 +36,9 @@
   let quiet = false;        // automated checks: don't open file dialogs
   const pen = { color: '#000000', width: 1 }; // table borders
 
+  let heldSends = null; // (automated checks: saving, opening and printing are noted, not done)
   function send(msg) {
+    if (heldSends && ['save', 'saveAs', 'open', 'print'].includes(msg.cmd)) { heldSends.push(msg.cmd); return; }
     if (window.ipc) window.ipc.postMessage(JSON.stringify(msg));
   }
   // (while a PDF is made: each picture asked for only as large as it is shown - picturePixels)
@@ -254,8 +256,9 @@
   }
   /** After opening: what the file has beside its pages, with anything that lies wholly off its own
    * page (it could not be seen or reached there; Publisher keeps such things beside the pages). */
-  function openParks() {
-    const list = Array.isArray(doc.scratch) ? doc.scratch : [], lists = [[], []];
+  /* `sized`: the page has just been made smaller. What came off one page stays together then, clear of the rest. */
+  function openParks(sized) {
+    const list = Array.isArray(doc.scratch) ? doc.scratch : [], lists = [[], []], bunches = [];
     for (const pg of doc.pages) {
       const off = pg.shapes.filter((s) => {
         if (s.from_master || s.hidden) return false;
@@ -264,7 +267,7 @@
       });
       if (!off.length) continue;
       pg.shapes = pg.shapes.filter((s) => !off.includes(s));
-      list.push(...off);
+      if (sized) bunches.push(...PARKS.map((i) => off.filter((s) => parkOf(s) === i)).filter((l) => l.length)); else list.push(...off);
     }
     const taken = list.filter((s) => !clearOfPage(aabb(s))).map(aabb);
     for (const s of list) {
@@ -276,6 +279,14 @@
         taken.push(aabb(s));
       }
       lists[PARKS.indexOf(parkOf(s))].push(s);
+    }
+    for (const bunch of bunches) {
+      const u = union(bunch.map(aabb)), y = Math.max(0, Math.min(u.y, Math.max(0, doc.height - u.h)));
+      const box = { x: u.x, y, w: u.w, h: u.h };
+      box.x += clearOfPage(box, taken);
+      for (const s of bunch) shift(s, box.x - u.x, y - u.y);
+      taken.push(box);
+      lists[box.x < 0 ? 0 : 1].push(...bunch);
     }
     setParks(lists);
   }
@@ -377,7 +388,7 @@
       label.textContent = String(i + 1);
       b.appendChild(frame);
       b.appendChild(label);
-      b.addEventListener('click', () => { if (!thumbMoved) goTo(i); });
+      b.addEventListener('click', () => { if (!thumbMoved) turnTo(i); });
       const t = { el: b, frame, index: i, done: false, visible: false };
       b.opThumb = t;
       thumbs.push(t);
@@ -480,6 +491,13 @@
     setCurrent(i, true);
   }
 
+  /** Going to a page the person chose: an object selected on a page that isn't shown with it is let
+   * go of (0.4.12: Delete took it away unseen). */
+  function turnTo(i) {
+    if (!doc) return;
+    goTo(i);
+    if (sel && !isPark(sel.page) && !rowOf(current).includes(sel.page)) { commitEdit(); select(0, null); }
+  }
   let droppedAt = null; // where the view was when something was dropped on another page
   function onScroll() {
     if (!doc) return;
@@ -756,10 +774,12 @@
     rulerQueued = true;
     requestAnimationFrame(() => { rulerQueued = false; paintRulers(); });
   }
+  /** The page the rulers measure: the one with what is selected, if it is one of those worked on. */
+  const rulerPage = () => (sel && sheets[sel.page] && !isPark(sel.page) && rowOf(current).includes(sel.page) ? sel.page : current);
   function paintRulers() {
     const hc = $('hruler'), vc = $('vruler');
     if (!doc || !document.body.classList.contains('rulers') || !hc.offsetParent) return;
-    const page = sel && sheets[sel.page] ? sel.page : current;
+    const page = rulerPage();
     const s = sheets[page];
     if (!s) return;
     const pr = s.el.getBoundingClientRect(), hr = hc.getBoundingClientRect(), vr = vc.getBoundingClientRect();
@@ -1022,6 +1042,9 @@
     const max = axis === 'h' ? doc.height : doc.width;
     const at = (e) => { const p = sheetPoint(s.el, e.clientX, e.clientY); return axis === 'h' ? p.y : p.x; };
     const move = (e) => {
+      // (a new one is for the page it is brought to, not the one worked on last, 0.4.12)
+      const over = i == null && sheets.find((t) => { if (!t || t === s || !t.rendered || isPark(t.index)) return false; const b = t.el.getBoundingClientRect(); return e.clientX >= b.left && e.clientX < b.right && e.clientY >= b.top && e.clientY < b.bottom; });
+      if (over) { s = over; s.el.appendChild(live); }
       const pos = at(e), on = pos >= 0 && pos <= max;
       live.style.display = on ? '' : 'none';
       live.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
@@ -1058,7 +1081,7 @@
     for (const [id, axis] of [['hruler', 'h'], ['vruler', 'v']]) {
       $(id).addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || !doc || !guidesOn()) return;
-        const s = sheets[sel && sheets[sel.page] ? sel.page : current];
+        const s = sheets[rulerPage()];
         if (!s || !s.rendered) return;
         e.preventDefault();
         dragGuide(axis, null, s, e);
@@ -1124,8 +1147,12 @@
   }
   setInterval(checkUnsaved, 20000);
 
+  // (counted, so that what is typed while the program writes the file isn't taken for saved, 0.4.12)
+  let edits = 0, savedAt = null;
+  const docToSave = () => { const j = docJson(); savedAt = edits; return j; };
   function setDirty(v) {
     if (v) {
+      edits++;
       scheduleAutosave();
       if (!unsavedSince) unsavedSince = Date.now();
     } else {
@@ -1140,6 +1167,12 @@
   }
 
   function snapshot(page) {
+    const s = snapshotOf(page);
+    // (the cells selected then are selected again when the step is undone)
+    if (cellSel && sel && sel.page === cellSel.page) { const g = (x) => ({ r0: x.r0, r1: x.r1, c0: x.c0, c1: x.c1 }); s.cells = { seq: cellSel.shape.seq, range: g(cellSel), anchor: g(cellSel.anchor) }; }
+    return s;
+  }
+  function snapshotOf(page) {
     // (two pages at once: something went from one to the other)
     if (Array.isArray(page)) return Object.assign(snapshot(page[0]), { more: snapshot(page[1]) });
     // (with every page go the publication's text styles: changing a style changes pages and style)
@@ -1208,6 +1241,8 @@
     const again = kept && kept.seqs[0] != null && doc.pages[kept.page] ? doc.pages[kept.page].shapes.filter((s) => kept.seqs.includes(s.seq) && inMode(s)) : [];
     if (again.length && again.length === kept.seqs.length) {
       sel = { page: kept.page, shape: again[again.length - 1], shapes: again };
+      const g = e.cells, t = g && again.length === 1 && again[0].seq === g.seq && again[0].table;
+      if (t && g.range.r1 < t.rows.length && g.range.c1 < t.cols.length) cellSel = Object.assign({ page: kept.page, shape: again[0], anchor: Object.assign({}, g.anchor) }, normRange(t, g.range));
       showSel();
     }
     setDirty(true);
@@ -1526,7 +1561,7 @@
   }
   /** A point on the page in a shape's own (unrotated) axes, from its top-left corner. */
   function toLocal(sh, p) {
-    const a = rad(-(sh.rotation || 0));
+    const a = rad(-seenTurn(sh));
     const dx = p.x - (sh.x + sh.w / 2), dy = p.y - (sh.y + sh.h / 2);
     return { x: dx * Math.cos(a) - dy * Math.sin(a) + sh.w / 2, y: dx * Math.sin(a) + dy * Math.cos(a) + sh.h / 2 };
   }
@@ -1560,6 +1595,10 @@
     t.cols = t.cols.map((v) => v * sx);
     t.rows = t.rows.map((v) => v * sy);
   }
+  /** How far a shape is turned as it is seen: a line flipped once is drawn turned the other way
+   * (render.js drawnTurn). The box, its frame and the mouse go by this (0.4.12). */
+  const seenTurn = (s) => normDeg(OpenPub.drawnTurn(s) || 0);
+  const setSeenTurn = (s, a) => setRot(s, s.kind === 'line' && !!s.flip_h !== !!s.flip_v ? -a : a);
   function setRot(sh, a) {
     a = Math.round(normDeg(a) * 100) / 100;
     if (a === 0 || a === 360) delete sh.rotation;
@@ -1687,7 +1726,7 @@
       b.className = 'selbox' + (multi ? ' multi' : '') + (sh.from_master ? ' master' : '');
       if (editing && editing.shape === sh) b.classList.add('editing');
       if (sh.locked) b.classList.add('locked');
-      placeBox(b, sh.x, sh.y, sh.w, sh.h, sh.rotation || 0);
+      placeBox(b, sh.x, sh.y, sh.w, sh.h, seenTurn(sh));
       b.opShape = sh;
       if (!multi) {
         if (cropMode && sh.image != null) addCropBits(b, sh);
@@ -1856,7 +1895,7 @@
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const s of sel.shapes) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
       g = `${cm(x0)}, ${cm(y0)} ${u}  ·  ${cm(x1 - x0)} × ${cm(y1 - y0)} ${u}`;
-      if (sel.shapes.length === 1 && sel.shape.rotation) g += `  ·  ${Math.round(normDeg(sel.shape.rotation) * 10) / 10}°`;
+      if (sel.shapes.length === 1 && sel.shape.rotation) g += `  ·  ${Math.round(seenTurn(sel.shape) * 10) / 10}°`;
     }
     $('selgeom').textContent = g;
   }
@@ -1891,9 +1930,23 @@
     afterSelect();
   }
   function afterSelect() {
+    keepShape = null;
     showSel();
     updateButtons();
     syncToolbar();
+  }
+  /** Home > Select all: the words while typing (as Ctrl+A), and pressed again everything on the page. */
+  function selectAllButton() {
+    if (!editing) resumeTyping();
+    if (editing) {
+      const flow = editing.flow, was = caretNow(), same = (a, b) => !!a && !!b && a.a.p === b.a.p && a.a.o === b.a.o && a.b.p === b.b.p && a.b.o === b.b.o;
+      flow.focus({ preventScroll: true });
+      window.getSelection().selectAllChildren(flow);
+      if (!same(was, caretNow())) return;
+      commitEdit();
+      view.focus({ preventScroll: true });
+    }
+    selectAll();
   }
   function selectAll() {
     if (!doc) return;
@@ -2054,7 +2107,7 @@
       const box = selBoxes[0];
       if (!box) return;
       const r = box.getBoundingClientRect();
-      drag = { kind: 'rot', shape: sh, cx: r.left + r.width / 2, cy: r.top + r.height / 2, a: sh.rotation || 0, moved: false, el: shapeEl(sel.page, sh) };
+      drag = { kind: 'rot', shape: sh, cx: r.left + r.width / 2, cy: r.top + r.height / 2, a: seenTurn(sh), moved: false, el: shapeEl(sel.page, sh) };
       capture(e);
       return;
     }
@@ -2072,7 +2125,8 @@
     const line = gridHit(page, tsh, toLocal(tsh, sheetPoint(sheetEl, e.clientX, e.clientY)));
     const td = e.target.closest('td');
     const cell = td && td.opCell;
-    if (line) {
+    if (line && tsh.locked) lockedSel();
+    if (line && !tsh.locked) {
       commitEdit();
       drag = Object.assign({ kind: 'grid', page, shape: tsh, x0: e.clientX, y0: e.clientY, d: 0, click: e.button === 0 && !e.shiftKey && cell }, line);
       capture(e);
@@ -2267,7 +2321,7 @@
       if (s.text) { delete s.text.wrap; delete s.text.wrap_seq; }
       (s.children || []).forEach(apart);
     };
-    for (const s of list) { apart(s); shift(s, on[0], on[1]); }
+    for (const s of list) { apart(s); shift(s, on[0], on[1]); delete s.home; }
     if (copy || from !== to) insertShapes(to, list);
     sel = { page: to, shape: list[list.length - 1], shapes: list };
     textSel = null;
@@ -2296,7 +2350,7 @@
       dragObjects(d, e);
     } else if (d.kind === 'size' || d.kind === 'crop') {
       if (!sel) return;
-      const sh = sel.shape, o = d.o, h = d.h, rot = sh.rotation || 0, a = rad(rot);
+      const sh = sel.shape, o = d.o, h = d.h, rot = seenTurn(sh), a = rad(rot);
       const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
       const dd = [h.includes('w') ? lx : 0, h.includes('n') ? ly : 0, h.includes('e') ? lx : 0, h.includes('s') ? ly : 0];
       if (d.kind === 'crop') {
@@ -2522,7 +2576,7 @@
       rerender(page);
     } else if (d.kind === 'rot' && d.moved) {
       pushUndo(page);
-      setRot(d.shape, d.a);
+      setSeenTurn(d.shape, d.a);
       rerender(page);
     } else if (d.kind === 'grid' && d.d) {
       pushUndo(page);
@@ -2557,7 +2611,7 @@
       hoverBox.className = 'hoverbox';
     }
     hoverBox.classList.toggle('master', !!shape.from_master);
-    placeBox(hoverBox, shape.x, shape.y, shape.w, shape.h, shape.rotation || 0);
+    placeBox(hoverBox, shape.x, shape.y, shape.w, shape.h, seenTurn(shape));
     if (hoverBox.parentNode !== sheetEl) sheetEl.appendChild(hoverBox);
   }
   function hover(e) {
@@ -3153,6 +3207,25 @@
     }
     return done;
   }
+  /** Starts typing at the end of the words that are selected: the first of the cells, or a text box
+   * or shape with words (0.4.12). Says whether it could. */
+  function typeAtEnd() {
+    const s = single();
+    if (editing || !s) return false;
+    if (cellsHere()) return editCell(sel.page, s, rangeCells(cellSel)[0], null);
+    if (s.wordart || !s.text || (s.kind !== 'text' && s.kind !== 'shape')) return false;
+    const el = shapeEl(sel.page, s), flow = el && el.querySelector('.op-flow');
+    if (!flow || !flow.opOwner) return false;
+    startEdit(sel.page, s, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
+    return !!editing;
+  }
+  /** A whole table or a group: the person has to say which of its texts is meant. */
+  function whichCell() {
+    const s = single();
+    if (!s || (s.kind !== 'table' && s.kind !== 'group')) return false;
+    showNotes([s.kind === 'table' ? 'Click in the cell it should go in first.' : 'Click in the words it should go in first.'], 5000);
+    return true;
+  }
   function putSymbol(ch) {
     if (waEdit) {
       const ta = waEdit.ta;
@@ -3170,12 +3243,11 @@
       editWordArt(sel.page, sel.shape, sel.shape.wordart.text + ch);
       return true;
     }
-    const flow = sel && sel.shapes.length === 1 && shapeEl(sel.page, sel.shape) && shapeEl(sel.page, sel.shape).querySelector('.op-flow');
-    if (flow && flow.opOwner) {
-      startEdit(sel.page, sel.shape, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
+    if (typeAtEnd()) {
       document.execCommand('insertText', false, ch);
       return true;
     }
+    if (whichCell()) return false;
     showNotes(['Click in some text first: the symbol goes where the cursor is.'], 5000);
     return false;
   }
@@ -3255,12 +3327,8 @@
   /** Runs `put` with the cursor in text: where it is, at the end of the selected box, or in a new box. */
   function putInText(put) {
     if (editing) return put();
-    if (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text) {
-      // a text box that is selected: at the end of its text
-      const el = shapeEl(sel.page, sel.shape), flow = el && el.querySelector('.op-flow');
-      if (!flow) return false;
-      startEdit(sel.page, sel.shape, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
-    } else addText();
+    // (what is selected: at the end of its text)
+    if (!typeAtEnd()) { if (whichCell()) return false; addText(); }
     if (!editing) return false;
     put();
     commitEdit();
@@ -3289,14 +3357,9 @@
       insertField('page', OpenPub.pageText(doc, Number(n) || 1));
       return;
     }
-    // a text box that is selected: at the end of its text
-    if (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text) {
-      const page = sel.page, shape = sel.shape, el = shapeEl(page, shape), flow = el && el.querySelector('.op-flow');
-      if (!flow) return;
-      startEdit(page, shape, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
-      if (editing) { insertPageNumber(); commitEdit(); }
-      return;
-    }
+    // what is selected: at the end of its text
+    if (typeAtEnd()) { insertPageNumber(); commitEdit(); return; }
+    if (whichCell()) return;
     // nothing to put it in: at the foot of every page, in the middle
     setPageNumber('bc');
   }
@@ -3312,8 +3375,15 @@
       e.preventDefault();
       if (cancelTool()) return; // (the format painter put down; the typing goes on)
       commitEdit();
+      // (out of the text: what is chosen next is for the whole box, not the words picked before)
+      textSel = null;
+      typingAway = null;
+      updateButtons();
+      syncToolbar();
       view.focus();
     }
+    // help, files, zooms and the Objects list are the same keys while typing (0.4.12)
+    if (['F1', 'F9'].includes(e.key) || (e.key === 'F10' && e.altKey) || ((e.ctrlKey || e.metaKey) && !e.altKey && (['n', 'o', '0', '-'].includes(e.key.toLowerCase()) || e.code === 'NumpadAdd'))) return;
     e.stopPropagation();
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
@@ -3391,7 +3461,7 @@
       format({ align: ALIGN_KEYS[key] });
     } else if (ctrl && key === 's') {
       e.preventDefault();
-      save(false);
+      save(e.shiftKey);
     } else if (ctrl && key === 'p') {
       e.preventDefault();
       commitEdit();
@@ -3408,12 +3478,15 @@
   function pasteTyped(cd, plainOnly) {
     hidePasteChip();
     const plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
-    if (plainOnly) { if (plain) insertPiece(plain); return; }
+    if (plainOnly) { if (plain) insertPiece(plain); else showNotes(['There are no words in what was copied.'], 5000); return; }
+    // (cells copied here: from the cell with the cursor on, not all in that one)
+    if (clip && clip.cells && clip.shapes[0].table.cells.length > 1 && cellsHere() && (cd.getData(SHAPE_CLIP) === clip.id || clip.time > extClipTime)) { commitEdit(); pasteCells(); return; }
     // with its look where the clipboard has one (text copied in OpenPub, Word, a web page)
     let got = null;
     try { got = pastedLook(cd); } catch (err) { got = null; }
     if (got && pasteFormatted(got, plain || got.plain)) return;
     if (plain) insertPiece(plain);
+    else showNotes([cd.files && cd.files.length ? 'That is a picture. Press Esc to leave the text, then paste it.' : 'There are no words in what was copied.'], 6000);
   }
 
   // ---- pasting text with its look -----------------------------------------------------------------
@@ -4033,6 +4106,9 @@
     return out;
   }
 
+  /** The WordArt that is selected: the text buttons can give it a font, bold and italic (0.4.12). */
+  const lettering = () => (sel && !textSel && !cellSel ? leaves(sel.shapes).filter((s) => s.wordart) : []);
+
   function applyRuns(para, s, e, fn) {
     const out = [];
     let pos = 0;
@@ -4109,6 +4185,8 @@
     const paraFn = change.para || ('align' in change ? (p) => { p.align = change.align; } : null);
     const whole = !!change.wholeParas;
     const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas' && key !== 'recase');
+    const art = lettering().filter(() => change.recase || ['font', 'bold', 'italic'].some((key) => key in change));
+    if (!textSel && !art.length && !targetOwners().length) { syncToolbar(); return; } // (no words: nothing to change)
     const many = storyPagesOf(textSel ? [textSel.shape] : sel.shapes);
     if (many) pushUndo(); else pushUndo(target.page);
     const touched = [];
@@ -4137,7 +4215,13 @@
         if (runKeys.length) applyRuns(p, 0, 1e9, apply);
         if (change.recase) recase(p, 0, 1e9, change.recase);
       }));
-      if (change.recase && !textSel && !cellSel) for (const s of leaves(sel.shapes)) if (s.wordart) s.wordart.text = OpenPubCase.change(String(s.wordart.text || ''), 0, 1e9, change.recase);
+      const lead = list.length ? toggleState : art.length ? art[0].wordart : {};
+      for (const s of art) {
+        const w = s.wordart;
+        if (change.recase) w.text = OpenPubCase.change(String(w.text || ''), 0, 1e9, change.recase);
+        if (change.font) w.font = change.font;
+        for (const key of ['bold', 'italic']) if (key in change) { if (change[key] === 'toggle' ? !lead[key] : change[key]) w[key] = true; else delete w[key]; }
+      }
     }
     commitViews(touched);
     if (many) many.forEach(rerender); else rerender(target.page);
@@ -4605,10 +4689,12 @@
     $('qrtext').focus();
   }
   /** Asks the program for a QR code of `text`; says whether there was anything to ask for. */
+  let qrPending = false; // (a QR code is a new object: it doesn't fill the picture frame that is selected, 0.4.12)
   function addQr(text) {
     const t = String(text == null ? '' : text).trim();
     if (!doc || !t) return false;
     if (t.length > 600) { showNotes(['That is too long for a QR code: 600 letters at most.'], 6000); return false; }
+    qrPending = true;
     send({ cmd: 'addQr', text: t });
     return true;
   }
@@ -4989,7 +5075,8 @@
    * page over and over, every place on it taking the next person. */
   function mergedPages(how) {
     const rows = mailRows(), out = [], fill = how === true;
-    const ids = new Map(), firstOf = new Map(), made = [];
+    const ids = new Map(), firstOf = new Map(), made = [], coverSeqs = new Map();
+    settleMasters();
     const live = OpenPub.storyChains(doc);
     // copies of objects of page pi, with the words and pictures of the list in their places
     // (person: which row a field's nth place takes)
@@ -5075,8 +5162,21 @@
     } else {
       rows.forEach((_, at) => { const stories = new Map(); doc.pages.forEach((p, pi) => {
         copy(pi, () => at, stories);
-        // (with sections, each person's copy is numbered as the original is)
-        if (at && !pi && hasSections()) out[out.length - 1].section = { format: doc.number_format, start: doc.number_start || 1 };
+        // (each person's copy of several pages is numbered as the original is, and a first page
+        // without a number is one in every copy, 0.4.12)
+        const pg = out[out.length - 1];
+        if (at && !pi && (doc.pages.length > 1 || hasSections())) pg.section = { format: doc.number_format, start: doc.number_start || 1 };
+        if (at && !pi && doc.hide_first_number) {
+          let hid = false;
+          for (const s of inTree(pg.shapes.filter((x) => x.from_master))) for (const o of owners(s)) for (const p of o.paras) for (const r of p.runs) if (r.field === 'page') { r.text = ''; delete r.field; hid = true; }
+          // (these covers aren't as the other pages of that master page any more: one of their own)
+          if (hid && pg.master > 0) {
+            pg.master = out.covers || (out.covers = freshMasterId());
+            for (const s of inTree(pg.shapes.filter((x) => x.from_master))) { if (s.seq < 1000000) continue; if (!coverSeqs.has(s.seq)) coverSeqs.set(s.seq, nextSeq++); s.seq = coverSeqs.get(s.seq); }
+            // (a box with nothing left in it goes, as it does on leaving the master page)
+            pg.shapes = pg.shapes.filter((s) => !(s.from_master && ['header', 'footer'].includes(s.role) && s.text && noWords(s)));
+          }
+        }
       }); });
     }
     for (const [pg, stories] of made) eachLinked(pg.shapes, (x) => {
@@ -5090,6 +5190,9 @@
     const places = mergePlaces();
     if (mergeNames().pics.size && !mail.pics) { showNotes(['Some pictures come from the list. Choose Pictures folder first, to say where they are.'], 8000); return; }
     if (!places) { showNotes(['There is no field on the page yet. Click in some text, then choose Insert field.'], 7000); return; }
+    // (a field that isn't a heading of this list would be left empty in every copy, 0.4.12)
+    const names = mergeNames(), gone = [...names.words, ...names.pics].filter((n) => mergeColumn(n) < 0);
+    if (gone.length) { showNotes([`${gone.length === 1 ? 'This field is' : 'These fields are'} not in the list: ${gone.join(', ')}. The list has: ${mail.list.fields.join(', ')}.`, 'Take the field out and put in one from the list, or choose a list that has it.'], 12000); return; }
     const people = mailRows().length, left = mail.list.rows.length - people;
     if (!people) { showNotes(['Everybody on the list is left out. Choose Preview, then Leave out, to put somebody back.'], 8000); return; }
     const total = fill === 'catalogue' ? 0 : fill ? doc.pages.reduce((n, p) => { const k = placesOn(p.shapes); return n + (k ? Math.ceil(people / k) : 1); }, 0) : doc.pages.length * people;
@@ -5097,7 +5200,8 @@
     if (masterMode) setMasterMode(false);
     const pages = mergedPages(fill);
     if (sel) showSel();
-    send({ cmd: 'merged', doc: JSON.stringify(Object.assign({}, doc, { pages })) });
+    const masters = pages.covers ? { masters: [...(doc.masters || []), Object.assign({ id: pages.covers, name: 'First page' }, (masterEntry(doc.pages[0].master) || {}).guides ? { guides: clone(masterEntry(doc.pages[0].master).guides) } : {})] } : {};
+    send({ cmd: 'merged', doc: JSON.stringify(Object.assign({}, doc, { pages }, masters)) });
     const b = sheetsPlan('a4'), many = b.cols * b.rows; // small pages: badges, tickets
     showNotes([`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} made. They open in a new window, ready to print or save.${left ? ` ${left} ${left === 1 ? 'row was' : 'rows were'} left out.` : ''}`]
       .concat(pages.length > 1 && many > 1 ? [`To save paper, use File > Print > Print several to a sheet there: ${many} of these fit on a sheet of A4.`] : []), many > 1 ? 12000 : 7000);
@@ -5359,7 +5463,7 @@
   function fillPageNumbers() {
     const at = pageNumberPlace();
     for (const b of document.querySelectorAll('#pnpop [data-pn]')) b.setAttribute('aria-pressed', String(b.dataset.pn === at));
-    $('pnhere').disabled = !(editing || (sel && sel.shapes.length === 1 && sel.shape.kind === 'text' && sel.shape.text));
+    $('pnhere').disabled = !(editing || cellsHere() || (single() && sel.shape.text && !sel.shape.wordart && (sel.shape.kind === 'text' || sel.shape.kind === 'shape')));
     $('pnfirst').setAttribute('aria-checked', String(!(doc && doc.hide_first_number)));
     $('pnoff').disabled = !at;
     if (!doc) return;
@@ -5807,6 +5911,8 @@
   /** dir: null = no gradient, a number = its angle; color2: the second colour. */
   function setGradient(dir, color2) {
     editShapes((s) => {
+      // (a box with no fill, or a picture in it: the gradient starts from the colour of the Fill box)
+      if (dir !== null && (!s.fill || s.fill.image != null) && s.image == null && (s.kind === 'shape' || s.kind === 'text')) s.fill = { color: $('fill').value, opacity: 1 };
       if (!s.fill || s.fill.image != null || s.kind === 'line') return;
       // (a gradient set here has the two colours chosen: a file's own colour list and
       // middle-out style go)
@@ -5992,7 +6098,16 @@
     commitEdit();
     pushUndo(sel.page);
     for (const c of sh.table.cells) {
-      if (st.plain) delete c.fill;
+      if (st.plain) {
+        // (words made white for a dark cell could not be read on the white page, 0.4.12)
+        const lit = (h) => { const n = parseInt(String(h || '').slice(1), 16); return isHex(h) ? (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 : 1; };
+        const dark = c.fill && lit(c.fill.color) < 0.55;
+        for (const p of c.paras) for (const r of p.runs) {
+          if (dark && isHex(r.color) && lit(r.color) > 0.8) { r.color = '#000000'; delete r.sc; }
+          if (c.fill && c.r0 === 0) delete r.bold;
+        }
+        delete c.fill;
+      }
       if (st.head && c.r0 === 0) {
         c.fill = { color: st.head, opacity: 1 };
         // text that reads on the colour, in bold
@@ -6009,6 +6124,13 @@
   function setPicture(change) {
     editShapes((s) => {
       if (s.image == null) return;
+      // (adjusted in Publisher: the value typed takes the place of Publisher's own, 0.4.12)
+      if (!('lum_bright' in change) && (s.lum_bright || s.lum_contrast)) {
+        const more = change;
+        change = Object.assign({}, change);
+        if ('brightness' in more) { if (more.brightness) s.lum_bright = more.brightness / 200; else delete s.lum_bright; change.brightness = 0; }
+        if ('contrast' in more) { const c = Math.max(-0.999, Math.min(0.99, more.contrast / 100)); if (c) s.lum_contrast = c < 0 ? 1 + c : 1 / (1 - c); else delete s.lum_contrast; change.contrast = 0; }
+      }
       for (const k of ['brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor']) if (k in change) { if (change[k]) s[k] = change[k]; else delete s[k]; }
       if ('gray' in change) { if (change.gray) s.gray = true; else delete s.gray; }
       if ('transparency' in change) {
@@ -6048,6 +6170,7 @@
       showNotes(['Select a picture first.'], 5000);
       return 0;
     }
+    if (mode !== 'fill' && lockedSel()) return 0;
     editShapes((s) => {
       const a = jobs.get(s);
       if (!a) return;
@@ -6360,23 +6483,26 @@
     commitEdit();
     let { x0, y0, x1, y1 } = alignBox();
     if (sel.shapes.length > 1 && alignTo === 'auto') {
-      x0 = Math.min(...sel.shapes.map((s) => s.x)); y0 = Math.min(...sel.shapes.map((s) => s.y));
-      x1 = Math.max(...sel.shapes.map((s) => s.x + s.w)); y1 = Math.max(...sel.shapes.map((s) => s.y + s.h));
+      const u = union(sel.shapes.map(aabb));
+      x0 = u.x; y0 = u.y; x1 = u.x + u.w; y1 = u.y + u.h;
     }
     pushUndo(sel.page);
     for (const s of sel.shapes) {
+      // (the edges of a turned object are those that are seen)
+      const b = aabb(s);
       let dx = 0, dy = 0;
-      if (mode === 'left') dx = x0 - s.x;
-      else if (mode === 'center') dx = (x0 + x1) / 2 - (s.x + s.w / 2);
-      else if (mode === 'right') dx = x1 - (s.x + s.w);
-      else if (mode === 'top') dy = y0 - s.y;
-      else if (mode === 'middle') dy = (y0 + y1) / 2 - (s.y + s.h / 2);
-      else if (mode === 'bottom') dy = y1 - (s.y + s.h);
+      if (mode === 'left') dx = x0 - b.x;
+      else if (mode === 'center') dx = (x0 + x1) / 2 - (b.x + b.w / 2);
+      else if (mode === 'right') dx = x1 - (b.x + b.w);
+      else if (mode === 'top') dy = y0 - b.y;
+      else if (mode === 'middle') dy = (y0 + y1) / 2 - (b.y + b.h / 2);
+      else if (mode === 'bottom') dy = y1 - (b.y + b.h);
       if (!dx && !dy) continue;
       shift(s, dx, dy);
       fixWraps(sel.page, s, dx, dy, false);
     }
     rerender(sel.page);
+    settlePlace(); // (one from beside the page is on it now)
     syncToolbar();
   }
   /** Spaces objects out evenly, across ('h') or down ('v'): the two at the ends stay where they
@@ -6408,13 +6534,16 @@
       at += o.b[d] + gap;
     }
     rerender(sel.page);
+    settlePlace();
     syncToolbar();
     return true;
   }
   function flipSel(axis) {
     if (lockedSel()) return;
     const key = axis === 'h' ? 'flip_h' : 'flip_v';
-    editShapes((s) => { if (s[key]) delete s[key]; else s[key] = true; }, true);
+    // (what is turned is mirrored as it is seen on the page, as in Publisher: it leans the other way
+    // after; a line does so by itself - seenTurn)
+    editShapes((s) => { if (s[key]) delete s[key]; else s[key] = true; if (s.kind !== 'line') setRot(s, -(s.rotation || 0)); }, true);
   }
 
   const PAGE_SIZES = { a4: [210 * 72 / 25.4, 297 * 72 / 25.4], a5: [148 * 72 / 25.4, 210 * 72 / 25.4], a3: [297 * 72 / 25.4, 420 * 72 / 25.4], letter: [612, 792], legal: [612, 1008], tabloid: [792, 1224], a2: [420 * 72 / 25.4, 594 * 72 / 25.4], a6: [105 * 72 / 25.4, 148 * 72 / 25.4], dl: [99 * 72 / 25.4, 210 * 72 / 25.4], bizcard: [55 * 72 / 25.4, 85 * 72 / 25.4] };
@@ -6422,11 +6551,21 @@
   function setPageSize(w, h) {
     if (!doc || !(w >= 28 && h >= 28) || (Math.abs(w - doc.width) < 0.01 && Math.abs(h - doc.height) < 0.01)) { syncPageUi(); return; }
     commitEdit();
+    const held = sel;
+    select(0, null);
     pushUndo(); // the size is part of the whole-publication step
+    const W0 = doc.width, H0 = doc.height, ends = new Map();
+    // (headers and footers, and what else is on the master pages)
+    doc.pages.forEach((p, i) => { for (const role of ['header', 'footer']) { const s = findHeaderFooter(i, role); if (s) ends.set(s, role); } });
+    for (const m of doc.masters || []) for (const s of (m && m.shapes) || []) if (['header', 'footer'].includes(s.role) && s.text) ends.set(s, s.role);
+    // (made narrow by an earlier size, a box of a Publisher file isn't known for a footer any more)
+    for (const p of [...doc.pages, ...(doc.masters || [])]) for (const s of (p && p.shapes) || []) if (s.from_master && s.text && s.ref && s.ref.role) ends.set(s, s.ref.role);
+    const always = [...doc.pages, ...(doc.masters || [])].flatMap((p) => ((p && p.shapes) || []).filter((s) => s.from_master && !ends.has(s)));
     const cut = doc.pages.map((p) => p.background_fill).filter((f) => f && f.image != null && !f.tile && Array.isArray(f.crop) && f.crop.length === 4)
       .map((f) => { const [l, t, r, b] = f.crop; return [f, (doc.width / Math.max(0.001, 1 - l - r)) / (doc.height / Math.max(0.001, 1 - t - b)), Math.abs(l - r) < 0.001 && Math.abs(t - b) < 0.001]; });
     const even = (s) => s.kind !== 'group' && isPageBorder(s) && s.x >= 0 && s.y >= 0 && Math.abs(2 * s.x + s.w - doc.width) < 6 && Math.abs(2 * s.y + s.h - doc.height) < 6;
-    const framed = [...doc.pages, ...(doc.masters || [])].flatMap((p) => ((p && p.shapes) || []).filter(even)).map((s) => [s, s.x, s.y]);
+    const framed0 = new Set();
+    const framed = [...doc.pages, ...(doc.masters || [])].flatMap((p) => ((p && p.shapes) || []).filter(even)).map((s) => { framed0.add(s); return [s, s.x, s.y]; });
     doc.width = w;
     doc.height = h;
     // (a picture behind the page is cut to the new shape, not squashed into it, 0.4.10)
@@ -6440,11 +6579,72 @@
       const gx = Math.min(x, w / 4.2), gy = Math.min(y, h / 4.2);
       Object.assign(b, { x: gx, y: gy, w: w - 2 * gx, h: h - 2 * gy });
     }
+    // (0.4.12) a header or footer is as wide as the new page, the footer as far from its foot, and
+    // what else is on the master page stays where it can be seen
+    // (a narrow one keeps its width: only its side of the page counts. Worked out from the size and
+    // place each had at first, `ref`, while nobody has moved it: so any sizes and back is no change)
+    const first = (s) => {
+      const r = s.ref;
+      return r && [[s.x, r.px], [s.y, r.py], [s.w, r.pw], [s.h, r.ph]].every(([p, q]) => Math.abs(p - q) < 0.01) ? r : { W: W0, H: H0, x: s.x, y: s.y, w: s.w, h: s.h };
+    };
+    const keep = (s, o, role) => { s.ref = { W: o.W, H: o.H, x: o.x, y: o.y, w: o.w, h: o.h, px: s.x, py: s.y, pw: s.w, ph: s.h, ...(role ? { role } : {}) }; };
+    for (const [s, role] of ends) {
+      const o = first(s), wide = o.w > o.W / 2, to = wide ? Math.max(36, o.w + w - o.W) : Math.min(o.w, w), d = to - s.w;
+      if (wide && d) for (const p of s.text.paras) if (p.tabs) p.tabs = p.tabs.map((t) => (t.align === 'center' ? Object.assign({}, t, { pos: Math.max(1, t.pos + d / 2) }) : t.align === 'right' ? Object.assign({}, t, { pos: Math.max(2, t.pos + d) }) : t));
+      s.w = to;
+      s.x = Math.max(0, Math.min(o.x + (!wide && o.W - (o.x + o.w / 2) < Math.min(o.W, w) / 3 ? w - o.W : 0), Math.max(0, w - to)));
+      s.y = role === 'footer' ? Math.max(0, o.y + h - o.H) : o.y;
+      keep(s, o, role);
+    }
+    // (off the new page to the right or below)
+    const lost = (s) => { const b = aabb(s); return b.x >= w - 0.5 || b.y >= h - 0.5; };
+    // (what lies near the right or the foot stays as far from it; not a background)
+    for (const s of new Set(always)) {
+      if (framed0.has(s)) continue;
+      const o = first(s);
+      shift(s, o.x - s.x, o.y - s.y);
+      const b = aabb(s), side = Math.min(o.W, w), up = Math.min(o.H, h);
+      shift(s, b.w <= side / 2 && o.W - (b.x + b.w / 2) < side / 3 ? w - o.W : 0, b.h <= up / 2 && o.H - (b.y + b.h / 2) < up / 3 ? h - o.H : 0);
+      if (lost(s)) { const c = aabb(s); shift(s, c.x >= w - 0.5 ? Math.max(-c.x, Math.min(0, w - o.W)) : 0, c.y >= h - 0.5 ? Math.max(-c.y, Math.min(0, h - o.H)) : 0); }
+      keep(s, o);
+    }
+    // what an earlier change of size put beside the page goes back to its place, if there is room
+    // for it again and nobody has moved it (`home`: where it was, `at`: its place among all the
+    // page's own objects, those beside the page with them, and where it was put)
+    const away = new Map(), stay = new Set();
+    for (const i of PARKS) for (const s of (doc.pages[i] || {}).shapes || []) {
+      const o = s.home;
+      if (!o) continue;
+      if (Math.abs(s.x - o.px) > 0.01 || Math.abs(s.y - o.py) > 0.01 || !doc.pages.some((p) => p.id === o.page)) { delete s.home; continue; }
+      away.set(o.page, (away.get(o.page) || []).concat(s));
+    }
+    doc.pages.forEach((pg, i) => {
+      const full = pg.shapes.filter((s) => !s.from_master), here = (pg.id && away.get(pg.id)) || [];
+      for (const s of here.sort((p, q) => p.home.at - q.home.at)) full.splice(Math.min(s.home.at, full.length), 0, s);
+      for (const s of here) {
+        const o = s.home;
+        shift(s, o.x - o.px, o.y - o.py);
+        if (lost(s)) { shift(s, o.px - o.x, o.py - o.y); stay.add(s); continue; }
+        delete s.home;
+        for (const n of PARKS) doc.pages[n].shapes = doc.pages[n].shapes.filter((x) => x !== s);
+      }
+      if (here.length) pg.shapes = pg.shapes.filter((s) => s.from_master).concat(full.filter((s) => !stay.has(s)));
+      full.forEach((s, at) => { if (stay.has(s)) s.home.at = at; else if (!s.hidden && lost(s)) s.home = { page: pageId(i), at, x: s.x, y: s.y }; });
+    });
+    // what is off the new page altogether goes beside it, where it can be seen
+    const off = doc.pages.reduce((n, p) => n + p.shapes.filter((s) => !s.from_master && !s.hidden && lost(s)).length, 0);
+    doc.scratch = PARKS.flatMap((i) => (doc.pages[i] ? doc.pages[i].shapes : []));
+    openParks(true);
+    for (const i of PARKS) for (const s of doc.pages[i].shapes) if (s.home) { s.home.px = s.x; s.home.py = s.y; }
+    if (off && document.body.classList.contains('noscratch')) setScratch(true);
     const page = current;
     buildThumbs();
     relayout(false);
     goTo(page);
+    // (what was selected still is, unless it has gone beside the page or come back)
+    if (held && held.shapes.every((s) => ((doc.pages[held.page] || {}).shapes || []).includes(s))) { sel = held; showSel(); updateButtons(); }
     syncToolbar();
+    if (off) showNotes([`${off === 1 ? '1 object was' : off + ' objects were'} outside the smaller page, and ${off === 1 ? 'is' : 'are'} beside it now, on the grey. Drag ${off === 1 ? 'it' : 'them'} back to where you want ${off === 1 ? 'it' : 'them'}.`], 9000);
   }
   function syncPageUi() {
     if (!doc) return;
@@ -6953,6 +7153,7 @@
     // the choice made, the keyboard goes back to the page (or the text), as in Publisher: else Esc,
     // Delete and the arrow keys would go on working in the list's box
     if (keep && sel.closest('#bar, #status') && !sel.closest('.pop') && !resumeTyping() && document.activeElement === sel) view.focus({ preventScroll: true });
+    if (keep && doc && !busy && sel.closest('#bar')) syncToolbar(); // (a choice that couldn't be used isn't left standing)
   }
   document.addEventListener('mousedown', (e) => {
     const sel = e.target.closest && e.target.closest('select');
@@ -7123,8 +7324,8 @@
     pick.applied = v;
     if (pickKind(input) === 'size') {
       const n = parseFloat(v.replace(',', '.'));
-      if (n >= 1 && n <= 999) format({ size: Math.round(n * 2) / 2 });
-      else syncToolbar();
+      if (n >= 1 && n <= 999) format({ size: Math.round(n * 10) / 10 });
+      else { showNotes(['Choose a size from 1 to 999 points.'], 5000); settled(input); }
       return;
     }
     const i = recentFonts.indexOf(v);
@@ -7248,6 +7449,9 @@
         e.preventDefault();
         endWordArt();
         view.focus({ preventScroll: true });
+      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        save(e.shiftKey);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && ta.value === ed.before) {
         e.preventDefault();
       }
@@ -7257,7 +7461,7 @@
     const away = (e) => {
       if (waEdit !== ed) { document.removeEventListener('pointerdown', away, true); return; }
       // (the symbols list, and the tabs on the way to it, leave the words being typed open)
-      if (e.target === ta || (e.target.closest && e.target.closest('#sympop, #addsym, [role=tab]'))) return;
+      if (e.target === ta || (e.target.closest && e.target.closest('#sympop, #addsym, #del, [role=tab]'))) return;
       document.removeEventListener('pointerdown', away, true);
       endWordArt();
     };
@@ -7768,7 +7972,10 @@
       add(ctxItem('Copy', 'Ctrl+C', () => copyButton(false)));
       add(ctxItem('Paste', 'Ctrl+V', pasteButton));
       add(ctxItem('Duplicate', '', duplicate));
-      add(ctxItem('Delete', 'Del', removeSelected));
+      if (cellsHere()) {
+        add(ctxItem('Empty the cells', 'Del', clearCells));
+        add(ctxItem('Delete the whole table', '', removeSelected));
+      } else add(ctxItem('Delete', 'Del', removeSelected));
       sep();
       if (one && !shape.placeholder && (shape.wordart || shape.kind === 'text' || shape.kind === 'shape')) add(ctxItem(shape.wordart ? 'Edit the words' : 'Type text in it', 'Enter', () => editTextOf(page, shape)));
       const pic = one ? picIn(shape) : null;
@@ -7872,6 +8079,13 @@
     if (current !== page) setCurrent(page, true);
     if (shape && !(sel && sel.page === page && sel.shapes.includes(shape))) select(page, shape);
     if (!shape) select(page, null);
+    // (with cells selected, the one clicked, unless it is one of them; with none, it is the table)
+    const td = shape && e.target.closest('td'), c = td && td.opCell, m = c && cellsHere();
+    if (m && m.shape === shape && !(c.r0 >= m.r0 && c.r1 <= m.r1 && c.c0 >= m.c0 && c.c1 <= m.c1)) {
+      commitEdit();
+      const at = cellAt(shape.table, c.r0, c.c0);
+      if (at) setCells(page, shape, at);
+    }
     showCtx(e.clientX, e.clientY, page, shape, sheetPoint(sheetEl, e.clientX, e.clientY));
   });
   document.addEventListener('pointerdown', (e) => { if (!$('ctxmenu').contains(e.target)) hideCtx(); }, true);
@@ -8013,6 +8227,7 @@
   // ---- pictures dropped on the page or pasted ----------------------------------------------------
   function pastePicture(file) {
     replaceTarget = null; // (a file window closed without choosing)
+    qrPending = false;
     if (file.size > 50 * 1024 * 1024) { showNotes(['The pasted picture is too large to add (the limit is 50 MB).']); return; }
     const fr = new FileReader();
     fr.onload = () => {
@@ -8030,7 +8245,9 @@
     commitEdit();
     cancelTool();
     let page = current, cx = null, cy = null, frame = null;
-    if (!at) { const f = selFrame(); if (f && f.placeholder) { frame = f; page = sel.page; } }
+    const qr = qrPending;
+    qrPending = false;
+    if (!at && !qr) { const f = selFrame(); if (f && f.placeholder) { frame = f; page = sel.page; } }
     if (at) {
       const dpr = window.devicePixelRatio || 1;
       const x = at[0] / dpr, y = at[1] / dpr;
@@ -8449,6 +8666,7 @@
     return matchCase ? t === q : lower(t) === lower(q);
   };
 
+  let findDone = false; // something was replaced, and nothing typed in the boxes since
   function replaceOne() {
     const q = $('findq').value, matchCase = $('findcase').checked;
     if (!q) return;
@@ -8457,6 +8675,7 @@
     const many = storyPagesOf([m.shape]);
     if (many) pushUndo(); else pushUndo(m.page);
     replaceRange(m.owner.paras[m.p], m.o, m.len, text);
+    findDone = true;
     if (many) many.forEach(rerender); else rerender(m.page);
     // go on after the new text (it may contain the search text itself)
     findLast = Object.assign({}, m, { o: m.o + text.length - 1, len: 0 });
@@ -8472,6 +8691,7 @@
     commitEdit();
     const text = $('findr').value;
     pushUndo(); // every page in one step
+    findDone = true;
     // from the end of each paragraph, so earlier positions stay right
     for (let i = all.length - 1; i >= 0; i--) replaceRange(all[i].owner.paras[all[i].p], all[i].o, all[i].len, text);
     clearFindMark();
@@ -8607,6 +8827,7 @@
     clearFindMark();
     const said = [spell.changed ? `The spelling check is finished. ${spell.changed === 1 ? '1 word was' : spell.changed + ' words were'} changed.` : 'The spelling check is finished.'];
     if (masterMode) said.push('This was the master page only. Close it and press F7 to check the pages.');
+    else if (doc.pages.some((p) => p.shapes.some((s) => s.from_master && !s.hidden && /[\p{L}]{2}/u.test(textOfShape(s))))) said.push('Words on the master page, such as a header or footer, were not checked. Open it (Page Design > Edit master page) and press F7 there.');
     const names = [...spell.missing.keys()].map(spellLang);
     if (names.length) said.push(`Text in ${names.join(' and ')} was not checked, because ${names.length > 1 ? 'those languages are' : 'that language is'} not set up for spelling on this computer.`);
     spellMessage(said.join('\n\n'), true);
@@ -8780,7 +9001,7 @@
     } });
   }
   function setParaSpace(key, v) {
-    if (!(v >= 0)) return;
+    if (v == null || !(v >= 0)) return;
     v = Math.min(v, 1600);
     format({ para: (p) => { p[key] = v; } });
   }
@@ -9340,6 +9561,16 @@
   }
   const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
 
+  /** The box just typed in shows what there is now, though the cursor is still in it: a value that
+   * couldn't be used isn't left standing there (0.4.12). */
+  let putBack = null;
+  function settled(box) {
+    if (!doc || busy) return;
+    putBack = box;
+    try { syncToolbar(); } finally { putBack = null; }
+  }
+  /** Colour boxes with nothing in them (no fill, no line) are crossed out. */
+  const bare = (id, on) => { const w = $(id).closest('.swatch'); w.classList.toggle('none', !!on); $(id).setAttribute('aria-description', on ? 'None now' : ''); };
   function syncToolbar() {
     updateSelGeom();
     syncPageUi();
@@ -9347,7 +9578,7 @@
     fitRibbon(); // (groups come and go with what is selected)
     const st = currentStyle();
     const active = document.activeElement;
-    const setv = (id, v) => { const e = $(id); if (e && e !== active) e.value = v; };
+    const setv = (id, v) => { const e = $(id); if (e && (e !== active || e === putBack)) e.value = v; };
     const tog = (id, on) => { for (const e of [$(id), $('m-' + id)]) if (e) { e.classList.toggle('on', !!on); e.setAttribute('aria-pressed', String(!!on)); } };
     if (st) {
       setv('font', st.font);
@@ -9356,8 +9587,10 @@
       setv('m-size', st.size);
       $('color').value = $('m-color').value = isHex(st.color) ? st.color : '#000000';
     }
-    tog('bold', st && st.bold);
-    tog('italic', st && st.italic);
+    const wa0 = !st && lettering()[0];
+    if (wa0) { setv('font', wa0.wordart.font); setv('size', ''); }
+    tog('bold', st ? st.bold : wa0 && wa0.wordart.bold);
+    tog('italic', st ? st.italic : wa0 && wa0.wordart.italic);
     tog('underline', st && st.underline);
     tog('strike', st && st.strike);
     tog('super', st && st.script === 1);
@@ -9379,7 +9612,11 @@
     // shape format
     const lv = sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : [];
     const f = lv.find((s) => s.fill) , l = lv.find((s) => s.line);
+    const inked = lv.filter((s) => s.kind !== 'line');
     if (f && isHex(f.fill.color)) $('fill').value = f.fill.color;
+    bare('fill', inked.length && !f);
+    tog('nofill', inked.length && !f);
+    bare('linecolor', lv.length && !l);
     setv('transp', f ? Math.round((1 - (f.fill.opacity == null ? 1 : f.fill.opacity)) * 100) : '');
     if (l && isHex(l.line.color)) $('linecolor').value = l.line.color;
     const ln = lv.find((s) => s.kind === 'line' && s.line);
@@ -9400,7 +9637,9 @@
     if ($('pattern').selectedIndex < 0) $('pattern').selectedIndex = 0;
     if ($('graddir').selectedIndex < 0) $('graddir').value = '180';
     if (grad && isHex(grad.color2)) $('fill2').value = grad.color2;
+    bare('fill2', inked.length && !grad);
     const shd = lv.find((s) => s.shadow);
+    bare('shadowcolor', lv.length && !shd);
     tog('shadowbtn', !!shd);
     if (shd && isHex(shd.shadow.color)) $('shadowcolor').value = shd.shadow.color;
     const linked = sel && sel.shapes.find((s) => s.link);
@@ -9420,8 +9659,8 @@
     if (wa) { setv('wafont', wa.wordart.font); setv('wastyle', String(wa.shape_type)); }
     // picture adjustments
     const picSel = selAnyPicture();
-    setv('picbri', picSel ? Math.round(picSel.brightness || 0) : '');
-    setv('piccon', picSel ? Math.round(picSel.contrast || 0) : '');
+    setv('picbri', picSel ? Math.round((picSel.brightness || 0) + (picSel.lum_bright || 0) * 200) : '');
+    setv('piccon', picSel ? Math.round((picSel.contrast || 0) + (picSel.lum_contrast > 0 ? (picSel.lum_contrast <= 1 ? picSel.lum_contrast - 1 : 1 - 1 / picSel.lum_contrast) * 100 : 0)) : '');
     setv('pictransp', picSel ? Math.round((picSel.transparency || 0) * 100) : '');
     tog('picmark', picSel && picSel.transparency >= 0.5);
     syncTextLang(st, !!editing || !!textSel || (!!sel && targetOwners().length > 0));
@@ -9434,19 +9673,20 @@
       if (!$('dash').value) $('dash').value = '0';
     }
     const one = single();
+    tog('gkeep', keepsShape());
     if (one) {
       setv('gx', fmtLen(one.x));
       setv('gy', fmtLen(one.y));
       setv('gw', fmtLen(one.w));
       setv('gh', fmtLen(one.h));
-      setv('grot', fmtPt(one.rotation || 0));
+      setv('grot', fmtPt(seenTurn(one)));
     } else if (sel) {
       const u = union(sel.shapes.map(aabb));
       setv('gx', fmtLen(u.x));
       setv('gy', fmtLen(u.y));
       setv('gw', '');
       setv('gh', '');
-      setv('grot', fmtPt(sel.shape.rotation || 0));
+      setv('grot', fmtPt(seenTurn(sel.shape)));
     } else for (const id of ['gx', 'gy', 'gw', 'gh', 'grot']) setv(id, '');
 
     // text box
@@ -9470,9 +9710,16 @@
     const rg = tableRange();
     const cell = rg && rangeCells(rg)[0];
     if (cell && cell.fill && isHex(cell.fill.color)) $('cellfill').value = cell.fill.color;
-    tog('cvt', cell && (cell.valign || 'top') === 'top');
-    tog('cvm', cell && cell.valign === 'middle');
-    tog('cvb', cell && cell.valign === 'bottom');
+    const inside = cell ? rangeCells(rg) : [], va = inside.length && inside.every((c) => (c.valign || 'top') === (cell.valign || 'top')) ? cell.valign || 'top' : '';
+    bare('cellfill', cell && inside.every((c) => !c.fill));
+    tog('cellnofill', cell && inside.every((c) => !c.fill));
+    tog('cvt', va === 'top');
+    tog('cvm', va === 'middle');
+    tog('cvb', va === 'bottom');
+    if (rg) {
+      // (the colours of the first row and of every other one are the table's own)
+      for (const [id, r] of [['tblhead', 0], ['tblband', 2]]) { const c = cellAt(rg.shape.table, r, 0); if (c && c.fill && isHex(c.fill.color)) $(id).value = c.fill.color; }
+    }
     const bl = cell && cell.borders.find((x) => x);
     if (bl) {
       pen.color = isHex(bl.color) ? bl.color : pen.color;
@@ -9488,10 +9735,12 @@
     en(['replacepic', 'capbtn'], !!frame && !busy);
     en(['altbtn'], !!frame && !empty && !busy);
     en(['swappic'], !!swapPair() && !busy);
-    en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape', 'picreset'], !!frame && !empty && !busy);
+    en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape'], !!frame && !empty && !busy);
+    en(['picreset'], !!picSel && !empty && !busy && (!!(picSel.brightness || picSel.contrast || picSel.lum_contrast || picSel.lum_bright || picSel.recolor || picSel.gray || picSel.transparency) || (picSel.shape_type || 75) !== 75));
     en(['picfit'], !!frame && !empty && !group && !busy);
     const pic = selPicture();
-    const c = pic ? pic.crop || [0, 0, 0, 0] : null;
+    en(['resetcrop'], !!pic && !busy && !!pic.crop);
+    const c = pic ? visCrop(pic) : null;
     ['crl', 'crt', 'crr', 'crb'].forEach((id, i) => setv(id, c ? Math.round(c[i] * 1000) / 10 : ''));
     $('crop').setAttribute('aria-pressed', String(cropMode));
     $('mastermode').setAttribute('aria-pressed', String(masterMode));
@@ -9519,10 +9768,13 @@
     en(['front', 'back', 'fwd', 'bwd', 'fwd1', 'bwd1', 'fwdmenu', 'bwdmenu', 'dup', 'del', 'cut', 'copy', 'h-align', 'h-rot', 'vzsel'], s);
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
-    const text = s || !!textSel;
-    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'clearfmt', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
+    const text = !busy && (!!textSel || (s && targetOwners().length > 0)), art = s && lettering().length > 0;
+    en(['font', 'bold', 'italic', 'casebtn'], text || art);
+    en(['size', 'grow', 'shrink', 'underline', 'strike', 'super', 'sub', 'color', 'clearfmt', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
-    en(['fill', 'nofill', 'texbtn', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
+    en(['fill', 'nofill', 'texbtn'], s && lv.some((x) => x.kind !== 'line'));
+    en(['graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line' && (x.image == null || (x.fill && x.fill.image == null))));
+    en(['transp'], s && lv.some((x) => x.fill));
     en(['linkbtn', 'wrapbtn', 'h-wrap'], s);
     // (not for a table: Publisher draws no shadow, soft edges or reflection on one)
     en(['shadowbtn', 'shadowcolor', 'fxbtn', 'p-fxbtn'], s && lv.length > 0);
@@ -9533,6 +9785,7 @@
     en(['bordersize'], s && sel.shapes.some((x) => x.border_art));
     en(['gx', 'gy', 'grot', 'rotl', 'rotr', 'rot0'], s);
     en(['gw', 'gh'], s && n === 1);
+    en(['gkeep'], s && canKeep());
     en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap', 'colbtn'], s && lv.some((x) => x.text));
     en(['fitbox', 'fittext'], s && !busy && fitTargets().length > 0);
     en(['fitbtn'], s && !busy && hyphenTargets().length > 0);
@@ -9556,11 +9809,12 @@
       $('calnext').textContent = y ? 'Next year \u203a' : 'Next month \u203a';
     }
     if (hid !== $('calgrp').hidden) fitRibbon();
-    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bin', 'bnone', 'bdiag', 'bcolor', 'bwidth'], !!ts && !busy);
+    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bnone', 'bdiag', 'bcolor', 'bwidth'], !!ts && !busy);
+    en(['bin'], !!ts && !busy && (cs ? rangeCells(cellSel) : ts.table.cells).length > 1);
     en(['delrows', 'delcols'], cs);
     en(['merge'], cs && rangeCells(cellSel).length > 1);
     en(['split'], cs && rangeCells(cellSel).some((c) => c.r1 > c.r0 || c.c1 > c.c0));
-    en(['crop', 'resetcrop', 'crl', 'crt', 'crr', 'crb'], !!selPicture() && !busy);
+    en(['crop', 'crl', 'crt', 'crr', 'crb'], !!selPicture() && !busy);
     $('undo').disabled = !undoStack.length;
     $('redo').disabled = !redoStack.length;
     updateTabs();
@@ -9727,6 +9981,27 @@
     } else shapes.push(...list);
   }
 
+  /** Home > Delete: what is selected - words, cells or objects - as the Delete key does it (0.4.12:
+   * with words selected the whole box went). */
+  function deleteButton() {
+    if (waEdit) {
+      const ta = waEdit.ta, from = ta.selectionStart, to = ta.selectionEnd;
+      if (to - from === ta.value.length) { endWordArt(); removeSelected(); }
+      else if (from !== to) { ta.setRangeText('', from, to, 'end'); ta.dispatchEvent(new Event('input')); }
+      else showNotes(['Select the letters to delete first. To delete the WordArt, press Esc and then Delete.'], 6000);
+      return;
+    }
+    if (!editing) resumeTyping();
+    if (editing) {
+      const c = caretNow();
+      if (c && (c.a.p !== c.b.p || c.a.o !== c.b.o)) deletePiece();
+      else showNotes([`Select the words to delete first. To delete the whole ${editing.shape.kind === 'table' ? 'table, press Esc twice' : 'box, press Esc'} and then Delete.`], 6000);
+      return;
+    }
+    if (cellsHere()) clearCells(); else removeSelected();
+  }
+  /** The cells selected in the one table that is, if any are. */
+  const cellsHere = () => (cellSel && sel && single() === cellSel.shape ? cellSel : null);
   function removeSelected() {
     if (!sel || lockedSel()) return;
     commitEdit();
@@ -9750,6 +10025,8 @@
 
   function reseq(shape) {
     shape.seq = nextSeq++;
+    delete shape.home;
+    delete shape.ref;
     for (const c of shape.children || []) reseq(c);
   }
 
@@ -9888,11 +10165,12 @@
       if (fv) dy = -dy;
       const nx = gx + dx * Math.cos(a) - dy * Math.sin(a), ny = gy + dx * Math.sin(a) + dy * Math.cos(a);
       shift(c, nx - (c.x + c.w / 2), ny - (c.y + c.h / 2));
-      setRot(c, fh !== fv ? r - (c.rotation || 0) : r + (c.rotation || 0));
+      const seen = seenTurn(c);
       if (fh) c.flip_h = !c.flip_h;
       if (fv) c.flip_v = !c.flip_v;
       if (!c.flip_h) delete c.flip_h;
       if (!c.flip_v) delete c.flip_v;
+      setSeenTurn(c, fh !== fv ? r - seen : r + seen);
     }
   }
   function ungroupSel() {
@@ -9918,16 +10196,20 @@
     syncToolbar();
   }
 
-  function nudge(dx, dy) {
-    if (!sel || lockedSel()) return;
+  let nudged = null; // the step the arrow key being held down made
+  function nudge(dx, dy, held) {
+    if (!sel || lockedSel(held)) return;
     commitEdit();
+    const top = undoStack[undoStack.length - 1], on = held && nudged && nudged.step === top && !(top.more && !isPark(sel.page)) && nudged.page === sel.page && nudged.shapes === sel.shapes;
     pushUndo(sel.page);
+    if (on) { undoStack.pop(); if (undoStack[undoStack.length - 1] !== top) undoStack.push(top); } // (a key held down is one step, 0.4.12)
     for (const sh of sel.shapes) {
       shift(sh, dx, dy);
       fixWraps(sel.page, sh, dx, dy, false);
     }
     rerender(sel.page);
     settlePlace();
+    nudged = sel && { step: undoStack[undoStack.length - 1], page: sel.page, shapes: sel.shapes };
     syncToolbar();
   }
   /** What was moved off the page altogether by the arrow keys or a typed position goes to the grey
@@ -9947,6 +10229,11 @@
     undoStack[undoStack.length - 1] = step;
   }
 
+  /** Whether a typed width changes the height with it: for a picture, as in Publisher, unless the
+   * button beside the boxes says otherwise for what is selected (0.4.12). */
+  let keepShape = null;
+  const canKeep = () => !!single() && sel.shape.w > 0 && sel.shape.h > 0;
+  const keepsShape = () => canKeep() && (keepShape == null ? !!picIn(sel.shape) : keepShape);
   /** Exact position / size from the ribbon (points). */
   function setGeom(key, v) {
     if (!sel || v == null || !isFinite(v)) return;
@@ -9968,7 +10255,9 @@
       else {
         v = Math.max(sh.kind === 'line' ? 0 : 1, v);
         const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
-        setFrame(sh, reframe(o, [0, 0, key === 'w' ? v - o.w : 0, key === 'h' ? v - o.h : 0], sh.rotation || 0));
+        let nw = key === 'w' ? v : o.w, nh = key === 'h' ? v : o.h;
+        if (keepsShape()) { if (key === 'w') nh = o.h * v / o.w; else nw = o.w * v / o.h; }
+        setFrame(sh, reframe(o, [0, 0, nw - o.w, nh - o.h], seenTurn(sh)));
       }
     }
     rerender(page);
@@ -9978,11 +10267,11 @@
   function setRotation(v) {
     if (v == null || !isFinite(v)) return;
     if (lockedSel()) { syncToolbar(); return; }
-    editShapes((s) => setRot(s, v), true);
+    editShapes((s) => setSeenTurn(s, v), true);
   }
   function rotateBy(d) {
     if (lockedSel()) return;
-    editShapes((s) => setRot(s, (s.rotation || 0) + d), true);
+    editShapes((s) => setSeenTurn(s, seenTurn(s) + d), true);
   }
   function setFill(color) {
     editShapes((s) => {
@@ -9997,7 +10286,8 @@
     });
   }
   function setTransparency(pct) {
-    if (!(pct >= 0 && pct <= 100)) return;
+    if (!isFinite(pct)) return;
+    pct = Math.max(0, Math.min(100, pct));
     editShapes((s) => { if (s.fill) s.fill.opacity = Math.round((1 - pct / 100) * 1000) / 1000; });
   }
   function setLine(change) {
@@ -10025,8 +10315,8 @@
   }
   const setVAlign = (v) => editBodies((b) => { b.valign = v; });
   function setColumns(n) {
-    n = Math.round(n);
-    if (!(n >= 1 && n <= 9)) return;
+    if (!isFinite(n)) return;
+    n = Math.max(1, Math.min(9, Math.round(n)));
     editBodies((b) => {
       b.columns = n;
       if (n > 1 && !(b.column_gap > 0)) b.column_gap = 0.5 * CM;
@@ -10191,7 +10481,7 @@
   }
   function insertRows(below) {
     tableEdit((t, rg) => {
-      const n = rg.r1 - rg.r0 + 1;
+      const n = cellSel ? rg.r1 - rg.r0 + 1 : 1; // (as many as are selected; one for a whole table)
       const at = below ? rg.r1 + 1 : rg.r0;
       const ref = below ? rg.r1 : rg.r0;
       const refCells = t.cells.filter((c) => c.r0 <= ref && c.r1 >= ref).sort((a, b) => a.c0 - b.c0);
@@ -10211,7 +10501,7 @@
   }
   function insertCols(right) {
     tableEdit((t, rg) => {
-      const n = rg.c1 - rg.c0 + 1;
+      const n = cellSel ? rg.c1 - rg.c0 + 1 : 1;
       const at = right ? rg.c1 + 1 : rg.c0;
       const ref = right ? rg.c1 : rg.c0;
       const refCells = t.cells.filter((c) => c.c0 <= ref && c.c1 >= ref).sort((a, b) => a.r0 - b.r0);
@@ -10229,6 +10519,13 @@
       if (!right && cellSel) moveSel(0, n);
     });
   }
+  /** After rows or columns went: the cell now in their place is the one selected. */
+  function markCell(t, r, c) {
+    const x = cellAt(t, Math.min(r, t.rows.length - 1), Math.min(c, t.cols.length - 1));
+    if (!x) { cellSel = null; return; }
+    const a = { r0: x.r0, r1: x.r1, c0: x.c0, c1: x.c1 };
+    cellSel = Object.assign({ page: sel.page, shape: sel.shape, anchor: a }, normRange(t, a));
+  }
   function deleteRows() {
     const sh = selTable();
     if (!sh || !cellSel || cellSel.shape !== sh) return;
@@ -10244,7 +10541,7 @@
         c.r1 = r1;
       }
       t.rows.splice(a, n);
-      cellSel = null;
+      markCell(t, a, rg.c0);
     });
   }
   function deleteCols() {
@@ -10262,7 +10559,7 @@
         c.c1 = c1;
       }
       t.cols.splice(a, n);
-      cellSel = null;
+      markCell(t, rg.r0, a);
     });
   }
   const hasText = (c) => c.paras.some((p) => p.runs.some((r) => r.object || r.text));
@@ -10354,7 +10651,11 @@
   /** Sets the border pen; the selected cells' existing borders take it too. */
   function setPen(change) {
     Object.assign(pen, change);
-    if (!selTable()) return;
+    const sh = selTable();
+    if (!sh) return;
+    // (cells with no lines, or lines that are like that already: nothing to undo)
+    const other = (b) => !!b && Object.keys(change).some((key) => b[key] !== change[key]), g0 = tableRange(), had = rangeCells(g0);
+    if (!had.some((c) => c.borders.concat(c.diagonal).some(other)) && !facing(sh.table, g0, had).some(([c, s]) => other(c.borders[s]))) { syncToolbar(); return; }
     tableEdit((t, rg) => {
       const inside = rangeCells(rg);
       for (const c of inside) for (const b of c.borders.concat(c.diagonal)) if (b) Object.assign(b, change);
@@ -10409,16 +10710,26 @@
   }
   function addTable(rows, cols) {
     if (!doc) return;
+    const notes = Math.round(rows) > 60 || Math.round(cols) > 30 ? ['A table can have at most 60 rows and 30 columns.'] : [];
     rows = Math.max(1, Math.min(60, Math.round(rows) || 3));
     cols = Math.max(1, Math.min(30, Math.round(cols) || 3));
-    const w = Math.min(doc.width * 0.7, cols * 3 * CM), cw = w / cols, rh = 0.8 * CM;
+    // (a long table: lower rows, with smaller letters, down to half a centimetre, 0.4.12)
+    const L = layoutOf(current), room = Math.max(72, doc.height - L.top - L.bottom);
+    const w = Math.min(doc.width * 0.7, cols * 3 * CM), cw = w / cols, rh = Math.min(0.8 * CM, Math.max(0.5 * CM, room / rows));
+    const size = rh < 0.8 * CM ? Math.max(6, Math.floor((rh - 5.8) / 1.23)) : 0;
     const cells = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push(newCell({ r0: r, r1: r, c0: c, c1: c }));
+    if (size) for (const c of cells) for (const r of c.paras[0].runs) r.size = Math.min(r.size, size);
     const p = visibleSpot(w, rows * rh);
+    p.y = Math.max(L.top, Math.min(p.y, doc.height - L.bottom - rows * rh));
     addShape({ kind: 'table', shape_type: 201, x: p.x, y: p.y, w, h: rows * rh, table: { cols: new Array(cols).fill(cw), rows: new Array(rows).fill(rh), cells } }, false);
     showTab('table');
     // ready to type in, the cursor in the first cell, as in Publisher
     if (sel) editCell(sel.page, sel.shape, cells[0], null);
+    const fits = Math.floor((room + 1) / (0.5 * CM));
+    if (rows > fits) notes.push(`${rows} rows don't fit on this page: it takes about ${fits}. Delete some rows, and put the rest in a table on another page.`);
+    else if (size) notes.push(`The rows are lower and the letters smaller, so that all ${rows} rows fit on the page.`);
+    if (notes.length) showNotes(notes, 9000);
   }
 
   // ---- pictures ----------------------------------------------------------------------------
@@ -10493,7 +10804,13 @@
     updateButtons();
     syncToolbar();
   }
+  /** The alternative text says what the old picture showed: it goes with it (0.4.12). */
+  function dropAlt(s) {
+    if (s.alt) showNotes(['The alternative text went with the old picture. Write some for the new one: Picture > Alt text.'], 7000);
+    delete s.alt;
+  }
   function emptyFrame(s) {
+    dropAlt(s);
     for (const at of ['image', 'crop', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency']) delete s[at];
     s.kind = 'shape';
     s.placeholder = true;
@@ -10690,6 +11007,7 @@
     commitEdit();
     pushUndo(t.page);
     const sh = t.shape;
+    dropAlt(sh);
     // an empty frame, or a picture that was cut to fill its frame (or has a caption): the frame
     // stays as it is, as in Publisher
     if (sh.placeholder || sh.crop || !doc.pages[t.page].shapes.includes(sh)) {
@@ -10713,7 +11031,7 @@
     syncToolbar();
   }
   function setCropMode(on) {
-    if (on && !selPicture()) return;
+    if (on && (!selPicture() || lockedSel())) return;
     commitEdit();
     cropMode = !!on;
     if (cropMode) showTab('picture');
@@ -10723,7 +11041,7 @@
   /** Moves the frame edges of the selected picture so `crop` (image sides) is cut off; the picture stays put. */
   function cropTo(c) {
     const sh = selPicture();
-    if (!sh) return;
+    if (!sh || lockedSel()) return;
     c = c.map((v) => Math.max(0, Math.min(0.95, v || 0)));
     for (const [a, b] of [[0, 2], [1, 3]]) if (c[a] + c[b] > 0.95) c[b] = 0.95 - c[a];
     commitEdit();
@@ -10740,9 +11058,10 @@
   function setCropSide(i, frac) {
     const sh = selPicture();
     if (!sh || !(frac >= 0)) return;
-    const c = (sh.crop || [0, 0, 0, 0]).slice();
+    // (the sides as they are seen: a flipped picture's left is the right of the stored one)
+    const c = visCrop(sh);
     c[i] = frac;
-    cropTo(c);
+    cropTo(visCrop(sh, c));
   }
 
   // ---- adding things -----------------------------------------------------------------------
@@ -11168,9 +11487,40 @@
     return out.join('\n').trim();
   }
   /** Copies the selected shapes (and cuts them with `cut`). */
+  /** The selected cells as a table of their own, where they are on the page. */
+  function cellsTable(rg) {
+    const sh = rg.shape, t = sh.table, sum = (l) => l.reduce((a, b) => a + b, 0);
+    const cols = t.cols.slice(rg.c0, rg.c1 + 1), rows = t.rows.slice(rg.r0, rg.r1 + 1);
+    const cells = clone(rangeCells(rg)).map((c) => Object.assign(c, { r0: Math.max(0, c.r0 - rg.r0), r1: Math.min(rows.length - 1, c.r1 - rg.r0), c0: Math.max(0, c.c0 - rg.c0), c1: Math.min(cols.length - 1, c.c1 - rg.c0) }));
+    return { kind: 'table', shape_type: sh.shape_type, seq: nextSeq++, x: sh.x + sum(t.cols.slice(0, rg.c0)), y: sh.y + sum(t.rows.slice(0, rg.r0)), w: sum(cols), h: sum(rows), table: Object.assign(clone(Object.assign({}, t, { cells: [] })), { cols, rows, cells }) };
+  }
+  /** Copied cells put into the selected ones, from the first of them on: the words go, the look of
+   * the cells stays. */
+  function pasteCells() {
+    const from = clip.shapes[0].table, at = { r: cellSel.r0, c: cellSel.c0 };
+    let left = 0;
+    tableEdit((t) => {
+      const hit = new Set();
+      for (const c of from.cells) {
+        const to = cellAt(t, at.r + c.r0, at.c + c.c0);
+        if (!to || hit.has(to)) { if (hasText(c)) left++; continue; }
+        hit.add(to);
+        to.paras = clone(c.paras);
+      }
+    });
+    if (left) showNotes(['Some of the copied cells had no room here. Press Ctrl+Z, add rows or columns, and paste again.'], 8000);
+  }
   function copySel(cut) {
     if (!sel) return false;
     commitEdit();
+    if (cellsHere()) {
+      // (cells: a small table of just those, and Cut empties them, 0.4.12)
+      const part = cellsTable(cellSel);
+      clip = { shapes: [part], cells: true, page: sel.page, text: plainText([part]), n: 0, cut: false, time: Date.now(), id: newClipId(), pub: pubMark };
+      shareClip();
+      if (cut) clearCells();
+      return true;
+    }
     const list = selOrdered();
     clip = { shapes: clone(list), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId(), pub: pubMark };
     unlinkCopies(list, clip.shapes, sel.page);
@@ -11258,6 +11608,7 @@
   function pasteClip() {
     if (!clip || !doc) return;
     commitEdit();
+    if (clip.cells && cellsHere()) { pasteCells(); return; }
     const page = current;
     pushUndo(page);
     clip.n++;
@@ -11307,7 +11658,7 @@
   let pasteTimer = 0;
   window.addEventListener('copy', (e) => {
     const t = e.target;
-    if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT'))) { extClipTime = Date.now(); return; }
+    if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) { extClipTime = Date.now(); return; }
     if (clip && Date.now() - clip.time < 1000) {
       // other programs get the text of the copied shapes; OpenPub's windows, which copy it is
       e.clipboardData.setData('text/plain', clip.text);
@@ -11318,7 +11669,7 @@
   });
   window.addEventListener('cut', (e) => {
     const t = e.target;
-    if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT'))) { extClipTime = Date.now(); return; }
+    if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) { extClipTime = Date.now(); return; }
     if (clip && Date.now() - clip.time < 1000) {
       e.clipboardData.setData('text/plain', clip.text);
       e.clipboardData.setData(SHAPE_CLIP, clip.id);
@@ -11387,7 +11738,7 @@
     }
     if (plainOnly) {
       const cd = await read();
-      if (cd && !editing) pasteText(cd.getData('text/plain'), null); else if (!cd) cant();
+      if (cd && !editing) { if (cd.getData('text/plain').trim()) pasteText(cd.getData('text/plain'), null); else showNotes(['There are no words in what was copied.'], 5000); } else if (!cd) cant();
       return;
     }
     // objects copied in an OpenPub window come first (the program can tell: askClip)
@@ -11399,6 +11750,7 @@
       if (cd && (cd.getData('text/plain').trim() || cd.getData('text/html') || cd.files.length)) pasteOnPage(cd);
       else if (clip) pasteClip();
       else if (!cd) cant();
+      else showNotes(['There is nothing to paste yet: copy something first.'], 5000);
     });
   }
   /** Copy and Cut while typing: the selected words, as Ctrl+C and Ctrl+X do it (0.4.9: the buttons
@@ -11665,7 +12017,7 @@
     if (done) done(answer);
   }
   function unsavedAnswer(answer) {
-    if (answer === 'yes') send({ cmd: 'save', doc: docJson(), then: 'go' });
+    if (answer === 'yes') send({ cmd: 'save', doc: docToSave(), then: 'go' });
     else send({ cmd: answer === 'no' ? 'go' : 'stay' });
   }
   function askUnsaved(closing) {
@@ -11704,7 +12056,10 @@
   let fileReturn = null;
 
   function showFile(pane) {
+    const typing = !!editing;
+    if (typing) captureSelection();
     commitEdit();
+    if (typing && textSel) typingAway = textSel; // (taken up again by backToPage)
     hideMini();
     closeMenus();
     if (!fileOpen()) fileReturn = document.activeElement;
@@ -11761,6 +12116,11 @@
     $('file').hidden = true;
     if (fileReturn && fileReturn.isConnected && fileReturn !== document.body) fileReturn.focus(); else view.focus();
     fileReturn = null;
+  }
+  /** Back to the page as it was left: the typing goes on where it was (0.4.12). */
+  function backToPage() {
+    hideFile();
+    if (!fileOpen()) resumeTyping();
   }
 
   const mk = (tag, cls, text) => {
@@ -11838,7 +12198,7 @@
       return false;
     }
     tplAgain = '';
-    send({ cmd: 'saveTemplate', name, doc: docJson() });
+    send({ cmd: 'saveTemplate', name, doc: docToSave() });
     $('tplsaved').textContent = `Saving "${name}" as a school template. From now on, Save in this window changes the template.`;
     return true;
   }
@@ -12194,7 +12554,13 @@
         img.src = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
       }
       // (a picture page background too)
-      for (const bg of wrap.querySelectorAll('.op-pagebg')) {
+      const dataOf = async (url) => { const blob = await (await fetch(url)).blob(); return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); }); };
+      // (and the pictures and textures shapes are filled with, 0.4.12: they came out white)
+      for (const im of wrap.querySelectorAll('svg image')) {
+        const at = im.getAttribute('href') || im.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        if (at && !at.startsWith('data:')) im.setAttribute('href', await dataOf(at));
+      }
+      for (const bg of wrap.querySelectorAll('.op-pagebg, .op-cellbg')) {
         const m = /url\("([^"]+)"\)/.exec(bg.style.backgroundImage || '');
         if (!m || m[1].startsWith('data:')) continue;
         const blob = await (await fetch(m[1])).blob();
@@ -12365,6 +12731,8 @@
   const textOfShape = (s) => owners(s).map((o) => o.paras.map((p) => p.runs.map((r) => (r.object ? '' : (r.field && OpenPub.fieldText(r, '#')) || r.text || '')).join('')).join('\n')).join('\n');
   const snippet = (t) => { const s = t.replace(/[­⁠\u200B]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
   /** Everything worth fixing before printing: [{ page, shape, what, detail }], in page order. */
+  /** The object of a page that `s` is, or is in. */
+  const topOf = (page, s) => doc.pages[page] && doc.pages[page].shapes.find((t) => t === s || inTree(t.children || []).includes(s));
   async function checkPublication() {
     if (!doc) return [];
     commitEdit();
@@ -12372,8 +12740,9 @@
     const seenMaster = new Set();
     const add = (page, shape, what, detail) => {
       // (a master-page item shows on many pages: once is enough)
-      if (shape && shape.from_master) { if (seenMaster.has(shape.seq + what)) return; seenMaster.add(shape.seq + what); }
-      found.push({ page, shape, what, detail });
+      const master = !!(shape && (topOf(page, shape) || shape).from_master);
+      if (master) { if (seenMaster.has(shape.seq + what)) return; seenMaster.add(shape.seq + what); }
+      found.push({ page, shape, what, detail, master });
     };
     // every page drawn, to see which text doesn't fit and how big the pictures are
     for (const s of sheets) if (s) renderSheet(s);
@@ -12491,6 +12860,15 @@
     return true;
   }
   /** File > Info > Check: runs the check and lists what it found. */
+  /** Goes to something the check found: on the master page if it is there, and to the group it is in. */
+  function showFound(it) {
+    const there = !!it.master;
+    goTo(it.page);
+    if (there !== masterMode) setMasterMode(there);
+    if (current !== it.page) goTo(it.page);
+    const top = it.shape && topOf(it.page, it.shape);
+    if (top) select(it.page, top);
+  }
   async function showCheck() {
     const box = $('checklist');
     box.textContent = '';
@@ -12520,7 +12898,7 @@
     for (const it of list) {
       const row = mk('div', 'chk');
       row.setAttribute('role', 'listitem');
-      row.appendChild(mk('span', 'pg', 'Page ' + (it.page + 1)));
+      row.appendChild(mk('span', 'pg', it.master ? 'Master page' : 'Page ' + (it.page + 1)));
       const t = mk('span', 'what');
       t.appendChild(mk('b', '', it.what));
       t.appendChild(document.createTextNode(' ' + it.detail));
@@ -12529,8 +12907,7 @@
       go.title = 'Go to it on the page';
       go.addEventListener('click', () => {
         hideFile();
-        goTo(it.page);
-        if (it.shape && doc.pages[it.page]) select(it.page, it.shape);
+        showFound(it);
       });
       const btns = mk('span', 'chkbtns');
       if (it.fix) {
@@ -12658,7 +13035,8 @@
       pubSaveNoted = true;
       showNotes(['OpenPub saves your work as a new OpenPub (.opub) file. Your Publisher file is left as it was.'], 9000);
     }
-    send({ cmd: as ? 'saveAs' : 'save', doc: docJson() });
+    // (docJson ends the typing; it goes on where it was, 0.4.12)
+    keepTyping(() => send({ cmd: as ? 'saveAs' : 'save', doc: docToSave() }));
   }
 
   // Printing and PDF export draw every page at its real size, one per sheet of paper.
@@ -13094,7 +13472,8 @@
         if (w && await fetched(w)) im.setAttribute('href', w); else missing.add(pageOf(im));
       })());
     }
-    for (const bg of root.querySelectorAll('.op-pagebg')) {
+    for (const bg of root.querySelectorAll('.op-pagebg, .op-cellbg')) {
+      if (bg.closest('.sheet.park')) continue; // (not printed)
       const m = /url\("([^"]+)"\)/.exec(bg.style.background || '');
       if (!m || m[1].startsWith('data:')) continue;
       jobs.push((async () => {
@@ -13257,7 +13636,7 @@
     const list = nums.length > 1 ? nums.slice(0, -1).join(', ') + ' and ' + nums[nums.length - 1] : String(nums[0]);
     const which = ['the back cover', 'the inside of the back cover and the back cover', 'the last page inside, the inside of the back cover and the back cover'][blanks - 1];
     $('bookblanks').textContent = blanks
-      ? `A folded booklet needs a multiple of 4 pages, so this one has ${b.n}: ${blanks > 1 ? 'pages' : 'page'} ${list} (${which}) ${blanks > 1 ? 'are' : 'is'} left blank, shaded below. To use ${blanks > 1 ? 'them' : 'it'}, add ${s(blanks, 'page')} with Page > Add page.`
+      ? `A folded booklet needs a multiple of 4 pages, so this one has ${b.n}: ${blanks > 1 ? 'pages' : 'page'} ${list} (${which}) ${blanks > 1 ? 'are' : 'is'} left blank, shaded below. To use ${blanks > 1 ? 'them' : 'it'}, add ${s(blanks, 'page')} with Page Design > Add page.`
       : `${s(pages, 'page')} fill the sheets exactly: no blank pages are added.`;
     // the map: one card per sheet, its front and back, each half with its page
     const map = $('bookmap');
@@ -13514,13 +13893,18 @@
   // Small pages (badges, tickets, postcards) side by side on each sheet, at their real size, as
   // Publisher prints them; short lines round the edge show where to cut.
   /** How the pages go on sheets of `paper`: { paper: [w, h], cols, rows, x, y (the first one) }. */
-  function sheetsPlan(paper) {
-    const p = PAPERS[paper] || PAPERS.a4, lay = (w, h) => {
-      const cols = Math.floor((w - 2 * POSTER.edge + 0.5) / doc.width), rows = Math.floor((h - 2 * POSTER.edge + 0.5) / doc.height);
-      return { paper: [w, h], cols, rows, x: (w - cols * doc.width) / 2, y: (h - rows * doc.height) / 2 };
+  function sheetsPlan(paper, full) {
+    const p = PAPERS[paper] || PAPERS.a4, lay = (w, h, edge) => {
+      const cols = Math.floor((w - 2 * edge + 1) / doc.width), rows = Math.floor((h - 2 * edge + 1) / doc.height);
+      return { paper: [w, h], cols, rows, x: (w - cols * doc.width) / 2, y: (h - rows * doc.height) / 2, tight: !edge };
     };
-    const tall = lay(p[0], p[1]), wide = lay(p[1], p[0]);
-    return wide.cols * wide.rows > tall.cols * tall.rows ? wide : tall;
+    const best = (edge) => { const tall = lay(p[0], p[1], edge), wide = lay(p[1], p[0], edge); return wide.cols * wide.rows > tall.cols * tall.rows ? wide : tall; };
+    // (with a white edge a printer can manage; if fewer than two fit so, up to the edge of the
+    // paper: two A5 pages are an A4, 0.4.12)
+    const usual = best(POSTER.edge);
+    const whole = best(0), more = whole.cols * whole.rows;
+    // (`more`: how many there would be with the pages up to the edge, when that is more)
+    return usual.cols * usual.rows > 1 && !(full && more > usual.cols * usual.rows) ? Object.assign(usual, { more: more > usual.cols * usual.rows ? more : 0 }) : whole;
   }
   /** The pages (from 0) on each sheet. */
   function sheetsPages(b, same) {
@@ -13533,8 +13917,10 @@
   function sheetsInfo(fresh) {
     if (!doc) return;
     if (fresh) $('sheetswhat').value = doc.pages.length > 1 ? 'once' : 'same';
-    const paper = $('sheetspaper').value, b = sheetsPlan(paper), n = b.cols * b.rows, s = sheetsPages(b, $('sheetswhat').value === 'same').length;
-    $('sheetsinfo').textContent = n < 2 ? `These pages are too big to go side by side on ${paper.toUpperCase()}.` : `${b.cols} across and ${b.rows} down: ${n} to a sheet${b.paper[0] > b.paper[1] ? ', landscape' : ''}. ${s === 1 ? '1 sheet' : s + ' sheets'} of ${paper.toUpperCase()}.`;
+    const paper = $('sheetspaper').value, more = sheetsPlan(paper).more, b = sheetsPlan(paper, $('sheetsfull').checked), n = b.cols * b.rows, s = sheetsPages(b, $('sheetswhat').value === 'same').length;
+    $('sheetsinfo').textContent = n < 2 ? `These pages are too big to go side by side on ${paper.toUpperCase()}.` : `${b.cols} across and ${b.rows} down: ${n} to a sheet${b.paper[0] > b.paper[1] ? ', landscape' : ''}. ${s === 1 ? '1 sheet' : s + ' sheets'} of ${paper.toUpperCase()}.${b.tight ? ' The pages go up to the edge of the paper, where most printers leave a thin white strip.' : ''}${(b.cols > 1 && b.y < 15) || (b.rows > 1 && b.x < 15) ? ' There is no room for cutting marks: cut between the pages.' : ''}`;
+    $('sheetsfulllab').hidden = !more;
+    if (more) $('sheetsfulln').textContent = `Use the whole sheet: ${more} to a sheet`;
     $('sheetsgo').disabled = $('sheetspdf').disabled = n < 2 || busy;
   }
   function prepareSheets(b, pages) {
@@ -13568,9 +13954,15 @@
       });
       // where to cut: a short line at both ends of every edge
       const cols = Math.min(b.cols, list.length), rows = Math.ceil(list.length / b.cols), long = 12;
-      const mark = (css) => { const d = mk('div', 'cutmark'); d.style.cssText = css; side.appendChild(d); };
-      for (let i = 0; i <= cols; i++) for (const y of [b.y - long - 3, b.y + rows * H + 3]) mark(`left:${b.x + i * W - 0.25}pt;top:${y}pt;width:0.5pt;height:${long}pt`);
-      for (let i = 0; i <= rows; i++) for (const x of [b.x - long - 3, b.x + cols * W + 3]) mark(`left:${x}pt;top:${b.y + i * H - 0.25}pt;width:${long}pt;height:0.5pt`);
+      // (none where the pages fill the paper: it would be off the sheet)
+      const mark = (x, y, w, h) => {
+        if (x < 0 || y < 0 || x + w > b.paper[0] || y + h > b.paper[1]) return;
+        const d = mk('div', 'cutmark');
+        d.style.cssText = `left:${x}pt;top:${y}pt;width:${w}pt;height:${h}pt`;
+        side.appendChild(d);
+      };
+      for (let i = 0; i <= cols; i++) for (const y of [b.y - long - 3, b.y + rows * H + 3]) mark(b.x + i * W - 0.25, y, 0.5, long);
+      for (let i = 0; i <= rows; i++) for (const x of [b.x - long - 3, b.x + cols * W + 3]) mark(x, b.y + i * H - 0.25, long, 0.5);
       box.appendChild(side);
     }
     for (const w of wraps) { try { w.opFinish(); } catch (e) { failed.push(`A page may not be drawn completely: ${e && e.message ? e.message : e}`); } }
@@ -13589,7 +13981,7 @@
   }
   function doSheets(pdf) {
     if (!doc || busy) return;
-    const b = sheetsPlan($('sheetspaper').value), pages = sheetsPages(b, $('sheetswhat').value === 'same');
+    const b = sheetsPlan($('sheetspaper').value, $('sheetsfull').checked), pages = sheetsPages(b, $('sheetswhat').value === 'same');
     if (b.cols * b.rows < 2) return;
     hideFile();
     busy = true;
@@ -13604,11 +13996,11 @@
 
   const on = (id, fn) => $(id).addEventListener('click', fn);
   const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
-  const onChange = (id, fn) => $(id).addEventListener('change', (e) => fn(e.target.value, e));
+  const onChange = (id, fn) => $(id).addEventListener('change', (e) => { fn(e.target.value, e); if (e.target.type === 'text' && e.target.closest('#bar')) settled(e.target); });
   on('open', () => send({ cmd: 'open' }));
   on('save', () => save(false));
-  on('fsave', () => { hideFile(); save(false); });
-  on('saveas', () => { hideFile(); save(true); });
+  on('fsave', () => { backToPage(); save(false); });
+  on('saveas', () => { backToPage(); save(true); });
   on('pdf', () => { hideFile(); exportPdf(); });
   on('png', () => { hideFile(); exportPng(); });
   on('assocyes', () => { $('assocask').hidden = true; send({ cmd: 'assocAnswer', yes: true }); });
@@ -13630,6 +14022,7 @@
     if (open) { sheetsInfo(true); $('sheetsbox').scrollIntoView({ block: 'nearest' }); }
   });
   onChange('sheetspaper', () => sheetsInfo(false));
+  $('sheetsfull').addEventListener('change', () => sheetsInfo(false));
   onChange('sheetswhat', () => sheetsInfo(false));
   on('sheetsgo', () => doSheets(false));
   on('sheetspdf', () => doSheets(true));
@@ -13656,13 +14049,13 @@
   // (the folder is chosen in a Windows folder window; the files are made by another OpenPub in the background)
   for (const to of ['pdf', 'docx', 'opub']) on('conv' + to, () => send({ cmd: 'convertFolder', to }));
   on('filebtn', () => showFile(doc ? 'info' : 'open'));
-  on('fileback', hideFile);
+  on('fileback', backToPage);
   on('helpbtn', () => showFile('help'));
   for (const b of document.querySelectorAll('#filenav [data-pane]')) b.addEventListener('click', () => showFile(b.dataset.pane));
   on('undo', () => restore(undoStack, redoStack));
   on('redo', () => restore(redoStack, undoStack));
-  on('prev', () => doc && goTo(spreadOn() ? spreadStep(current, -1) : current - 1));
-  on('next', () => doc && goTo(spreadOn() ? spreadStep(current, 1) : current + 1));
+  on('prev', () => doc && turnTo(spreadOn() ? spreadStep(current, -1) : current - 1));
+  on('next', () => doc && turnTo(spreadOn() ? spreadStep(current, 1) : current + 1));
   on('zoomin', () => stepZoom(1));
   on('zoomout', () => stepZoom(-1));
   // Home
@@ -13904,7 +14297,7 @@
     else if (e.key === 'F7') e.preventDefault();
     else if (e.key === 'Enter' && (e.target.id === 'spto' || e.target.id === 'splist')) { e.preventDefault(); spellChange(false); }
   });
-  $('findq').addEventListener('input', () => { findLast = null; clearFindMark(); $('findmsg').textContent = ''; });
+  $('findq').addEventListener('input', () => { findDone = false; findLast = null; clearFindMark(); $('findmsg').textContent = ''; });
   $('findbar').addEventListener('keydown', (e) => {
     e.stopPropagation(); // typing here is not a command for the page
     const ctrl = e.ctrlKey || e.metaKey;
@@ -13912,7 +14305,18 @@
     else if (e.key === 'Enter' && e.target.id === 'findr') { e.preventDefault(); replaceOne(); }
     else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); findNext(); }
     else if (ctrl && (e.key === 'f' || e.key === 'h')) { e.preventDefault(); showFind(e.key === 'h'); }
+    else if (ctrl && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); save(e.shiftKey); }
+    else if (ctrl && !e.altKey && /^[zy]$/i.test(e.key) && (findDone || e.target.type !== 'text')) {
+      // (straight after replacing, Undo is for what was replaced; while typing here, for the typing)
+      e.preventDefault();
+      const redo = e.key.toLowerCase() === 'y' || e.shiftKey;
+      clearFindMark();
+      findLast = null;
+      restore(redo ? redoStack : undoStack, redo ? undoStack : redoStack);
+      $('findmsg').textContent = '';
+    }
   });
+  $('findr').addEventListener('input', () => { findDone = false; });
   on('al', () => format({ align: 'left' }));
   on('ac', () => format({ align: 'center' }));
   on('ar', () => format({ align: 'right' }));
@@ -13972,8 +14376,8 @@
   on('group', groupSel);
   on('ungroup', ungroupSel);
   on('dup', duplicate);
-  on('del', removeSelected);
-  on('selall', selectAll);
+  on('del', deleteButton);
+  on('selall', selectAllButton);
   // Insert
   on('inspage', addPage);
   on('insblank', () => { closeMenus(); addPage(); });
@@ -14064,6 +14468,7 @@
   onChange('linewidth', (v) => setLine({ width: parseFloat(v) }));
   onChange('dash', (v) => setLine({ dash: parseInt(v, 10) }));
   for (const [id, key] of [['gx', 'x'], ['gy', 'y'], ['gw', 'w'], ['gh', 'h']]) onChange(id, (v) => setGeom(key, parseLen(v)));
+  on('gkeep', () => { keepShape = !keepsShape(); syncToolbar(); });
   onChange('grot', (v) => setRotation(parseFloat(String(v).replace(',', '.'))));
   on('rotl', () => rotateBy(-90));
   on('rotr', () => rotateBy(90));
@@ -14199,7 +14604,7 @@
   window.addEventListener('wheel', () => { if (pasteChip.plain != null) hidePasteChip(); }, { passive: true, capture: true });
   $('pageno').addEventListener('change', (e) => {
     const v = parseInt(e.target.value, 10);
-    if (v >= 1) goTo(v - 1); else setCurrent(current);
+    if (v >= 1) turnTo(v - 1); else setCurrent(current);
   });
   $('pageno').addEventListener('focus', (e) => e.target.select());
   view.addEventListener('scroll', onScroll, { passive: true });
@@ -14438,8 +14843,10 @@
     if (ctrl && e.shiftKey && (e.key === '>' || e.key === '<') && doc && !fileOpen()) { e.preventDefault(); stepSize(e.key === '>' ? 1 : -1); return; }
     if (fileOpen()) {
       // the File screen is in front: only its own keys work
-      if (e.key === 'Escape' && doc) { e.preventDefault(); hideFile(); }
+      if (e.key === 'Escape' && doc) { e.preventDefault(); backToPage(); }
       if (ctrl && (key === 's' || key === 'p' || key === 'z' || key === 'y')) e.preventDefault();
+      if (ctrl && !e.altKey && doc && !busy && key === 's') { backToPage(); save(e.shiftKey); }
+      else if (ctrl && !e.altKey && doc && !busy && key === 'p') { hideFile(); printAll(); }
       return;
     }
     if (ctrl && key === 's') { e.preventDefault(); save(e.shiftKey); return; }
@@ -14449,10 +14856,25 @@
     if (ctrl && e.key === '-') { e.preventDefault(); stepZoom(-1); return; }
     if (ctrl && e.key === '0') { e.preventDefault(); setZoom('fit-width'); return; }
     if (ctrl && key === 'r') e.preventDefault(); // not "reload"
+    if (e.key === 'F10' && e.altKey && !ctrl) { e.preventDefault(); if (doc) showObjects(!objOpen()); return; }
     const t = e.target;
     if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.tagName === 'SELECT' && !((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)))) return;
     // keys typed on a ribbon button (reached with Tab) are for the ribbon, not the page
     if (!ctrl && t.closest && t.closest('#bar')) return;
+    // (Enter and Space on any other button press it: they are not for what is selected on the page)
+    if (!ctrl && (e.key === 'Enter' || e.key === ' ') && t.closest && t.closest('button, [role=button]')) return;
+    // (Delete in the list of pages: the page, as in Publisher)
+    if (!ctrl && e.key === 'Delete' && !sel && t.closest && t.closest('.thumb') && !masterMode && !busy) {
+      e.preventDefault();
+      if (e.repeat) return; // (one press, one page)
+      if (doc.pages.length < 2) { showNotes(['This is the only page: a publication has at least one.'], 5000); return; }
+      const n = t.closest('.thumb').opThumb.index;
+      if (n !== current) goTo(n);
+      deletePage();
+      showNotes([`Page ${n + 1} is deleted. Ctrl+Z puts it back.`], 6000);
+      if (thumbs[current]) thumbs[current].el.focus({ preventScroll: true });
+      return;
+    }
     if (ctrl && key === 'z') { e.preventDefault(); restore(e.shiftKey ? redoStack : undoStack, e.shiftKey ? undoStack : redoStack); return; }
     if (ctrl && key === 'y') { e.preventDefault(); restore(redoStack, undoStack); return; }
     if (ctrl && key === 'd') { e.preventDefault(); duplicate(); return; }
@@ -14496,14 +14918,13 @@
       }
     }
     if (e.key === 'Tab') tabOut = false;
-    if (e.key === 'F10' && e.altKey && !ctrl) { e.preventDefault(); if (doc) showObjects(!objOpen()); return; }
     const arrow = e.key.startsWith('Arrow');
     const adx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const ady = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-    if (e.key === 'PageDown') { e.preventDefault(); goTo(current + 1); }
-    else if (e.key === 'PageUp') { e.preventDefault(); goTo(current - 1); }
-    else if (e.key === 'Home' && ctrl) { e.preventDefault(); goTo(0); }
-    else if (e.key === 'End' && ctrl && doc) { e.preventDefault(); goTo(doc.pages.length - 1); }
+    if (e.key === 'PageDown') { e.preventDefault(); turnTo(current + 1); }
+    else if (e.key === 'PageUp') { e.preventDefault(); turnTo(current - 1); }
+    else if (e.key === 'Home' && ctrl) { e.preventDefault(); turnTo(0); }
+    else if (e.key === 'End' && ctrl && doc) { e.preventDefault(); turnTo(doc.pages.length - 1); }
     else if (e.key === 'Escape') {
       if (cancelTool()) return;
       if (cropMode) setCropMode(false);
@@ -14555,7 +14976,7 @@
     else if (sel && arrow) {
       e.preventDefault();
       const step = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
-      nudge(adx * step, ady * step);
+      nudge(adx * step, ady * step, e.repeat);
     }
   });
 
@@ -14590,6 +15011,7 @@
       if (doc) { doc.name = name; if (path) doc.path = path; delete doc.newer; }
       dirty = true; // force the title refresh below
       setDirty(false);
+      if (savedAt != null && edits !== savedAt) { setDirty(true); edits--; }
       showNotes(['Saved ' + name], 3000);
     },
     printDone: (msg) => {
@@ -14660,7 +15082,7 @@
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBorder, bordersOf, borderKey, borderEverywhere,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
-      quiet: (v) => { quiet = !!v; }, toLocal, gridHit, rowEdges,
+      quiet: (v) => { quiet = !!v; }, holdSends: (on) => { heldSends = on ? [] : null; }, sent: () => heldSends, toLocal, gridHit, rowEdges,
       clean: () => setDirty(false),
       setBorderArt, setBorderSize, docBorders,
       bookletPlan, prepareBooklet, exportBookletPdf, printRestore: () => printRestore && printRestore(), loadPictures, lastMissing: () => lastMissing,
@@ -14670,7 +15092,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, sheetsPlan, doSheets, listFile, askPictures, insertMergePicture, catalogueBlock, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, addFrame, takeOutPicture, setCaption, picIn, pickPicture, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, showFound, textBottom, pushUndo, rerender, mail, sheetsPlan, doSheets, listFile, askPictures, insertMergePicture, catalogueBlock, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, addFrame, takeOutPicture, setCaption, picIn, pickPicture, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

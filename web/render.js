@@ -4873,5 +4873,5 @@
     return span;
   }
 
-  window.OpenPub = { emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

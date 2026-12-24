@@ -45,6 +45,7 @@ const near = (a, b, tol = 0.05) => Math.abs(a - b) <= tol;
     const seq = shapes()[shapes().length - 1].seq;
     const pic = () => bySeq(seq);
     T.select(page, pic());
+    document.getElementById('gkeep').click(); // (a typed width would keep its shape, 0.4.12)
     T.setGeom('x', 100); T.setGeom('y', 100); T.setGeom('w', 200); T.setGeom('h', 200);
     await wait(300);
     check('a picture is on the page, squashed into a square', pic().image != null && near(pic().w, 200) && near(pic().h, 200));

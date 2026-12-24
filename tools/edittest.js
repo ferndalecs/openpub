@@ -670,10 +670,11 @@ await section('pictures', async () => {
   const o = { x: pic.x, y: pic.y, w: pic.w, h: pic.h };
   const flipped = !!pic.flip_h;
   T.setCropSide(0, 0.1);
-  check('numeric crop (left 10%)', pic.crop && near(pic.crop[0], 0.1, 1e-6) && near(pic.w, o.w * 0.9) && near(flipped ? pic.x : pic.x - o.w * 0.1, o.x), { crop: pic.crop, x: pic.x, w: pic.w });
+  // (the box says which side is seen, so on a flipped picture it is the file's other side: 0.4.12)
+  check('numeric crop (left 10%)', pic.crop && near(pic.crop[flipped ? 2 : 0], 0.1, 1e-6) && near(pic.w, o.w * 0.9) && near(pic.x - o.w * 0.1, o.x), { crop: pic.crop, x: pic.x, w: pic.w });
   $('crr').value = '20';
   $('crr').dispatchEvent(new Event('change'));
-  check('crop field (right 20%)', near(pic.crop[2], 0.2, 1e-6) && near(pic.w, o.w * 0.7));
+  check('crop field (right 20%)', near(pic.crop[flipped ? 0 : 2], 0.2, 1e-6) && near(pic.w, o.w * 0.7));
   T.cropTo([0, 0, 0, 0]);
   check('reset crop', !pic.crop && near(pic.w, o.w) && near(pic.x, o.x));
   T.setCropMode(true);
