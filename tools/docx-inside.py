@@ -165,6 +165,13 @@ elif what == 'solid':
     check('...in the place Word wants it', not re.search(r'</a:sp3d>(?!</(?:wps|pic):spPr>)', a))
     check('the parallel ones have no depth, as Publisher draws them', 'extrusionH="0"' in a and 'legacyOblique' not in a)
     check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') > a.count('<pic:pic') + 10 and 'extrusionH="457200"' not in b, (a.count('<pic:pic'), b.count('<pic:pic')))
+elif what == 'fill':
+    # (tools/filltest.js) a texture's and a picture's fill, and alternative text, in both kinds of document
+    for name in sys.argv[2:4]:
+        doc = body(name)
+        check(f'{name}: the picture\'s words', 'descr="Hills &amp; a &quot;sun&quot;"' in doc, re.findall(r'descr="[^"]*"', doc)[:6])
+        check('...one marked as decoration, in Word\'s way', doc.count('<adec:decorative') == 1)
+        check('...a fill cut to its shape', re.search(r'<a:srcRect l="10000" t="0" r="10000" b="0"/><a:stretch>', doc) is not None, re.findall(r'<a:srcRect[^>]*>', doc))
 elif what == 'letters':
     # (tools/lettertest.js) letter shapes and small text above words are Word's own, in both
     for name, x in [('edit', body(files[0])), ('same', body(files[1]))]:

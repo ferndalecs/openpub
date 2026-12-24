@@ -18,6 +18,8 @@ const NS_WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordproces
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const NS_PIC: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const NS_WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+/// Word's "Mark as decorative" (in an object's `docPr`).
+const DECORATIVE: &str = "<a:extLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:ext uri=\"{C183D7F6-B498-43B3-948B-1728B52AA6E4}\"><adec:decorative xmlns:adec=\"http://schemas.microsoft.com/office/drawing/2017/decorative\" val=\"1\"/></a:ext></a:extLst>";
 /// Word 2010 run properties (text fill, outline and shadow: used for WordArt).
 const NS_W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 const NS_MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -204,6 +206,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
         no_hyphen: false,
         link: None,
         descr: None,
+        decorative: false,
     };
     let body = ex.body();
 
@@ -880,6 +883,8 @@ struct Exporter<'a> {
     link: Option<usize>,
     /// A description for the next object written (what a picture shows, for a screen reader).
     descr: Option<String>,
+    /// The next object written is only decoration (`Shape::alt`).
+    decorative: bool,
 }
 
 /// One numbered list: its number format and how its numbers look.
@@ -1057,6 +1062,7 @@ impl<'a> Exporter<'a> {
             let mut drawings = Vec::new();
             for s in &page.shapes {
                 self.shape(s, page.number, &mut drawings);
+                (self.descr, self.decorative) = (None, false);
             }
             if drawings.is_empty() {
                 drawings.push(String::new());
@@ -1103,6 +1109,11 @@ impl<'a> Exporter<'a> {
             self.links.push(u.to_string());
             self.links.len() - 1
         });
+        // what it shows, in words (a group's: with the first object of it that has none)
+        if let Some(alt) = &s.alt {
+            self.descr = Some(alt.clone()).filter(|a| !a.is_empty());
+            self.decorative = alt.is_empty();
+        }
         // A shape Word can't draw alike (WordArt turned in space, a pattern fill), in the export
         // that looks the same: the picture the page made of it, where the page has it - and
         // its text, placed line by line, over it.
@@ -1110,7 +1121,7 @@ impl<'a> Exporter<'a> {
             let f = Frame { x: ap.x, y: ap.y, w: ap.w, h: ap.h, rotation: 0.0, flip_h: false, flip_v: false };
             let stand_in = Shape { kind: "picture".into(), shape_type: 75, x: ap.x, y: ap.y, w: ap.w, h: ap.h, image: Some(ap.image), ..Default::default() };
             let g = self.pic(&stand_in, &f);
-            self.descr = Some(ap.words.chars().filter(|c| !c.is_control()).take(500).collect::<String>()).filter(|w| !w.trim().is_empty());
+            if s.alt.is_none() { self.descr = Some(ap.words.chars().filter(|c| !c.is_control()).take(500).collect::<String>()).filter(|w| !w.trim().is_empty()); }
             out.push(self.anchor(&f, &format!("{} {}", if s.wordart.is_some() { "WordArt" } else { "Shape" }, s.seq), NS_PIC, &g));
             if let Some(ex) = s.text.as_ref().and_then(|t| t.exact.as_ref()) {
                 self.exact_text(s, ex, page, out);
@@ -1246,7 +1257,12 @@ impl<'a> Exporter<'a> {
                 // (a texture is repeated at its own size)
                 let how = if f.tile.is_some() { "<a:tile tx=\"0\" ty=\"0\" sx=\"100000\" sy=\"100000\" flip=\"none\" algn=\"tl\"/>" } else { "<a:stretch><a:fillRect/></a:stretch>" };
                 let faint = if f.opacity < 1.0 { format!("<a:alphaModFix amt=\"{}\"/>", (f.opacity.max(0.0) * 100_000.0).round() as i64) } else { String::new() };
-                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\">{faint}</a:blip>{how}</a:blipFill>");
+                // (a picture cut to the shape, in 1000ths of a percent)
+                let cut = match f.crop.filter(|c| f.tile.is_none() && c.iter().all(|v| (0.0..0.99).contains(v))) {
+                    Some([l, t, r, b]) => { let q = |v: f64| (v * 100_000.0).round() as i64; format!("<a:srcRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/>", q(l), q(t), q(r), q(b)) }
+                    None => String::new(),
+                };
+                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\">{faint}</a:blip>{cut}{how}</a:blipFill>");
             }
         }
         let col = |c: &str| {
@@ -1936,7 +1952,7 @@ impl<'a> Exporter<'a> {
         self.z += 1;
         let (x, y) = (f.x, f.y);
         format!(
-            "<w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{}\" name=\"{}\"{}>{}</wp:docPr><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri=\"{}\">{}</a:graphicData></a:graphic></wp:anchor></w:drawing>",
+            "<w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{}\" name=\"{}\"{}>{}{}</wp:docPr><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri=\"{}\">{}</a:graphicData></a:graphic></wp:anchor></w:drawing>",
             z * 1024,
             emu(x),
             emu(y),
@@ -1946,6 +1962,7 @@ impl<'a> Exporter<'a> {
             esc(name),
             self.descr.take().map(|d| format!(" descr=\"{}\"", esc(&d))).unwrap_or_default(),
             self.link.map(|i| format!("<a:hlinkClick xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdLink{i}\"/>")).unwrap_or_default(),
+            if std::mem::take(&mut self.decorative) { DECORATIVE } else { "" },
             uri,
             graphic
         )
@@ -2172,11 +2189,13 @@ impl<'a> Exporter<'a> {
                     let id = self.id();
                     let _ = write!(
                         runs,
-                        "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:docPr id=\"{}\" name=\"Picture {}\"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri=\"{}\">{}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+                        "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:docPr id=\"{}\" name=\"Picture {}\"{}>{}</wp:docPr><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri=\"{}\">{}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
                         emu(f.w),
                         emu(f.h),
                         id,
                         o.seq,
+                        o.alt.as_deref().filter(|a| !a.is_empty()).map(|a| format!(" descr=\"{}\"", esc(a))).unwrap_or_default(),
+                        if o.alt.as_deref() == Some("") { DECORATIVE } else { "" },
                         NS_PIC,
                         g
                     );

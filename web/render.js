@@ -2284,6 +2284,8 @@
   }
   const nested = (f) => f.radial && Array.isArray(f.rect) && f.rect.length === 4 && blendStops(f).length > 1;
 
+  /** What is cut off the picture a shape is filled with (model.rs `Fill::crop`), or null. */
+  const fillCut = (f) => (Array.isArray(f.crop) && f.crop.length === 4 && f.crop.every((v) => v >= 0 && v < 0.99) && f.crop[0] + f.crop[2] < 0.99 && f.crop[1] + f.crop[3] < 0.99 ? f.crop : null);
   /** A fill that isn't one plain colour as a CSS background (the page's, a table cell's), or null.
    * `url(i)`: the address of picture i. */
   function fillCss(f, url) {
@@ -2292,6 +2294,11 @@
     if (!f) return null;
     if (Number.isInteger(f.image)) {
       const u = url(f.image), t = Array.isArray(f.tile) && f.tile.length === 2 && f.tile.every((v) => v >= 1 && v < 5000) ? f.tile : null;
+      const c = t ? null : fillCut(f);
+      if (u && c) { // (CSS places a picture bigger than its box by how much is off each side)
+        const at = (a, b) => (a + b > 0 ? (a / (a + b)) * 100 : 50);
+        return `url("${u}") ${at(c[0], c[2])}% ${at(c[1], c[3])}% / ${100 / (1 - c[0] - c[2])}% ${100 / (1 - c[1] - c[3])}% no-repeat`;
+      }
       return !u ? null : t ? `url("${u}") 0 0 / ${pt(t[0])} ${pt(t[1])} repeat` : `url("${u}") center / 100% 100% no-repeat`;
     }
     if (!hex(f.color)) return null;
@@ -2331,6 +2338,11 @@
       const p = t ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: t[0], height: t[1] })
         : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
       const im = svgEl('image', { width: t ? t[0] : 1, height: t ? t[1] : 1, preserveAspectRatio: 'none' });
+      const cut = t || lettering ? null : fillCut(f);
+      if (cut) {
+        const w = 1 / (1 - cut[0] - cut[2]), h = 1 / (1 - cut[1] - cut[3]);
+        for (const [k, v] of [['x', -cut[0] * w], ['y', -cut[1] * h], ['width', w], ['height', h]]) im.setAttribute(k, v);
+      }
       im.setAttribute('href', IMAGE_URL(f.image));
       p.appendChild(im);
       const defs = svgEl('defs', {});
@@ -2691,6 +2703,7 @@
       const pic = el('div', 'op-pic');
       const img = el('img');
       img.src = ctx.imageUrl(shape.image);
+      img.alt = shape.alt || '';
       img.draggable = false;
       // a see-through picture sent to a PDF as a JPEG: its see-through parts come from a mask
       const mask = ctx.imageMask && ctx.imageMask(shape.image);

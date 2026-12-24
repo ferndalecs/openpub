@@ -57,7 +57,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     tab();
     document.execCommand('insertText', false, 'Science');
     tab();
-    document.execCommand('insertText', false, 'Ferndale');
+    document.execCommand('insertText', false, 'Hillside');
     await wait(150);
     $('mfooter').click();
     await wait(400);
@@ -69,7 +69,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     await wait(200);
     $('mastershut').click();
     await wait(500);
-    check('the header typed is on every page', all((i) => role(i, 'header').length === 1 && words(role(i, 'header')[0]) === 'Year 8\tScience\tFerndale' && role(i, 'header')[0].from_master), pages().map((p, i) => words(role(i, 'header')[0])));
+    check('the header typed is on every page', all((i) => role(i, 'header').length === 1 && words(role(i, 'header')[0]) === 'Year 8\tScience\tHillside' && role(i, 'header')[0].from_master), pages().map((p, i) => words(role(i, 'header')[0])));
     check('...and the footer, with the page number put where the cursor was', all((i) => words(role(i, 'footer')[0]) === 'Page #'), pages().map((p, i) => words(role(i, 'footer')[0])));
     // where the words are across the page
     const at = (i, r, w) => {
@@ -77,7 +77,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       const a = sp.getBoundingClientRect(), p = el.closest('.op-page').getBoundingClientRect(), k = p.width / W;
       return [(a.left - p.left) / k, (a.right - p.left) / k];
     };
-    const mid = at(0, 'header', 'Science'), right = at(0, 'header', 'Ferndale');
+    const mid = at(0, 'header', 'Science'), right = at(0, 'header', 'Hillside');
     check('Tab put the words in the middle and on the right', near((mid[0] + mid[1]) / 2, W / 2, 1) && near(right[1], W - 36 - 2.88 - 1, 1), [mid, right]);
 
     // ---- Page number, by place
@@ -91,31 +91,31 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     await wait(400);
     check('Bottom right moves the number there, and leaves the words', all((i) => words(role(i, 'footer')[0]) === 'Page\t\t#') && !T.state().masterMode, words(role(0, 'footer')[0]));
     await pick('[data-pn=tr]');
-    check('Top right puts it after what is on the right of the header', all((i) => words(role(i, 'header')[0]) === 'Year 8\tScience\tFerndale #' && words(role(i, 'footer')[0]) === 'Page'), [words(role(0, 'header')[0]), words(role(0, 'footer')[0])]);
+    check('Top right puts it after what is on the right of the header', all((i) => words(role(i, 'header')[0]) === 'Year 8\tScience\tHillside #' && words(role(i, 'footer')[0]) === 'Page'), [words(role(0, 'header')[0]), words(role(0, 'footer')[0])]);
     const shown = [];
     for (let i = 0; i < N; i++) { T.goTo(i); await wait(250); shown.push(seen(T.shapeEl(i, role(i, 'header')[0]))); }
-    check('each page shows its own number', shown.every((t, i) => t.endsWith('Ferndale ' + (i + 1))), shown);
+    check('each page shows its own number', shown.every((t, i) => t.endsWith('Hillside ' + (i + 1))), shown);
     T.goTo(0);
     await wait(250);
 
     // ---- not on the first page
     await pick('#pnfirst');
-    check('"Show page number on first page" unticked: gone from the first page only', T.doc().hide_first_number === true && seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Ferndale') && seen(T.shapeEl(1, role(1, 'header')[0])).endsWith('Ferndale 2'), [seen(T.shapeEl(0, role(0, 'header')[0])), seen(T.shapeEl(1, role(1, 'header')[0]))]);
+    check('"Show page number on first page" unticked: gone from the first page only', T.doc().hide_first_number === true && seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Hillside') && seen(T.shapeEl(1, role(1, 'header')[0])).endsWith('Hillside 2'), [seen(T.shapeEl(0, role(0, 'header')[0])), seen(T.shapeEl(1, role(1, 'header')[0]))]);
     $('addheader').click();
     await wait(300);
-    check('...it still shows while the header is edited, and typing keeps it', seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Ferndale 1'), seen(T.shapeEl(0, role(0, 'header')[0])));
+    check('...it still shows while the header is edited, and typing keeps it', seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Hillside 1'), seen(T.shapeEl(0, role(0, 'header')[0])));
     document.execCommand('insertText', false, '!');
     $('mastershut').click();
     await wait(400);
-    check('...', all((i) => words(role(i, 'header')[0]) === 'Year 8\tScience\tFerndale #!') && seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Ferndale !'), words(role(0, 'header')[0]));
+    check('...', all((i) => words(role(i, 'header')[0]) === 'Year 8\tScience\tHillside #!') && seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Hillside !'), words(role(0, 'header')[0]));
     T.undo();
     T.undo();
     await wait(400);
-    check('undo ticks it again', !T.doc().hide_first_number && seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Ferndale 1'), seen(T.shapeEl(0, role(0, 'header')[0])));
+    check('undo ticks it again', !T.doc().hide_first_number && seen(T.shapeEl(0, role(0, 'header')[0])).endsWith('Hillside 1'), seen(T.shapeEl(0, role(0, 'header')[0])));
 
     // ---- taken off; from nothing; a page added later
     await pick('#pnoff');
-    check('Remove page numbers leaves the words', T.pageNumberPlace() === null && all((i) => words(role(i, 'header')[0]) === 'Year 8\tScience\tFerndale'));
+    check('Remove page numbers leaves the words', T.pageNumberPlace() === null && all((i) => words(role(i, 'header')[0]) === 'Year 8\tScience\tHillside'));
     for (const r of ['addheader', 'addfooter']) { $(r).click(); await wait(250); document.execCommand('selectAll'); document.execCommand('delete'); $('mastershut').click(); await wait(300); }
     check('a header or footer with its words deleted goes', all((i) => !role(i, 'header').length && !role(i, 'footer').length));
     const u = T.state().undo;
@@ -133,10 +133,10 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     await wait(300);
     check('undo takes the numbers off', all((i) => !role(i, 'footer').length));
     // a header 0.3.68 made: centred, the number after a dash
-    pages().forEach((p, i) => { p.shapes.unshift({ kind: 'text', shape_type: 202, seq: 999001, from_master: true, role: 'footer', x: 36, y: H - 30, w: W - 72, h: 18, text: { margins: [2.88, 2.88, 2.88, 2.88], valign: 'bottom', columns: 1, column_gap: 0, story: 0, paras: [{ align: 'center', left: 0, right: 0, first: 0, before: 0, after: 0, spacing: 1, runs: [{ text: 'Ferndale  \u2013  ', font: 'Arial', size: 10, color: '#000000' }, { text: '#', field: 'page', font: 'Arial', size: 10, color: '#000000' }] }] } }); });
+    pages().forEach((p, i) => { p.shapes.unshift({ kind: 'text', shape_type: 202, seq: 999001, from_master: true, role: 'footer', x: 36, y: H - 30, w: W - 72, h: 18, text: { margins: [2.88, 2.88, 2.88, 2.88], valign: 'bottom', columns: 1, column_gap: 0, story: 0, paras: [{ align: 'center', left: 0, right: 0, first: 0, before: 0, after: 0, spacing: 1, runs: [{ text: 'Hillside  \u2013  ', font: 'Arial', size: 10, color: '#000000' }, { text: '#', field: 'page', font: 'Arial', size: 10, color: '#000000' }] }] } }); });
     T.goTo(0);
     T.setPageNumber('br');
-    check('a footer made by an older OpenPub keeps its words in the middle', words(role(0, 'footer')[0]) === '\tFerndale\t#' && role(0, 'footer')[0].text.paras[0].align === 'left', words(role(0, 'footer')[0]));
+    check('a footer made by an older OpenPub keeps its words in the middle', words(role(0, 'footer')[0]) === '\tHillside\t#' && role(0, 'footer')[0].text.paras[0].align === 'left', words(role(0, 'footer')[0]));
   } catch (e) {
     failN++;
     log('FAIL threw ' + e + ' ' + String(e.stack || '').split('\n').slice(0, 4).join(' | '));

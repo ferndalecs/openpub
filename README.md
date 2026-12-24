@@ -263,6 +263,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     *Make copies* > *Repeat the block for each row* is Publisher's catalogue merge. The finished
     copies hold only the pictures they use (`app/src/merge.rs`). *File* > *Print* > *Print several to
     a sheet* lays small pages side by side with cut marks. Suites `mergetest` and `mergepubtest`.
+  * **Textures, table styles and alternative text** (0.4.5): *Texture* fills a shape or table cells with
+    one of twelve textures (made by `web/looks.js`, not Publisher's pictures) or with a picture from
+    a file, cut to the shape and not squashed. *Table* > *Styles* has twelve looks in the
+    publication's scheme colours or eight others. *Picture* > *Swap* puts two pictures in each other's
+    places. *Alt text* describes a picture for somebody who can't see it: read from Publisher files
+    (complex property 0x381), kept in Word (`descr`, and Word's own mark for "only decoration"), and
+    *Check the publication* counts the pictures without it. The boxes, lists, ticks and buttons of a
+    Publisher web form are drawn as ordinary shapes (`tools/makeprobe37.vbs`); Publisher shows them on
+    the screen but leaves them out of its own PDFs. Format 19, for a picture cut to the shape it
+    fills. Suites `filltest` and `formtest`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

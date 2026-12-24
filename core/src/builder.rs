@@ -262,6 +262,102 @@ struct ContentsInfo {
     merge_columns: Vec<String>,
     merge_pictures: HashMap<u32, u32>,
     merge_areas: HashSet<u32>,
+    /// web form boxes (0.4.5): what each is and says
+    forms: HashMap<u32, FormBox>,
+}
+
+/// A box of a web form (page record type 0x21; tools/makeprobe37.vbs). `kind`: 0 one line to type
+/// in, 1 several lines, 2 option button, 3 tick box, 4 list, 5 button.
+#[derive(Default)]
+struct FormBox {
+    kind: u32,
+    words: String,
+    /// ticked, or the option chosen
+    on: bool,
+    /// a list's lines, and whether each is chosen
+    items: Vec<(String, bool)>,
+}
+
+fn form_box(bs: &[Block]) -> FormBox {
+    let mut f = FormBox { kind: int(bs, 0x51).unwrap_or(0), ..Default::default() };
+    let sub: &[Block] = match find(bs, 0x52).map(|b| &b.val) {
+        Some(BVal::List(l)) => l,
+        _ => &[],
+    };
+    let words = |l: &[Block], id: u8| match find(l, id).map(|b| &b.val) {
+        Some(BVal::Str(s)) => s.chars().take(4000).collect::<String>(),
+        _ => String::new(),
+    };
+    f.words = words(sub, if f.kind == 5 { 0x07 } else { 0x05 });
+    f.on = has(sub, 0x04);
+    for e in list(sub, 0x0d).unwrap_or(&[]).iter().take(500) {
+        if let BVal::List(l) = &e.val {
+            f.items.push((words(l, 0x00), has(l, 0x02)));
+        }
+    }
+    f
+}
+
+/// Draws a web form box with ordinary shapes, so that the form can be seen, printed and filled in by
+/// hand. (Publisher shows them on the screen only; its PDFs and printouts leave them out.)
+fn draw_form(sh: &mut Shape, f: &FormBox) {
+    const GREY: &str = "#767676";
+    let size = (sh.h * 0.62).clamp(6.0, 9.0);
+    let para = |text: &str, bold: bool, align: &str| Para {
+        align: align.into(),
+        spacing: 1.0,
+        runs: vec![Run { text: text.into(), font: "Arial".into(), size, bold, color: "#000000".into(), scale: 1.0, ..Default::default() }],
+        ..Default::default()
+    };
+    sh.kind = "shape".into();
+    sh.shape_type = 1;
+    sh.fill = Some(Fill::default());
+    sh.line = Some(Line { color: GREY.into(), width: 0.75, ..Default::default() });
+    let body = |paras: Vec<Para>, valign: &str| Some(TextBody { margins: [3.0, 1.0, 3.0, 1.0], valign: valign.into(), columns: 1, paras, no_hyphen: true, ..Default::default() });
+    match f.kind {
+        // (the space Publisher gives a tick box or option button is wider than its drawing)
+        2 | 3 => {
+            let d = sh.w.min(sh.h).max(6.0);
+            sh.y += (sh.h - d) / 2.0;
+            sh.w = d;
+            sh.h = d;
+            if f.kind == 2 {
+                sh.shape_type = 3;
+                if f.on {
+                    // (a dot in the middle)
+                    sh.fill = Some(Fill { color: "#ffffff".into(), color2: Some("#000000".into()), radial: true, rect: Some([0.5; 4]), stops: vec![("#ffffff".into(), 0.0), ("#ffffff".into(), 0.45), ("#000000".into(), 0.55), ("#000000".into(), 1.0)], ..Default::default() });
+                }
+            } else if f.on {
+                let mut p = para("\u{2713}", true, "center");
+                p.runs[0].font = "Segoe UI Symbol".into();
+                p.runs[0].size = (d * 0.8).clamp(4.0, 72.0);
+                sh.text = body(vec![p], "middle");
+                if let Some(t) = &mut sh.text {
+                    t.margins = [0.0; 4];
+                }
+            }
+        }
+        4 => {
+            let room = ((sh.h - 2.0) / (size * 1.15)).floor().max(1.0) as usize;
+            let paras: Vec<Para> = f.items.iter().take(room).map(|(t, on)| {
+                let mut p = para(t, false, "left");
+                if *on {
+                    p.runs[0].highlight = Some("#cfe2f7".into());
+                }
+                p
+            }).collect();
+            sh.text = if paras.is_empty() { None } else { body(paras, "top") };
+        }
+        5 => {
+            sh.fill = Some(Fill { color: "#e6e6e6".into(), ..Default::default() });
+            sh.shape_type = 2;
+            sh.text = body(vec![para(&f.words, false, "center")], "middle");
+        }
+        k if !f.words.is_empty() => {
+            sh.text = body(f.words.split(['\r', '\n']).filter(|l| !l.is_empty()).map(|l| para(l, false, "left")).collect(), if k == 1 { "top" } else { "middle" });
+        }
+        _ => {}
+    }
 }
 
 fn ints(bs: &[Block]) -> Vec<u32> {
@@ -443,6 +539,9 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                 if let Some(v) = int(&bs, 0x4a).filter(|v| *v > 0) {
                     info.merge_pictures.insert(*seq, v);
                 }
+            }
+            if *t == 0x21 {
+                info.forms.insert(*seq, form_box(&bs));
             }
             if *t == 0x30 && int(&bs, 0xb4) == Some(1) {
                 info.merge_areas.insert(*seq);
@@ -1679,6 +1778,12 @@ impl<'a> Conv<'a> {
             "shape"
         }
         .into();
+        // a box of a web form
+        if let Some(f) = self.info.forms.get(&seq).filter(|_| s.shape_type == 201) {
+            draw_form(&mut sh, f);
+        }
+        // what it shows, in words
+        sh.alt = s.complex.get(&0x381).map(|b| utf16(b).chars().map(|c| if c.is_control() { ' ' } else { c }).take(2000).collect::<String>().trim().to_string()).filter(|w| !w.is_empty());
         // an empty picture frame: Publisher offers to put a picture in it, and so does OpenPub
         sh.placeholder = sh.kind == "shape" && sh.wordart.is_none() && s.props.get(&0x104).is_some_and(|pib| self.empty_frame(*pib));
         if sh.placeholder {

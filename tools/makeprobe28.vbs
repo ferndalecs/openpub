@@ -32,10 +32,10 @@ End Sub
 For k = 7 To 16
   i = k - 7
   x = 50 + (i Mod 3) * 170 : y = 50 + (i \ 3) * 180
-  Art 1, k, "Ferndale School", x, y, 150, 150
+  Art 1, k, "Hillside School", x, y, 150, 150
   Art 2, k, "One line" & vbLf & "Second line" & vbLf & "Three", x, y, 150, 150
   x = 50 + (i Mod 2) * 260 : y = 50 + (i \ 2) * 135
-  Art 3, k, "Ferndale School", x, y, 230, 100
+  Art 3, k, "Hillside School", x, y, 230, 100
 Next
 ' page 4: soft edges, page 5: reflections, on a picture, a shape and a round shape
 For i = 1 To 6

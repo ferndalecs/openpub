@@ -130,8 +130,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 19) a picture cut to the shape it fills: `crop` in a `fill`
+    fn cut_fill(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(cut_fill),
+            serde_json::Value::Object(o) => o.get("fill").and_then(|f| f.get("crop")).is_some_and(|c| c.is_array()) || o.values().any(cut_fill),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if lettering(doc) {
+    let needed = if cut_fill(doc) {
+        19
+    } else if lettering(doc) {
         18
     } else if lit(doc) {
         17
@@ -401,6 +411,29 @@ mod tests {
         }
         assert!(seen >= 4, "the fixtures are missing from {}", dir.display());
         assert!(wrong.is_empty(), "read differently from their stored copies: {wrong:?}");
+    }
+
+    #[test]
+    fn descriptions_and_cut_fills_are_kept() {
+        use openpub_core::model::Fill;
+        let path = std::env::temp_dir().join(format!("opub-alt-{}.opub", std::process::id()));
+        let mut doc = doc_with_wordart(136);
+        let one = doc.pages[0].shapes[0].clone();
+        doc.pages[0].shapes.push(one);
+        doc.pages[0].shapes[0].alt = Some("Hills, \u{175} & \"sun\"".into());
+        doc.pages[0].shapes[1].alt = Some(String::new()); // only decoration: not the same as no words
+        write(&doc, &path).unwrap();
+        let back = read(&path).unwrap();
+        assert_eq!((back.format, back.newer), (1, None), "older versions draw the same page");
+        assert_eq!(back.pages[0].shapes[0].alt.as_deref(), Some("Hills, \u{175} & \"sun\""));
+        assert_eq!(back.pages[0].shapes[1].alt.as_deref(), Some(""));
+        // a picture cut to the shape it fills: older versions would squash it
+        doc.pages[0].shapes[0].fill = Some(Fill { color: "#808080".into(), crop: Some([0.1, 0.0, 0.1, 0.0]), ..Default::default() });
+        write(&doc, &path).unwrap();
+        let back = read(&path).unwrap();
+        assert_eq!(back.format, 19);
+        assert_eq!(back.pages[0].shapes[0].fill.as_ref().unwrap().crop, Some([0.1, 0.0, 0.1, 0.0]));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

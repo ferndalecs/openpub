@@ -601,8 +601,8 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 .askcheck { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
 #tplsave .askfield { display: inline-flex; margin-right: 10px; }
 #tplsave input { width: 260px; }
-#ask, #linkask, #guideask, #tabask, #qrask, #calask, #partask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
-#ask[hidden], #linkask[hidden], #guideask[hidden], #tabask[hidden], #qrask[hidden], #calask[hidden], #partask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
+#ask, #linkask, #guideask, #altask, #tabask, #qrask, #calask, #partask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+#ask[hidden], #altask[hidden], #linkask[hidden], #guideask[hidden], #tabask[hidden], #qrask[hidden], #calask[hidden], #partask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
 .askcheck { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
 .askcheck[hidden] { display: none; }
 #partsay:empty { display: none; }
@@ -737,7 +737,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #guideask, #tabask, #qrask, #calask, #partask, #listask, #flowask, #findbar, #spellpane, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #guideask, #altask, #tabask, #qrask, #calask, #partask, #listask, #flowask, #findbar, #spellpane, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after, .op-frame { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }
@@ -810,3 +810,20 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
 .tabrow button:hover, .tabadd button:hover { border-color: var(--accent); background: var(--accent-soft); }
 .tabadd { display: flex; gap: 8px; margin: 10px 0 8px; }
 #tabsay { min-height: 18px; margin: 0 0 8px; }
+
+/* textures, table styles and alternative text (0.4.5) */
+#texpop .partcells { grid-template-columns: repeat(4, 1fr); }
+#texpop .partpic { width: 84px; height: 46px; border: 1px solid rgba(0,0,0,.25); border-radius: 3px; }
+#bar #texpop button.part, #bar #tspop button.part { padding: 3px 2px 2px; gap: 2px; }
+#bar #texpop button#texfile { width: 100%; height: 30px; margin: 8px 0 0; justify-content: center; border: 1px solid var(--bar-line); }
+#tspop .partcells { grid-template-columns: repeat(4, 1fr); }
+#tspop .partpic { width: 88px; height: 62px; }
+#tspop .partpic svg { width: 100%; height: 100%; }
+#alttext { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid #8a8578; border-radius: 5px; background: #fff; color: var(--ink); resize: vertical; }
+#alttext:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#alttext:disabled { opacity: .5; }
+#altpic { display: flex; justify-content: center; margin: 0 0 10px; overflow: hidden; }
+#altpic:empty { display: none; }
+.altonly { display: flex; align-items: center; gap: 8px; margin: 10px 0 18px; font-size: 13.5px; }
+.chknote { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--bar-line); border-radius: 6px; }
+.chknote span { flex: 1; }

@@ -1543,6 +1543,7 @@
   function describeShape(s) {
     const words = s.wordart ? s.wordart.text : s.text && s.text.paras ? s.text.paras.map((p) => p.runs.map((r) => r.text || '').join('')).join(' ') : '';
     const w = words.replace(/\s+/g, ' ').trim();
+    if (s.alt && !w) return kindName(s) + ': ' + s.alt;
     return kindName(s) + (w ? ': ' + (w.length > 60 ? w.slice(0, 57) + '…' : w) : '');
   }
 
@@ -5435,6 +5436,232 @@
     if (cut.some((v) => v > 0.0005)) s.crop = cut.map((v) => Math.round(v * 10000) / 10000); else delete s.crop;
   }
 
+  // ---- swapping two pictures (0.4.5; Publisher's Swap) -------------------------------------------
+  /** The two picture frames selected, if that is what is selected (one may be empty). */
+  function swapPair() {
+    if (!sel || sel.shapes.length !== 2) return null;
+    const l = sel.shapes.map(picIn);
+    return l[0] && l[1] && !l.some((s) => s.merge_picture) && l.some((s) => s.image != null) ? l : null;
+  }
+  /** Each picture goes into the other's frame, cut to fill it. The frames, with their lines and
+   * effects, stay; what belongs to the picture (its colours, its words) goes with it. */
+  function swapPictures() {
+    const l = swapPair();
+    if (!l) return false;
+    const shape = l.map((s) => {
+      const el = s.image != null && shapeEl(sel.page, s), img = el && el.querySelector('.op-pic img'), info = (doc.images || [])[s.image] || {};
+      if (!img || !img.naturalWidth) return 0;
+      return (info.orientation || 1) >= 5 ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight];
+    });
+    const OWN = ['image', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency', 'alt'];
+    commitEdit();
+    pushUndo(sel.page);
+    const had = l.map((s) => Object.fromEntries(OWN.filter((k) => s[k] !== undefined).map((k) => [k, s[k]])));
+    l.forEach((s, i) => {
+      const from = had[1 - i], [w, h] = shape[1 - i] || [0, 0];
+      for (const k of OWN) delete s[k];
+      if (from.image == null) { emptyFrame(s); return; }
+      putInFrame(s, from.image, w, h);
+      Object.assign(s, from);
+    });
+    cropMode = false;
+    rerender(sel.page);
+    showSel();
+    updateButtons();
+    syncToolbar();
+    return true;
+  }
+
+  // ---- alternative text (0.4.5) ------------------------------------------------------------------
+  // What an object shows, in words: `alt` of the shape ('' : decoration only). Kept in Word files,
+  // and read from Publisher's.
+  let altFor = null; // { page, shape }
+  const altAskOpen = () => !$('altask').hidden;
+  // (Publisher and Word put a picture's web address there when it was copied from a page: no help)
+  const described = (s) => s.alt === '' || (!!s.alt && !/^(https?:|file:|data:|cid:)\S*$/i.test(s.alt.trim()));
+  /** The pictures with nothing said about them, in reading order: [{ page, shape }]. */
+  function undescribed() {
+    const out = [];
+    doc.pages.forEach((p, page) => { for (const s of leaves(p.shapes)) if (s.kind === 'picture' && s.image != null && !s.hidden && !s.from_master && !described(s)) out.push({ page, shape: s }); });
+    return out;
+  }
+  function altCommand() {
+    const s = single();
+    if (!s || busy) return;
+    commitEdit();
+    altOpen({ page: sel.page, shape: picIn(s) || s });
+  }
+  /** Goes to a picture and asks for its words. */
+  function describeAt(at) {
+    if (masterMode) setMasterMode(false);
+    goTo(at.page);
+    const top = doc.pages[at.page].shapes.find((t) => leaves([t]).includes(at.shape));
+    if (top) select(at.page, top);
+    altOpen(at);
+  }
+  function altOpen(at) {
+    altFor = at;
+    const s = at.shape, pic = $('altpic');
+    pic.textContent = '';
+    if (s.image != null) pic.appendChild(smallPicture(s, 260, 110));
+    $('altq').textContent = s.image != null ? 'Alternative text for the picture' : 'Alternative text';
+    $('alttext').value = s.alt || '';
+    $('altdeco').checked = s.alt === '';
+    $('alttext').disabled = s.alt === '';
+    $('altnext').hidden = !undescribed().some((x) => x.shape !== s);
+    $('altask').hidden = false;
+    (s.alt === '' ? $('altdeco') : $('alttext')).focus();
+    $('alttext').select();
+  }
+  /** A small drawing of a picture as it stands on the page, upright and without its frame. */
+  function smallPicture(p, most, tall) {
+    const z = Math.min((most * 0.75) / Math.max(1, p.w), (tall * 0.75) / Math.max(1, p.h)), w = Math.max(12, p.w * z), h = Math.max(8, p.h * z), s = clone(p);
+    for (const k of ['line', 'shadow', 'border_art', 'rotation', 'hidden', 'link', 'soft_edge', 'reflection', 'extrude', 'glow', 'bevel', 'text']) delete s[k];
+    Object.assign(s, { x: 0, y: 0, w, h, seq: 1 });
+    const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
+    for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
+    return wrap;
+  }
+  function answerAlt(what) {
+    const at = altFor;
+    if (!at) return;
+    $('altask').hidden = true;
+    altFor = null;
+    if (what !== 'cancel' && doc.pages[at.page] && leaves(doc.pages[at.page].shapes).includes(at.shape)) {
+      const words = $('alttext').value.replace(/\s+/g, ' ').trim(), now = $('altdeco').checked ? '' : words || undefined;
+      if (now !== at.shape.alt) {
+        pushUndo(at.page);
+        if (now === undefined) delete at.shape.alt; else at.shape.alt = now;
+        rerender(at.page);
+        updateButtons();
+      }
+      // (on from here, and round to the start again)
+      if (what === 'next') {
+        const all = undescribed().filter((x) => x.shape !== at.shape), order = (x) => x.page * 1e5 + leaves(doc.pages[x.page].shapes).indexOf(x.shape), next = all.find((x) => order(x) > order(at)) || all[0];
+        if (next) { describeAt(next); return; }
+      }
+    }
+    $('altpic').textContent = '';
+    view.focus();
+  }
+  function altKey(e) {
+    if (e.key === ' ' || (e.key === 'Enter' && e.shiftKey)) return;
+    const stops = [...$('altask').querySelectorAll('textarea, input, button')].filter((b) => b.offsetParent && !b.disabled);
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      stops[(stops.indexOf(document.activeElement) + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    } else askBoxKey('altask', answerAlt, e);
+  }
+
+  // ---- filling with a texture or a picture (0.4.5; looks.js) ----------------------------------------
+  const textureImages = new Map(); // texture -> picture number (for this publication)
+  /** Fills the Texture menu: for the selected shapes, or for the selected cells of a table. */
+  function fillTextures(cells) {
+    const pop = $('texpop'), L = OpenPubLooks;
+    pop.textContent = '';
+    pop.appendChild(mk('h3', '', cells ? 'Fill the selected cells with' : 'Fill with'));
+    const grid = mk('div', 'partcells');
+    for (const t of L.TEXTURES) {
+      const b = mk('button', 'part'), pic = mk('span', 'partpic');
+      b.dataset.texture = t.id;
+      b.title = 'Texture: ' + t.name;
+      pic.style.background = `url("${L.texture(t.id).url}") 0 0 / 72px 72px`;
+      b.append(pic, mk('span', '', t.name));
+      b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); setTexture(t.id, cells); });
+      grid.appendChild(b);
+    }
+    pop.appendChild(grid);
+    const f = mk('button', '', 'A picture from a file…');
+    f.id = 'texfile';
+    f.title = cells ? 'Each selected cell is filled with the picture' : 'The picture is cut to fill the shape';
+    f.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); askFill(cells); });
+    pop.appendChild(f);
+  }
+  /** Gives the selected shapes (or cells) a fill: fn(width, height) makes it, in points. */
+  function fillWith(fn, cells) {
+    if (cells) {
+      tableEdit((t, rg) => {
+        const long = (list, a, b) => list.slice(a, b + 1).reduce((n, v) => n + v, 0);
+        for (const c of rangeCells(rg)) c.fill = Object.assign({ opacity: 1 }, fn(long(t.cols, c.c0, c.c1), long(t.rows, c.r0, c.r1)));
+      });
+      return;
+    }
+    editShapes((s) => {
+      if (s.kind === 'line' || s.kind === 'table') return;
+      s.fill = Object.assign({ opacity: s.fill && s.fill.opacity > 0 ? s.fill.opacity : 1 }, fn(s.w, s.h));
+    });
+  }
+  async function setTexture(id, cells) {
+    const t = OpenPubLooks.texture(id);
+    if (!t || !sel || !doc) return false;
+    const was = sel, d = doc;
+    if (!textureImages.has(id)) {
+      const got = await addImages([t.url.slice(t.url.indexOf(',') + 1)]);
+      if (!got || !Number.isInteger(got[0])) { showNotes(["The texture couldn't be made."]); return false; }
+      if (doc !== d) return false;
+      textureImages.set(id, got[0]);
+      if (sel !== was) return false; // (something else was selected meanwhile)
+    }
+    const image = textureImages.get(id);
+    fillWith(() => ({ color: t.color, image, tile: OpenPubLooks.TILE.slice() }), cells);
+    return true;
+  }
+  /** Asks for a picture to fill the selection with. */
+  function askFill(cells) {
+    if (!sel) return;
+    commitEdit();
+    replaceTarget = { fill: true, sel, cells: !!cells };
+    if (!quiet) send({ cmd: 'addPicture' });
+  }
+  function finishFill(t, index, w, h) {
+    if (sel !== t.sel) { showNotes(['Select the shape again, then choose the picture.'], 5000); return; }
+    fillWith((fw, fh) => {
+      const cut = { w: fw, h: fh };
+      if (w > 0 && h > 0 && fw > 0 && fh > 0) fillCrop(cut, w / h);
+      return Object.assign({ color: '#ffffff', image: index }, cut.crop ? { crop: cut.crop } : {});
+    }, t.cells);
+  }
+
+  // ---- table styles (0.4.5; looks.js) ---------------------------------------------------------------
+  function fillTableStyles() {
+    const pop = $('tspop'), P = OpenPubParts, L = OpenPubLooks, look = partLook(), mine = schemePart();
+    pop.textContent = '';
+    const colors = mk('div', 'partcolors');
+    colors.setAttribute('role', 'radiogroup');
+    colors.setAttribute('aria-label', 'Colour');
+    [...(mine ? [['scheme', mine]] : []), ...P.COLORS.entries()].forEach(([i, c]) => {
+      const b = mk('button', '');
+      b.title = c.name;
+      b.dataset.color = i;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-label', c.name);
+      b.setAttribute('aria-checked', String(i === look.color));
+      b.style.background = `linear-gradient(135deg, ${c.d} 50%, ${c.m} 50%)`;
+      b.addEventListener('click', (e) => { e.stopPropagation(); partOpts.color = i; fillTableStyles(); const f = pop.querySelector(`[data-color="${i}"]`); if (f) f.focus(); });
+      colors.appendChild(b);
+    });
+    pop.appendChild(colors);
+    const C = look.palette || P.COLORS[look.color] || P.COLORS[0], grid = mk('div', 'partcells');
+    for (const s of L.STYLES) {
+      const b = mk('button', 'part'), pic = mk('span', 'partpic');
+      b.dataset.look = s.id;
+      b.title = 'Table style: ' + s.name;
+      pic.appendChild(L.stylePicture(s.id, C));
+      b.append(pic, mk('span', '', s.name));
+      b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); setTableLook(s.id); });
+      grid.appendChild(b);
+    }
+    pop.appendChild(grid);
+  }
+  /** Gives the table a style, in the colours chosen in the menu. */
+  function setTableLook(id) {
+    const look = partLook(), C = look.palette || OpenPubParts.COLORS[look.color] || OpenPubParts.COLORS[0];
+    tableEdit((t, rg, sh) => {
+      OpenPubLooks.styleTable(t, id, C);
+      if (look.palette) OpenPubSchemes.eachIn([sh], 1, (c, ref) => (!ref && look.palette.refs.has(c) ? { color: c, ref: look.palette.refs.get(c) } : null));
+    });
+  }
+
   // ---- the language of text ----------------------------------------------------------------------
   // Words are marked with their language (a run's `lang`, Windows' number for it). Words in a
   // language Windows isn't set up to check here are not underlined as misspelt English
@@ -6482,6 +6709,8 @@
       }
       if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { openRibbonMenu('picture', 'recbtn'); }));
       if (one && fxShapes().length) add(ctxItem('Soft edges, glow, bevel, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
+      if (one) add(ctxItem('Alternative text…', '', altCommand));
+      if (swapPair()) add(ctxItem('Swap the two pictures', '', swapPictures));
       if (pic) add(ctxItem('Caption…', '', () => { openRibbonMenu('picture', 'capbtn'); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
@@ -7543,6 +7772,7 @@
   function objName(s) {
     let words = s.wordart ? s.wordart.text : s.kind === 'group' ? '' : textOfShape(s);
     words = snippet(String(words || '').replace(/\t/g, ' '));
+    if (!words && s.kind !== 'group') words = snippet(s.alt || '');
     return words ? kindName(s) + ': ' + words : kindName(s);
   }
   function drawObjects() {
@@ -8157,6 +8387,8 @@
     const frame = selFrame(), empty = !!frame && frame.image == null, group = !!sel && sel.shape.kind === 'group';
     $('replacelab').textContent = empty ? 'Add a picture…' : 'Change picture…';
     en(['replacepic', 'capbtn'], !!frame && !busy);
+    en(['altbtn'], !!frame && !empty && !busy);
+    en(['swappic'], !!swapPair() && !busy);
     en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape', 'picreset'], !!frame && !empty && !busy);
     en(['picfit'], !!frame && !empty && !group && !busy);
     const pic = selPicture();
@@ -8190,7 +8422,7 @@
     const text = s || !!textSel;
     en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
-    en(['fill', 'nofill', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
+    en(['fill', 'nofill', 'texbtn', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
     en(['linkbtn', 'wrapbtn'], s);
     // (not for a table: Publisher draws no shadow, soft edges or reflection on one)
     en(['shadowbtn', 'shadowcolor', 'fxbtn', 'p-fxbtn'], s && lv.length > 0);
@@ -8224,7 +8456,7 @@
       $('calnext').textContent = y ? 'Next year \u203a' : 'Next month \u203a';
     }
     if (hid !== $('calgrp').hidden) fitRibbon();
-    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bin', 'bnone', 'bdiag', 'bcolor', 'bwidth'], !!ts && !busy);
+    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bin', 'bnone', 'bdiag', 'bcolor', 'bwidth'], !!ts && !busy);
     en(['delrows', 'delcols'], cs);
     en(['merge'], cs && rangeCells(cellSel).length > 1);
     en(['split'], cs && rangeCells(cellSel).some((c) => c.r1 > c.r0 || c.c1 > c.c0));
@@ -8339,7 +8571,7 @@
     $('t-shape').hidden = !sel;
     $('t-textbox').hidden = !lv.some((x) => x.text && x.kind !== 'table');
     $('t-table').hidden = !selTable();
-    $('t-picture').hidden = !selFrame();
+    $('t-picture').hidden = !selFrame() && !swapPair();
     if ($('t-' + activeTab).hidden) showTab('home');
   }
   for (const t of TABS) $('t-' + t).addEventListener('click', () => showTab(t));
@@ -10917,8 +11149,21 @@
     let list = [];
     try { list = await checkPublication(); } finally { $('checkpub').disabled = false; }
     box.textContent = '';
+    // (not a fault, and nothing to do with printing: told apart from the list)
+    const bare = undescribed(), note = () => {
+      if (!bare.length) return;
+      const n = mk('div', 'chknote'), b = mk('button', '', 'Describe them');
+      n.id = 'checkalt';
+      n.appendChild(mk('span', '', bare.length === 1 ? "1 picture has no alternative text: words for people who can't see it." : `${bare.length} pictures have no alternative text: words for people who can't see them.`));
+      if (bare.length === 1) b.textContent = 'Describe it';
+      b.title = 'Go to the first one and say what it shows';
+      b.addEventListener('click', () => { hideFile(); describeAt(bare[0]); });
+      n.appendChild(b);
+      box.appendChild(n);
+    };
     if (!list.length) {
       box.appendChild(mk('p', 'ok', 'Nothing found: the publication is ready to print.'));
+      note();
       return list;
     }
     box.appendChild(mk('p', 'lead', list.length === 1 ? '1 thing to look at:' : `${list.length} things to look at:`));
@@ -10951,6 +11196,7 @@
       row.appendChild(btns);
       box.appendChild(row);
     }
+    note();
     return list;
   }
 
@@ -11022,6 +11268,7 @@
     hideCtx();
     hideSwatches();
     borderImages.clear();
+    textureImages.clear();
     unsavedSince = 0;
     $('savebar').hidden = true;
     if (masterMode) setMasterMode(false);
@@ -12106,6 +12353,14 @@
   onChange('picbri', (v) => setPicture({ brightness: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   onChange('piccon', (v) => setPicture({ contrast: Math.max(-100, Math.min(100, parseFloat(v) || 0)) }));
   $('recbtn').addEventListener('click', () => { if ($('recpop').hidden) fillRecolour(); }, true);
+  for (const id of ['texbtn', 'celltexbtn']) $(id).addEventListener('click', () => fillTextures(id === 'celltexbtn'), true);
+  $('tsbtn').addEventListener('click', () => { if ($('tspop').hidden) fillTableStyles(); }, true);
+  on('swappic', swapPictures);
+  on('altbtn', altCommand);
+  on('altok', () => answerAlt('ok'));
+  on('altnext', () => answerAlt('next'));
+  on('altcancel', () => answerAlt('cancel'));
+  $('altdeco').addEventListener('change', () => { $('alttext').disabled = $('altdeco').checked; if (!$('altdeco').checked) $('alttext').focus(); });
   for (const id of ['fxbtn', 'p-fxbtn']) $(id).addEventListener('click', () => { if ($('fxpop').hidden || $('fxpop').parentNode !== $(id).parentNode) fillEffects(); }, true);
   onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
   on('addqr', qrCommand);
@@ -12509,7 +12764,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -12577,6 +12832,7 @@
     if (linkAskOpen()) { linkKey(e); return; }
     if (guideAskOpen()) { askBoxKey('guideask', answerGuide, e); return; }
     if (tabAskOpen()) { askBoxKey('tabask', answerTabs, e); return; }
+    if (altAskOpen()) { altKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
     if (calAskOpen()) { calKey(e); return; }
     if (partAskOpen()) { partKey(e); return; }
@@ -12722,7 +12978,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || tabAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || tabAskOpen() || altAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     mergePictures,
@@ -12766,6 +13022,7 @@
       if (replaceTarget) {
         const t = replaceTarget;
         replaceTarget = null;
+        if (t.fill) { finishFill(t, index, w, h); return; }
         if (doc.pages[t.page] && leaves(doc.pages[t.page].shapes).includes(t.shape)) { finishReplace(t, index, w, h); return; }
       }
       // (Insert > Picture with an empty frame selected: it goes in the frame)
@@ -12793,7 +13050,7 @@
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
       addWordArt, setWordArt, setGradient, setShadow, setLink, pageOfLink, linkCommand, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages, TEMPLATES, DESIGN_GROUPS, tryDesign: (id) => { const t = TEMPLATES[id]; commitEdit(); select(0, null); doc.width = t.w; doc.height = t.h; applyTemplate(id); current = 0; buildThumbs(); relayout(false); },
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
-      exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
+      swapPictures, undescribed, setTexture, setTableLook, altOpen: altCommand, askFill, exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
       insertDate, fillDates, setNumberStyle,

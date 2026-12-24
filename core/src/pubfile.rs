@@ -1702,6 +1702,28 @@ mod link_tests {
     }
 
     #[test]
+    fn form_boxes_are_read_and_drawn() {
+        let b = |id: u8, val: BVal| Block { id, ty: 0, val, span: (0, 0) };
+        let words = |s: &str| BVal::Str(s.into());
+        let list = vec![b(0x51, BVal::Int(4)), b(0x52, BVal::List(vec![
+            b(0x0d, BVal::List(vec![b(0, BVal::List(vec![b(0x00, words("Red")), b(0x02, BVal::None)])), b(0, BVal::List(vec![b(0x00, words("Blue"))]))])),
+        ]))];
+        let f = form_box(&list);
+        assert_eq!((f.kind, f.items.clone()), (4, vec![("Red".to_string(), true), ("Blue".to_string(), false)]));
+        let button = form_box(&[b(0x51, BVal::Int(5)), b(0x52, BVal::List(vec![b(0x07, words("Send"))]))]);
+        let mut sh = Shape { w: 80.0, h: 20.0, shape_type: 201, ..Default::default() };
+        draw_form(&mut sh, &button);
+        assert_eq!(sh.text.as_ref().unwrap().paras[0].runs[0].text, "Send");
+        assert!(sh.fill.is_some() && sh.line.is_some());
+        // a kind that isn't known, nothing said about it, and no size: still a box
+        for (kind, size) in [(0, 0.0), (3, 0.0), (77, 10.0)] {
+            let mut sh = Shape { w: size, h: size, shape_type: 201, ..Default::default() };
+            draw_form(&mut sh, &form_box(&[b(0x51, BVal::Int(kind))]));
+            assert!(sh.shape_type != 201 && sh.line.is_some());
+        }
+    }
+
+    #[test]
     fn links_on_objects_are_read() {
         // as Publisher stores "https://www.example.org/shape" with a shape (128 bytes)
         fn hlink(flags: u32, parts: &[Vec<u8>]) -> Vec<u8> {

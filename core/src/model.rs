@@ -122,7 +122,9 @@ pub struct FontScheme {
 ///  15  (0.3.99) 3-D shapes (`Shape::extrude`)
 ///  16  (0.4.1) table cells with a diagonal, or filled with a picture, blend or pattern
 ///  17  (0.4.2) glow and bevelled edges (`Shape::glow`, `Shape::bevel`)
-pub const OPUB_FORMAT: u32 = 18;
+///  18  (0.4.3) letter shapes and small text above words (`Run::letters`, `Run::guide`)
+///  19  (0.4.5) a picture cut to the shape it fills (`Fill::crop`)
+pub const OPUB_FORMAT: u32 = 19;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -333,6 +335,10 @@ pub struct Shape {
     /// put a picture in it. What prints is its own fill and line, as in Publisher.
     #[serde(skip_serializing_if = "is_false")]
     pub placeholder: bool,
+    /// What the object shows, in words, for people who can't see it (0.4.5; Publisher's and Word's
+    /// "alternative text"). Empty: it is there for decoration only, and is passed over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
     /// Mail merge (0.4.4): the column of the list this picture frame takes its picture from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_picture: Option<String>,
@@ -649,6 +655,10 @@ pub struct Fill {
     /// points (None: one picture, stretched over the shape).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tile: Option<[f64; 2]>,
+    /// The parts of the picture cut off so that it fills the shape without being squashed: left,
+    /// top, right, bottom, as in `Shape::crop` (0.4.5). Not with `tile`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[f64; 4]>,
     /// A two-colour pattern: 8 × 8 dots, row by row from the top, as 16 hex digits; a set bit is
     /// drawn in `color`, a clear one in `back`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -711,7 +721,7 @@ pub fn mix_light(a: &str, b: &str, k: f64) -> Option<String> {
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
+        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, crop: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
     }
 }
 
