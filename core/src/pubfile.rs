@@ -862,6 +862,10 @@ struct QuillData {
     /// for each character, the date field it is part of (an index into `dates`: pattern, language)
     cdate: Vec<Option<u32>>,
     dates: Vec<(String, u32)>,
+    /// for each character, the place for a word from a mail merge list it is part of (an index
+    /// into `merges`: which column, counted from 0, and the name shown there)
+    cmerge: Vec<Option<u32>>,
+    merges: Vec<(u32, String)>,
     /// for each character, the guide text above it (an index into `guides`); `NOT_SHOWN`: part of
     /// a guide's own text or its marks
     cguide: Vec<Option<u32>>,
@@ -1248,6 +1252,8 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
     let mut clink: Vec<Option<u32>> = vec![None; n];
     let mut cdate: Vec<Option<u32>> = vec![None; n];
     let mut dates: Vec<(String, u32)> = Vec::new();
+    let mut cmerge: Vec<Option<u32>> = vec![None; n];
+    let mut merges: Vec<(u32, String)> = Vec::new();
     let mut cguide: Vec<Option<u32>> = vec![None; n];
     let mut guides: Vec<GuideText> = Vec::new();
     let mut links: Vec<String> = Vec::new();
@@ -1267,6 +1273,19 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
                     for x in &mut cdate[a..b] {
                         *x = Some(dates.len() as u32 - 1);
                     }
+                }
+                continue;
+            }
+            // a word from a mail merge list, shown as «column»: its string starts with the column's
+            // number (none: the first). Whether there is such a column is seen by the builder.
+            if t.kind == 0 {
+                let a = start.saturating_add(t.start).min(end);
+                let b = a.saturating_add(t.len).min(end);
+                let shown = String::from_utf16_lossy(&chars[a..b]);
+                if let Some(name) = shown.strip_prefix('«').and_then(|s| s.strip_suffix('»')) {
+                    let column = t.text.as_deref().and_then(|s| s.chars().next()).map_or(0, |c| c as u32);
+                    cmerge[a..b].fill(Some(merges.len() as u32));
+                    merges.push((column, name.to_string()));
                 }
                 continue;
             }
@@ -1331,7 +1350,7 @@ fn parse_quill(d: &[u8]) -> Option<QuillData> {
             }
         }
     }
-    Some(QuillData { cguide, guides, eobj, tcd, chars, stories, fonts, colors, color_mods, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
+    Some(QuillData { cmerge, merges, cguide, guides, eobj, tcd, chars, stories, fonts, colors, color_mods, style_runs, style_paras, cprops, runs, run_blocks, pprops, paras, para_blocks, style_blocks, style_names, cdate, dates, clink, links, other_links })
 }
 
 fn esc_text(chars: &[u16]) -> String {

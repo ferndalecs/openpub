@@ -43,6 +43,7 @@ const CAPTIONS_JS: &str = include_str!("../../web/captions.js");
 const SCHEMES_JS: &str = include_str!("../../web/schemes.js");
 const MERGE_JS: &str = include_str!("../../web/merge.js");
 const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
+const EXCELFILE_JS: &str = include_str!("../../web/excelfile.js");
 const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
 const SPELLING_JS: &str = include_str!("../../web/spelling.js");
 const CALENDAR_JS: &str = include_str!("../../web/calendar.js");
@@ -57,6 +58,10 @@ struct State {
     /// The open document as JSON (with its file name added).
     json: Option<String>,
     images: Vec<Image>,
+    /// The pictures a mail merge list names (merge.rs), and the folder they came from. They are
+    /// never part of the publication.
+    merge_images: Vec<Image>,
+    merge_folder: Option<PathBuf>,
     /// Smaller copies of pictures made for a PDF: (picture, size asked for, its length) -> copy.
     /// (None: the picture itself will do.)
     scaled: std::collections::HashMap<(usize, u32, usize), Option<(&'static str, Vec<u8>)>>,
@@ -255,6 +260,10 @@ enum UserEvent {
     /// (0.3.86) The spelling check: what to check, suggestions for a word, a word for the
     /// person's dictionary; and the answer for the page.
     Spell(serde_json::Value),
+    /// (0.4.4) The pictures a mail merge list names, from a folder the user picks (`again`: from
+    /// the one picked before), at most `max` pixels big; and what was found.
+    MergePictures { names: Vec<String>, max: u32, again: bool, folder: Option<PathBuf> },
+    MergeRead { folder: PathBuf, list: Vec<Option<Result<(Image, u32, u32), String>>> },
     Spelled(serde_json::Value),
 }
 
@@ -315,6 +324,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "schemes.js" => respond(js, SCHEMES_JS.as_bytes().into(), false),
         "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
         "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
+        "excelfile.js" => respond(js, EXCELFILE_JS.as_bytes().into(), false),
         "keytips.js" => respond(js, KEYTIPS_JS.as_bytes().into(), false),
         "spelling.js" => respond(js, SPELLING_JS.as_bytes().into(), false),
         "calendar.js" => respond(js, CALENDAR_JS.as_bytes().into(), false),
@@ -372,6 +382,9 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         }
         p if p.starts_with("img/") => {
             let mut st = state.lock().unwrap();
+            if let Some(img) = p[4..].parse::<usize>().ok().and_then(|i| i.checked_sub(merge::FIRST_PICTURE)).and_then(|i| st.merge_images.get(i)) {
+                return respond(&img.mime, img.bytes.clone().into(), true);
+            }
             let Some(i) = p[4..].parse::<usize>().ok().filter(|i| *i < st.images.len()) else {
                 return Response::builder().status(404).body(Cow::Borrowed(&b""[..])).unwrap();
             };
@@ -883,9 +896,10 @@ fn main() -> wry::Result<()> {
             },
             Event::UserEvent(UserEvent::Merged(json)) => {
                 let made = (|| {
-                    let (name, images) = {
+                    let (name, json, images) = {
                         let st = state.lock().unwrap();
-                        (st.name.clone(), st.images.clone())
+                        let (json, images) = merge::with_pictures(&json, &st.images, &st.merge_images)?;
+                        (st.name.clone(), json, images)
                     };
                     let doc = document_from(&json, &images)?;
                     let dir = merge::dir(testing).ok_or("no folder for the copies")?;
@@ -910,6 +924,49 @@ fn main() -> wry::Result<()> {
                     }
                     Err(e) => error(&webview, &format!("The copies couldn't be made: {e}")),
                 }
+            }
+            Event::UserEvent(UserEvent::MergePictures { names, max, again, folder }) => {
+                let known = folder.or_else(|| state.lock().unwrap().merge_folder.clone().filter(|_| again));
+                let picked = match known {
+                    Some(f) => Some(f),
+                    // (a test run never opens a file window on somebody's screen)
+                    None if testing => {
+                        println!("[runner] a folder window would open here");
+                        None
+                    }
+                    None => rfd::FileDialog::new().set_title("The folder with the pictures").set_parent(&window).pick_folder(),
+                };
+                let Some(folder) = picked else {
+                    let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.mergePictures(null)");
+                    return;
+                };
+                let proxy = proxy.clone();
+                std::thread::spawn(move || {
+                    let files = merge::find_pictures(&folder, &names);
+                    let list = merge::read_pictures(&files, max, &read_picture);
+                    let _ = proxy.send_event(UserEvent::MergeRead { folder, list });
+                });
+            }
+            Event::UserEvent(UserEvent::MergeRead { folder, list }) => {
+                let mut images = Vec::new();
+                let found: Vec<serde_json::Value> = list
+                    .into_iter()
+                    .map(|p| match p {
+                        None => serde_json::Value::Null,
+                        Some(Err(e)) => e.into(),
+                        Some(Ok((img, w, h))) => {
+                            images.push(img);
+                            serde_json::json!([merge::FIRST_PICTURE + images.len() - 1, w, h])
+                        }
+                    })
+                    .collect();
+                let answer = serde_json::json!({ "folder": file_name(&folder), "list": found });
+                {
+                    let mut st = state.lock().unwrap();
+                    st.merge_images = images;
+                    st.merge_folder = Some(folder);
+                }
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.mergePictures({answer})"));
             }
             Event::UserEvent(UserEvent::New { width, height, template, asked }) => {
                 if !asked && !discard_ok(&state, &webview, Pending::New { width, height, template: template.clone() }) {
@@ -1868,6 +1925,12 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         },
         // (0.3.80) the copies made by a mail merge
         Some("merged") => UserEvent::Merged(doc()),
+        // the pictures a mail merge list names (a test says which folder; nobody else can)
+        Some("mergePictures") => {
+            let names: Vec<String> = msg["names"].as_array().map(|a| a.iter().take(2000).filter_map(|v| v.as_str()).map(|s| s.chars().take(300).collect()).collect()).unwrap_or_default();
+            let folder = msg["folder"].as_str().filter(|_| cfg!(debug_assertions)).map(PathBuf::from);
+            UserEvent::MergePictures { names, max: msg["max"].as_u64().unwrap_or(1600).clamp(200, 4000) as u32, again: msg["again"] == true, folder }
+        }
         // (0.3.70) a QR code for some words (a web address, mostly), added as a picture
         Some("addQr") => {
             let text = msg["text"].as_str().unwrap_or("").trim();

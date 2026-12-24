@@ -568,13 +568,14 @@
 
     <!-- Mailings -->
     <div class="panel" role="tabpanel" id="p-mail" aria-labelledby="t-mail" hidden>
-      <div class="grp" role="group" aria-label="List of people">
-        <div class="gb"><button id="maillist" class="big" title="Mail merge: paste a list of people from Excel, or open a CSV file. The list is not saved in the publication"><svg class="i"><use href="#i-table"/></svg><span>Choose list</span></button></div>
+      <div class="grp" role="group" aria-label="The list">
+        <div class="gb"><button id="maillist" class="big" title="Mail merge: open a list of people or things from Excel, or paste it. The list is not saved in the publication"><svg class="i"><use href="#i-table"/></svg><span>Choose list</span></button></div>
         <div class="gl" id="mailcount">No list yet</div>
       </div>
       <div class="grp" role="group" aria-label="Fields">
         <div class="gb"><div class="menu"><button id="fieldbtn" class="big" title="Put a word from the list here: each copy gets its own person's" aria-haspopup="true" aria-expanded="false" aria-controls="fieldpop" disabled><svg class="i"><use href="#i-text"/></svg><span>Insert field ▾</span></button>
-          <div class="pop" id="fieldpop" hidden><div id="fieldlist" role="group" aria-label="Columns of the list"></div></div></div></div>
+          <div class="pop" id="fieldpop" hidden><div class="ph" id="fieldhead">Words from the list</div><div id="fieldlist" role="group" aria-labelledby="fieldhead"></div><hr><div class="ph" id="fieldpichead">A picture for each, named in</div><div id="fieldpics" role="group" aria-labelledby="fieldpichead"></div></div></div>
+          <button id="mailfolder" class="big" title="Say which folder the pictures named in the list are in" disabled><svg class="i"><use href="#i-pic"/></svg><span>Pictures folder</span></button></div>
         <div class="gl">Fields</div>
       </div>
       <div class="grp" role="group" aria-label="Preview">
@@ -589,6 +590,7 @@
           <div class="pop" id="mailpop" hidden>
             <button id="mailone" title="Certificates, letters: every person gets the whole publication">A copy for each person</button>
             <button id="mailfill" title="Badges, tickets, labels: when a page holds the same field in several places, each place gets the next person">Fill each page with people</button>
+            <button id="mailcat" title="Price lists, book lists, a class with photos: the part with the fields on it is repeated across and down the page, once for each row of the list">Repeat the block for each row (catalogue)</button>
           </div></div></div>
         <div class="gl">Finish</div>
       </div>
@@ -1194,6 +1196,7 @@
         <button id="print" class="rowbtn" title="Print every page (Ctrl+P)"><b>Print every page</b><span>Each page on its own sheet of paper, at its real size.</span></button>
         <button id="printbook" class="rowbtn" title="Print the pages two to a sheet, in the order for folding into a booklet"><b>Print as a folded booklet</b><span id="bookinfo">Pages two to a side, in the order needed to fold the stack in half and staple it in the middle.</span></button>
         <button id="printposter" class="rowbtn" aria-expanded="false" aria-controls="posterbox" title="Print one page large, over several sheets to trim and glue together"><b>Print as a large poster</b><span>One page made bigger, over several sheets of A4 or A3 to glue together.</span></button>
+        <button id="printsheet" class="rowbtn" aria-expanded="false" aria-controls="sheetsbox" title="Print small pages side by side on each sheet of paper, to cut out"><b>Print several to a sheet</b><span id="sheetsay">Small pages such as badges, tickets and postcards, side by side on A4 or A3, to cut out.</span></button>
         <button id="printcheck" class="rowbtn" title="Look for things to fix before printing (File > Info)"><b>Check first</b><span>Text that doesn't fit, objects off the page, blurry pictures, placeholder text left in.</span></button>
       </div>
       <div id="posterbox" hidden>
@@ -1213,6 +1216,21 @@
           <li>Lay the sheets out by the names at their foot: <i>Row 1, sheet 1</i> is the top left.</li>
           <li>Cut each sheet along its <b>dashed lines</b>. The sheets on the left have none on the left, and the top ones none at the top.</li>
           <li>Glue each cut edge over the edge of the sheet beside it: the pictures overlap by 1 cm, so nothing is missing.</li>
+        </ol>
+      </div>
+      <div id="sheetsbox" hidden>
+        <h2 id="sheetsh">Several to a sheet</h2>
+        <div class="posterrow">
+          <div class="posterset">
+            <label class="askfield">Paper <select id="sheetspaper" aria-label="Paper in the printer"><option value="a4">A4</option><option value="a3">A3</option></select></label>
+            <label class="askfield">Print <select id="sheetswhat" aria-label="What goes on each sheet"><option value="once">Every page once</option><option value="same">Each page over and over, to fill a sheet</option></select></label>
+            <p class="lead" id="sheetsinfo" aria-live="polite"></p>
+            <p><button id="sheetsgo" class="primary" title="Opens Windows' print window">Print the sheets</button> <button id="sheetspdf" title="Save the sheets as a PDF, to print later or somewhere else">Save as PDF</button></p>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>In the print window leave the scale at <b>100%</b> (or <b>Default</b>), so that everything comes out at its real size.</li>
+          <li>Cut from mark to mark: the short lines round the edge of the sheet show where.</li>
         </ol>
       </div>
       <h2>Printing a booklet</h2>
@@ -1268,7 +1286,10 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Start the page numbers again</h3><p>For a cover or contents page with its own numbers (i, ii, iii): go to the page where the numbers should change, <b>Insert</b> &gt; <b>Page number</b> &gt; <b>Start a new section on this page</b>. Then untick <b>Carry on from the page before</b> or choose another style. Right-clicking a page in the list on the left does it too.</p></div>
-        <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p>In Excel, copy the list with its headings. In OpenPub: <b>Mailings</b> &gt; <b>Choose list</b> and paste it. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p><b>Mailings</b> &gt; <b>Choose list</b>: open the Excel or CSV file, or paste the cells with their headings. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>A different picture for each person or thing</h3><p>Put the pictures in one folder, and their file names in a column of the list. Then <b>Mailings</b> &gt; <b>Insert field</b>, choose the column under <b>A picture for each</b>, and show OpenPub the folder with <b>Pictures folder</b>.</p></div>
+        <div><h3>A catalogue or price list from a list</h3><p>Lay out one item at the top of the page with its fields and picture. Then <b>Mailings</b> &gt; <b>Make copies</b> &gt; <b>Repeat the block for each row</b>. As many as fit go on each page.</p></div>
+        <div><h3>Print badges or tickets several to a sheet</h3><p>When the pages are small: <b>File</b> &gt; <b>Print</b> &gt; <b>Print several to a sheet</b>. Small marks show where to cut.</p></div>
         <div><h3>Change a calendar to another month</h3><p>Click the calendar, then <b>Table</b> &gt; <b>Next month</b>, <b>Month before</b> or <b>Another month…</b>, or right-click it. It keeps its colours, fonts and size. Words typed in the days are taken out with the month; <b>Undo</b> brings them back. Calendars from Publisher files can be changed too.</p></div>
         <div><h3>Capitals and small letters</h3><p>Select the words, then <b>Home</b> &gt; <b>Aa</b> and choose capitals, small letters or a capital for each word. Or press <kbd>Shift+F3</kbd> again and again to go through them.</p></div>
         <div><h3>Text effects and letter spacing</h3><p>Select some words, then <b>Home</b> &gt; the outlined <b>A</b> (Text effects): small capitals, a shadow, an outline, or letters closer together or further apart. If the font has extra shapes - joined letters, other numbers, letters with flourishes - they are shown there too. Try Gabriola.</p></div>
@@ -1395,16 +1416,17 @@
 </div>
 <div id="listask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="listq" aria-describedby="listd">
-    <h2 id="listq">List of people</h2>
-    <p id="listd">In Excel, select the cells with the headings in the first row (First name, Form...) and copy them. Then paste them here.</p>
-    <textarea id="listtext" spellcheck="false" autocomplete="off" aria-label="The list: headings, then a person on each row"></textarea>
+    <h2 id="listq">The list</h2>
+    <p id="listd">Open the Excel file with the list, or copy its cells in Excel and paste them here. The first row must be headings (First name, Form...).</p>
+    <textarea id="listtext" spellcheck="false" autocomplete="off" aria-label="The list: headings, then a person or a thing on each row"></textarea>
+    <label id="sheetbox" hidden>Sheet <select id="listsheet" title="Which sheet of the workbook the list is on"></select></label>
     <p id="listsay" role="status"></p>
     <div class="askbtns">
       <button id="listok" class="primary" title="Use this list" disabled>Use this list</button>
-      <button id="listfile" title="Read the list from a CSV file (in Excel: Save As, CSV UTF-8)">Open a CSV file…</button>
+      <button id="listfile" title="Read the list from an Excel workbook (.xlsx) or a CSV file">Open an Excel or CSV file…</button>
       <button id="listcancel" title="Change nothing (Esc)">Cancel</button>
     </div>
-    <input id="listpick" type="file" accept=".csv,.txt" hidden aria-label="CSV file">
+    <input id="listpick" type="file" accept=".xlsx,.xlsm,.csv,.txt,.xls" hidden aria-label="Excel or CSV file">
   </div>
 </div>
 <div id="flowask" hidden>
@@ -1483,6 +1505,7 @@
 <script src="schemes.js"></script>
 <script src="merge.js"></script>
 <script src="wordfile.js"></script>
+<script src="excelfile.js"></script>
 <script src="keytips.js"></script>
 <script src="spelling.js"></script>
 <script src="calendar.js"></script>

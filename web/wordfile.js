@@ -6,7 +6,8 @@
 (function () {
   'use strict';
   const MAX_XML = 60e6, MAX_PARAS = 5000, MAX_DEPTH = 60;
-  const fail = (say) => { const e = new Error(say); e.say = say; throw e; };
+  // (`why`: for another kind of file read with the same functions, excelfile.js)
+  const fail = (say, why) => { const e = new Error(say); e.say = say; e.why = why; throw e; };
 
   // ---- the ZIP file
   /** The files in a ZIP: name -> { at, size, method }. */
@@ -32,7 +33,7 @@
   async function zipXml(file, list, name) {
     const f = list.get(String(name).toLowerCase());
     if (!f) return null;
-    if (f.locked) fail('This document is protected with a password. Open it in Word, save a copy without the password, and choose that.');
+    if (f.locked) fail('This document is protected with a password. Open it in Word, save a copy without the password, and choose that.', 'locked');
     const head = new DataView(await file.slice(f.at, f.at + 30).arrayBuffer());
     if (head.byteLength < 30 || head.getUint32(0, true) !== 0x04034b50 || (f.method !== 0 && f.method !== 8)) fail(DAMAGED);
     const from = f.at + 30 + head.getUint16(26, true) + head.getUint16(28, true);
@@ -44,7 +45,7 @@
       const { done, value } = await reader.read();
       if (done) break;
       n += value.length;
-      if (n > MAX_XML) { reader.cancel().catch(() => {}); fail('This document is too big to read. Copy the part you need in Word and paste it.'); }
+      if (n > MAX_XML) { reader.cancel().catch(() => {}); fail('This document is too big to read. Copy the part you need in Word and paste it.', 'big'); }
       parts.push(value);
     }
     const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
@@ -477,5 +478,5 @@
       return { error: e && e.say ? e.say : DAMAGED };
     }
   }
-  window.OpenPubWord = { read };
+  window.OpenPubWord = { read, zipList, zipXml };
 })();

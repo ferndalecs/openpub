@@ -85,7 +85,7 @@ pub fn clipboard_seq() -> u32 {
 
 /// Calls `f` for every number in `v` that says which picture is meant (`image` of a shape or a
 /// fill, `tiles` of a picture border), with a place to put another number - or none.
-fn each_image(v: &mut Value, f: &mut dyn FnMut(usize) -> Option<usize>) {
+pub fn each_image(v: &mut Value, f: &mut dyn FnMut(usize) -> Option<usize>) {
     match v {
         Value::Array(a) => a.iter_mut().for_each(|x| each_image(x, f)),
         Value::Object(o) => {

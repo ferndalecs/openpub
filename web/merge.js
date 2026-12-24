@@ -31,9 +31,10 @@
     if (!text.trim()) return { error: '' };
     const top = text.slice(0, (text.indexOf('\n') + 1 || text.length + 1) - 1);
     const count = (c) => top.split(c).length - 1;
-    const sep = count('\t') ? '\t' : count(';') > count(',') ? ';' : ',';
+    // (one heading alone: a list with one column, whatever is in its cells)
+    const sep = count('\t') || !count(';') && !count(',') ? '\t' : count(';') > count(',') ? ';' : ',';
     const all = cells(text, sep).map((r) => r.map(tidy)).filter((r) => r.some(Boolean));
-    if (all.length < 2) return { error: 'The first row should be headings (First name, Form...), with a person on each row under it.' };
+    if (all.length < 2) return { error: 'The first row should be headings (First name, Form...), with a person or a thing on each row under it.' };
     const width = Math.min(MAX_COLS, Math.max(...all.map((r) => r.reduce((n, v, i) => (v ? i + 1 : n), 0))));
     const used = new Set(), fields = [];
     for (let i = 0; i < width; i++) {
@@ -44,7 +45,7 @@
       fields.push(name);
     }
     const rows = all.slice(1).map((r) => fields.map((f, i) => r[i] || ''));
-    if (rows.length > MAX_ROWS) return { error: `That is ${rows.length} people: ${MAX_ROWS} at most in one go.` };
+    if (rows.length > MAX_ROWS) return { error: `That is ${rows.length} rows: ${MAX_ROWS} at most in one go.` };
     return { fields, rows };
   }
   /** A CSV file's text: UTF-8, or the Windows letters older versions of Excel save. */
@@ -77,5 +78,15 @@
     }
     return Math.max(0, ...seen.values());
   }
-  window.OpenPubMerge = { parse, decode, nameOf, eachField, FIELD };
+  /** The same for the picture frames that take their picture from the list: fn(shape, name, nth). */
+  function eachPicture(shapes, fn) {
+    const seen = new Map();
+    const walk = (s) => {
+      if (s.merge_picture) { const n = seen.get(s.merge_picture) || 0; seen.set(s.merge_picture, n + 1); fn(s, s.merge_picture, n); }
+      (s.children || []).slice().forEach(walk);
+    };
+    inOrder(shapes).forEach(walk);
+    return Math.max(0, ...seen.values());
+  }
+  window.OpenPubMerge = { parse, decode, nameOf, eachField, eachPicture, FIELD };
 })();

@@ -43,9 +43,9 @@ const check = (name, cond, detail) => { if (cond) okN++; else failN++; log((cond
     $('maillist').click(); await wait(80);
     $('listtext').value = 'First name\tForm\nSiân\t7B\nMaximilian Bartholomew-Featherstonehaugh\t8C\nBo\t9A';
     $('listtext').dispatchEvent(new Event('input'));
-    check('the dialog says what it read', /3 people/.test($('listsay').textContent) && /First name, Form/.test($('listsay').textContent), $('listsay').textContent);
+    check('the dialog says what it read', /3 rows/.test($('listsay').textContent) && /First name, Form/.test($('listsay').textContent), $('listsay').textContent);
     $('listok').click(); await wait(80);
-    check('...and the tab counts them', $('mailcount').textContent === '3 people' && !$('fieldbtn').disabled);
+    check('...and the tab counts them', $('mailcount').textContent === '3 rows' && !$('fieldbtn').disabled);
     T.select(0, page().shapes[0]); await wait(50);
     T.showTab('mail'); $('fieldbtn').click(); await wait(50);
     [...document.querySelectorAll('#fieldlist button')].find((b) => b.textContent === 'First name').click(); await wait(200);

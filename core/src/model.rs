@@ -333,6 +333,13 @@ pub struct Shape {
     /// put a picture in it. What prints is its own fill and line, as in Publisher.
     #[serde(skip_serializing_if = "is_false")]
     pub placeholder: bool,
+    /// Mail merge (0.4.4): the column of the list this picture frame takes its picture from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_picture: Option<String>,
+    /// Mail merge (0.4.4): this group is a catalogue's block, repeated for each row of the list
+    /// (Publisher's "catalogue merge area").
+    #[serde(skip_serializing_if = "is_false")]
+    pub merge_area: bool,
     /// "header" or "footer" (0.3.68): the master-page box Insert > Header, Footer and Page
     /// number work on. "caption" (0.3.85): what Picture > Caption put beside a picture, in its group.
     #[serde(skip_serializing_if = "Option::is_none")]

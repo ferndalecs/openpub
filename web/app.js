@@ -1551,6 +1551,7 @@
     if (s.kind === 'group' && (s.children || []).some((c) => c.role === 'caption') && picIn(s)) return picIn(s).image != null ? 'Picture with a caption' : 'Picture placeholder with a caption';
     if (s.kind === 'group') return `Group of ${(s.children || []).length}`;
     if (s.wordart) return 'WordArt';
+    if (s.merge_picture) return 'Picture from the list: ' + s.merge_picture;
     if (s.placeholder && s.image == null) return 'Picture placeholder';
     if (s.kind === 'picture' || s.image != null) return 'Picture';
     if (s.kind === 'line') return 'Line';
@@ -1567,6 +1568,7 @@
       else if (cropMode) t = kindName(sel.shape) + ' – cropping';
       else if (editing && editing.shape === sel.shape) t = kindName(sel.shape) + ' – typing (Esc when done)';
       else if (typesOnClick(sel.page, sel.shape)) t = kindName(sel.shape) + ' – click in it or start typing';
+      else if (sel.shape.merge_picture) t = `Picture frame \u2013 each copy gets the picture named in the list's "${sel.shape.merge_picture}" column`;
       else if (sel.shape.placeholder) t = 'Picture placeholder – press Enter to put a picture in it';
       else t = kindName(sel.shape);
     }
@@ -2330,7 +2332,7 @@
     if (cropMode) { setCropMode(false); return; }
     if (shape.wordart) { editWordArt(page, shape); return; }
     const frame = frameAt(target);
-    if (frame) { select(page, shape); pickPicture(page, frame); return; }
+    if (frame) { select(page, shape); if (!frame.merge_picture) pickPicture(page, frame); return; }
     const td = target.closest('td');
     const flow = target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
     // already typing in this text: the second click put the cursor there, or the browser has just
@@ -2862,6 +2864,12 @@
     if (!s.rangeCount || !flow.contains(s.anchorNode)) return false;
     const r = s.getRangeAt(0);
     r.deleteContents();
+    // (an empty line holds a line break, so that the cursor can stand in it: the field goes in
+    // its place, not on a line under it)
+    let line = r.startContainer;
+    while (line !== flow && line.parentNode !== flow) line = line.parentNode;
+    const br = line !== flow && !line.textContent.replace(/[\u200b\u00ad]/g, '') && !line.querySelector('[data-field], [data-obj], .op-inline, img') ? line.querySelectorAll('br') : [];
+    if (br.length === 1) { r.setStartBefore(br[0]); r.collapse(true); br[0].remove(); }
     const span = document.createElement('span');
     span.dataset.field = field;
     span.contentEditable = 'false';
@@ -4185,12 +4193,36 @@
   // words from it, a preview of each person's page, and the finished copies, which open in a
   // window of their own (app/src/merge.rs) - so they can be printed, saved as a PDF or changed like
   // any publication. The list is kept in this window only.
-  const mail = { list: null, text: '', at: null };
+  // (0.4.4) The list can be an Excel workbook (web/excelfile.js); a picture frame can take its
+  // picture from a column, out of a folder the user picks (app/src/merge.rs); and a block can be
+  // repeated down the page for each row, as Publisher's catalogue merge does.
+  // `pics`: what the list calls a picture -> [number, width, height], or why there is none.
+  const mail = { list: null, text: '', at: null, pics: null, folder: '', asking: null };
+  /** The columns the publication uses: for words, and for pictures. */
+  function mergeNames() {
+    const words = new Set(), pics = new Set();
+    for (const p of doc.pages) {
+      OpenPubMerge.eachField(p.shapes, owners, (r, name) => words.add(name));
+      OpenPubMerge.eachPicture(p.shapes, (s, name) => pics.add(name));
+    }
+    return { words, pics };
+  }
+  /** Which column of the list a field means (-1: the list has none): "first name" is "First Name". */
+  function mergeColumn(name) {
+    const f = mail.list ? mail.list.fields : [], at = f.indexOf(name), low = String(name).toLowerCase();
+    return at >= 0 ? at : f.findIndex((x) => x.toLowerCase() === low);
+  }
+  const mergeValue = (row, name) => { const at = mergeColumn(name); return row && at >= 0 ? row[at] : ''; };
   const listAskOpen = () => !$('listask').hidden;
   function listCommand() {
     if (!doc || busy) return;
     commitEdit();
     $('listtext').value = mail.text;
+    $('sheetbox').hidden = true;
+    mail.book = null;
+    // (a publication with fields already on it - from Publisher, or a template - says which)
+    const { words, pics } = mergeNames();
+    $('listtext').placeholder = [...new Set([...words, ...pics])].join('\t');
     sayList();
     $('listask').hidden = false;
     $('listtext').focus();
@@ -4198,8 +4230,41 @@
   function sayList() {
     const l = OpenPubMerge.parse($('listtext').value), n = l.rows ? l.rows.length : 0;
     $('listok').disabled = !l.rows;
-    $('listsay').textContent = l.rows ? `${n} ${n === 1 ? 'person' : 'people'}. Fields: ${l.fields.join(', ')}.` : l.error;
+    let say = l.rows ? `${n} ${n === 1 ? 'row' : 'rows'}. Fields: ${l.fields.join(', ')}.` : l.error;
+    if (l.rows) {
+      const { words, pics } = mergeNames(), has = new Set(l.fields.map((f) => f.toLowerCase())), not = [...new Set([...words, ...pics])].filter((f) => !has.has(f.toLowerCase()));
+      if (not.length) say += ` The publication also uses ${not.map((f) => '\u00ab' + f + '\u00bb').join(', ')}, which this list doesn't have.`;
+    }
+    $('listsay').textContent = say;
     return l;
+  }
+  /** Reads a chosen file into the dialog: an Excel workbook, or a CSV file. */
+  async function listFile(f) {
+    if (!f) return;
+    $('sheetbox').hidden = true;
+    mail.book = null;
+    const excel = /\.xl/i.test(f.name);
+    if (f.size > (excel ? 50e6 : 5e6)) { $('listsay').textContent = 'That file is too big for a list.'; return; }
+    if (!excel) { $('listtext').value = OpenPubMerge.decode(new Uint8Array(await f.arrayBuffer())); sayList(); return; }
+    $('listsay').textContent = 'Reading the workbook\u2026';
+    const b = await OpenPubExcel.open(f);
+    if (b.error) { $('listsay').textContent = b.error; return; }
+    // (the first sheet with a list on it)
+    let at = 0, text = '';
+    for (let i = 0; i < Math.min(b.sheets.length, 30); i++) { const t = await b.read(i); if (!i) text = t; if (OpenPubMerge.parse(t).rows) { at = i; text = t; break; } }
+    mail.book = b;
+    const box = $('listsheet');
+    box.textContent = '';
+    b.sheets.forEach((name, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = name; box.appendChild(o); });
+    box.value = String(at);
+    $('sheetbox').hidden = b.sheets.length < 2;
+    $('listtext').value = text;
+    if (!text) $('listsay').textContent = 'There is nothing on the sheets of this workbook.'; else sayList();
+  }
+  async function listSheet() {
+    if (!mail.book) return;
+    $('listtext').value = await mail.book.read(+$('listsheet').value);
+    sayList();
   }
   function answerList(use) {
     if (use) {
@@ -4207,13 +4272,19 @@
       if (!l.rows) { $('listtext').focus(); return; }
       mail.list = l;
       mail.text = $('listtext').value;
+      mail.pics = null;
       showPerson(mail.at == null ? null : 0);
+      if (mergeNames().pics.size) {
+        if (mail.folder) askPictures(true);
+        else showNotes(['The pictures are named in the list. Now choose Pictures folder, to say where they are.'], 9000);
+      }
     }
     $('listask').hidden = true;
+    mail.book = null;
     view.focus();
   }
   function listKey(e) {
-    const stops = ['listtext', 'listok', 'listfile', 'listcancel'].map($).filter((b) => !b.disabled);
+    const stops = ['listtext', 'listsheet', 'listok', 'listfile', 'listcancel'].map($).filter((b) => !b.disabled && b.getClientRects().length);
     if (e.key === 'Escape') { e.preventDefault(); answerList(false); }
     else if (e.key === 'Tab') {
       e.preventDefault();
@@ -4226,15 +4297,17 @@
     commitEdit();
     const l = mail.list;
     mail.at = l && at != null ? at : null;
-    OpenPub.mergeRow = mail.at == null ? null : Object.fromEntries(l.fields.map((f, i) => [f, l.rows[mail.at][i]]));
-    doc.pages.forEach((p, i) => { if (OpenPubMerge.eachField(p.shapes, owners, () => {})) redraw(i); });
+    const row = mail.at == null ? null : l.rows[mail.at];
+    OpenPub.mergeRow = row && Object.fromEntries([...l.fields, ...[...mergeNames().words].filter((f) => mergeColumn(f) >= 0)].map((f) => [f, mergeValue(row, f)]));
+    OpenPub.mergePicture = row ? (s) => { const c = Object.assign({}, s); return putMerged(c, mergeValue(row, s.merge_picture)) ? c : null; } : null;
+    doc.pages.forEach((p, i) => { if (mergeOn(p.shapes)) redraw(i); });
     syncMail();
     if (sel) showSel();
   }
   function syncMail() {
     const l = mail.list, n = l ? l.rows.length : 0;
-    $('mailcount').textContent = l ? `${n} ${n === 1 ? 'person' : 'people'}` : 'No list yet';
-    for (const id of ['fieldbtn', 'mailprev', 'mailgo']) $(id).disabled = !l || busy;
+    $('mailcount').textContent = l ? `${n} ${n === 1 ? 'row' : 'rows'}` : 'No list yet';
+    for (const id of ['fieldbtn', 'mailprev', 'mailgo', 'mailfolder']) $(id).disabled = !l || busy;
     $('mailprev').classList.toggle('on', mail.at != null);
     $('mailprev').setAttribute('aria-pressed', String(mail.at != null));
     $('mailback').disabled = mail.at == null || mail.at < 1;
@@ -4242,37 +4315,133 @@
     $('mailwho').textContent = mail.at == null ? '' : `${mail.at + 1} of ${n}`;
   }
   function fillFields() {
-    const box = $('fieldlist');
-    box.textContent = '';
-    for (const f of mail.list ? mail.list.fields : []) {
-      const b = document.createElement('button');
-      b.textContent = f;
-      b.title = `Each copy gets its own "${f}" here`;
-      b.addEventListener('mousedown', (e) => e.preventDefault()); // (the cursor stays in the text)
-      b.addEventListener('click', () => { closeMenus(); insertMergeField(f); });
-      box.appendChild(b);
+    for (const [id, say, go] of [['fieldlist', (f) => `Each copy gets its own "${f}" here`, insertMergeField], ['fieldpics', (f) => `Each copy gets the picture whose name is in "${f}": in the picture frame that is selected, or a new one`, insertMergePicture]]) {
+      const box = $(id);
+      box.textContent = '';
+      for (const f of mail.list ? mail.list.fields : []) {
+        const b = document.createElement('button');
+        b.textContent = f;
+        b.title = say(f);
+        b.addEventListener('mousedown', (e) => e.preventDefault()); // (the cursor stays in the text)
+        b.addEventListener('click', () => { closeMenus(); go(f); });
+        box.appendChild(b);
+      }
     }
+  }
+  // ---- pictures from the list
+  /** Whether these shapes have anything from the list on them. */
+  const mergeOn = (shapes) => OpenPubMerge.eachField(shapes, owners, () => {}) + OpenPubMerge.eachPicture(shapes, () => {}) > 0;
+  /** Puts the picture the list calls `value` in a frame, if it was found. */
+  function putMerged(s, value) {
+    const p = value && mail.pics && mail.pics.get(value);
+    if (!Array.isArray(p)) return false;
+    putInFrame(s, p[0], p[1], p[2]);
+    return true;
+  }
+  /** The selected picture frame (or picture), or a new frame, gets its picture from a column. */
+  function insertMergePicture(name) {
+    if (!doc || !OpenPubMerge.FIELD.test('merge:' + name)) return;
+    commitEdit();
+    const f = selFrame();
+    if (f) {
+      cropMode = false;
+      pushUndo(sel.page);
+      emptyFrame(f);
+      f.merge_picture = name;
+      rerender(sel.page);
+      updateButtons();
+      syncToolbar();
+    } else {
+      const w = Math.min(150, doc.width * 0.4), h = w * 0.75, p = visibleSpot(w, h);
+      addShape({ kind: 'shape', shape_type: 1, x: p.x, y: p.y, w, h, placeholder: true, merge_picture: name }, false);
+    }
+    askPictures(!!mail.folder);
+  }
+  /** Fetches the pictures the list names, from a folder the user picks (`again`: the same one). */
+  function askPictures(again) {
+    if (!doc || !mail.list || mail.asking) return;
+    commitEdit();
+    const { pics } = mergeNames();
+    if (!pics.size) { showNotes(['No picture on the page comes from the list yet. Choose Insert field, then the column with the names of the pictures.'], 8000); return; }
+    const names = [...new Set([...pics].flatMap((f) => mail.list.rows.map((r) => mergeValue(r, f))).filter(Boolean))];
+    if (!names.length) { showNotes(['The list has no names of pictures in that column.'], 7000); return; }
+    let side = 0;
+    for (const p of doc.pages) OpenPubMerge.eachPicture(p.shapes, (s) => { side = Math.max(side, s.w, s.h); });
+    mail.asking = { names, list: mail.list };
+    const msg = { cmd: 'mergePictures', names, again: !!again, max: Math.round(Math.max(400, Math.min(3000, side / 72 * 450))) };
+    if (mail.testFolder) msg.folder = mail.testFolder;
+    send(msg);
+  }
+  /** The program's answer: { folder, list: [number, width, height] | null | what is wrong }. */
+  function mergePictures(got) {
+    const ask = mail.asking;
+    mail.asking = null;
+    if (!got || !ask || !doc) return;
+    if (mail.list !== ask.list) { if (mail.list && mergeNames().pics.size) askPictures(true); return; }
+    mail.folder = got.folder || 'the folder';
+    mail.pics = new Map(ask.names.map((n, i) => [n, got.list[i]]));
+    version++;
+    doc.pages.forEach((p, i) => { if (OpenPubMerge.eachPicture(p.shapes, () => {})) redraw(i); });
+    if (sel) showSel();
+    const n = ask.names.length, not = ask.names.filter((x) => got.list[ask.names.indexOf(x)] == null), bad = got.list.filter((x) => typeof x === 'string');
+    const some = (l) => l.slice(0, 5).join(', ') + (l.length > 5 ? ` and ${l.length - 5} more` : '');
+    const notes = [];
+    if (not.length === n) notes.push(`None of the pictures were found in "${mail.folder}". The names in the list must be the names of the files, for example ${not[0]}.`);
+    else if (not.length) notes.push(`${n - not.length} of ${n} pictures found in "${mail.folder}". Not there: ${some(not)}.`);
+    else if (!bad.length) notes.push(`${n === 1 ? 'The picture was' : `All ${n} pictures were`} found. Choose Preview to see ${n === 1 ? 'it' : 'them'}.`);
+    if (bad.length) notes.push(...[...new Set(bad)].slice(0, 3));
+    showNotes(notes, not.length || bad.length ? 12000 : 6000);
   }
   const insertMergeField = (name) => !!doc && OpenPubMerge.FIELD.test('merge:' + name) && putInText(() => insertField('merge:' + name, OpenPub.fieldText({ field: 'merge:' + name })));
   /** The most places one field has on a page: how many people a page can hold. */
-  const mergePlaces = () => { commitEdit(); return Math.max(0, ...doc.pages.map((p) => OpenPubMerge.eachField(p.shapes, owners, () => {}))); };
+  const placesOn = (shapes) => Math.max(OpenPubMerge.eachField(shapes, owners, () => {}), OpenPubMerge.eachPicture(shapes, () => {}));
+  const mergePlaces = () => { commitEdit(); return Math.max(0, ...doc.pages.map((p) => placesOn(p.shapes))); };
+  /** What a catalogue repeats on page pi: the block a Publisher file says; else the selected
+   * objects, if there is a field on them; else everything around the fields. With it, how many
+   * go across and down: as far as the margins, or the first object in the way. */
+  function catalogueBlock(pi) {
+    const own = doc.pages[pi].shapes.filter((s) => !s.from_master && !s.hidden), on = (s) => mergeOn([s]);
+    const edges = (s) => { const r = aabb(s); return { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }; };
+    const marked = own.find((s) => s.merge_area && on(s));
+    let list = marked ? [marked] : null;
+    if (!list && sel && sel.page === pi && sel.shapes.some(on)) list = own.filter((s) => sel.shapes.includes(s));
+    if (!list) list = own.filter(on);
+    if (!list.length) return null;
+    const box = (l) => { const b = l.map(edges); return { x0: Math.min(...b.map((r) => r.x0)), y0: Math.min(...b.map((r) => r.y0)), x1: Math.max(...b.map((r) => r.x1)), y1: Math.max(...b.map((r) => r.y1)) }; };
+    const b = marked ? { x0: marked.x, y0: marked.y, x1: marked.x + marked.w, y1: marked.y + marked.h } : box(list);
+    // (a frame, a picture or a line among the fields belongs to the block too)
+    if (!marked) list = own.filter((s) => { if (list.includes(s)) return true; const r = edges(s); return r.x0 >= b.x0 - 1 && r.y0 >= b.y0 - 1 && r.x1 <= b.x1 + 1 && r.y1 <= b.y1 + 1; });
+    const L = layoutOf(pi), gap = marked ? 0 : 12, w = b.x1 - b.x0, h = b.y1 - b.y0;
+    let right = Math.max(doc.width - L.right, doc.width - b.x0, b.x1), bottom = Math.max(doc.height - L.bottom, b.y1);
+    const others = doc.pages[pi].shapes.filter((s) => !list.includes(s) && !s.hidden).map(edges).filter((r) => r.x1 > 0 && r.y1 > 0 && r.x0 < doc.width && r.y0 < doc.height);
+    for (const r of others) if (r.x0 >= b.x1 - 1 && r.y0 < b.y1 - 1 && r.y1 > b.y0 + 1) right = Math.min(right, r.x0);
+    for (const r of others) if (r.y0 >= b.y1 - 1 && r.x0 < right - 1 && r.x1 > b.x0 + 1) bottom = Math.min(bottom, r.y0);
+    const fits = (room, size) => Math.max(1, Math.floor((room + gap + 1) / Math.max(1, size + gap)));
+    return { list, dx: w + gap, dy: h + gap, across: fits(right - b.x0, w), down: fits(bottom - b.y0, h) };
+  }
   /** The pages of the finished copies: the whole publication for each person, or (`fill`) each
    * page over and over, every place on it taking the next person. */
-  function mergedPages(fill) {
-    const { fields, rows } = mail.list, out = [];
-    const col = new Map(fields.map((f, i) => [f, i])), ids = new Map(), firstOf = new Map(), made = [];
+  function mergedPages(how) {
+    const { rows } = mail.list, out = [], fill = how === true;
+    const ids = new Map(), firstOf = new Map(), made = [];
     const live = OpenPub.storyChains(doc);
-    // (person: which row a field's nth place on the page takes)
-    const copy = (pi, person, stories) => {
-      const src = doc.pages[pi], pg = clone(src), hit = new Set();
-      for (const s of pg.shapes) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
-      OpenPubMerge.eachField(pg.shapes, owners, (r, name, nth) => {
-        const row = rows[person(nth)];
-        r.text = row && col.has(name) ? row[col.get(name)] : '';
+    // copies of objects of page pi, with the words and pictures of the list in their places
+    // (person: which row a field's nth place takes)
+    const filled = (pi, list, person) => {
+      const src = doc.pages[pi], shapes = clone(list), hit = new Set();
+      for (const s of shapes) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
+      OpenPubMerge.eachField(shapes, owners, (r, name, nth) => {
+        r.text = mergeValue(rows[person(nth)], name);
         delete r.field;
       });
+      OpenPubMerge.eachPicture(shapes, (s, name, nth) => {
+        const row = rows[person(nth)];
+        // (a picture that wasn't found leaves an empty frame to put one in; a place left over, nothing)
+        if (!putMerged(s, mergeValue(row, name)) && !row) delete s.placeholder;
+        delete s.merge_picture;
+      });
       // boxes whose text keeps fitting are fitted to the person's own words
-      for (const s of pg.shapes) {
+      for (const s of shapes) {
         if (!hit.has(s.seq) || !s.text || !s.text.fit || s.wordart || s.kind === 'table' || live.has(s.text.story)) continue;
         const at = src.shapes.findIndex((x) => x.seq === s.seq), keep = src.shapes[at];
         src.shapes[at] = s;
@@ -4280,6 +4449,11 @@
         try { layoutAgain(pi); fitOne(pi, s); } finally { src.shapes[at] = keep; fitting = false; fitExact.delete(s.seq); }
         layoutAgain(pi);
       }
+      return shapes;
+    };
+    const add = (pi, shapes, stories) => {
+      const src = doc.pages[pi], pg = clone(Object.assign({}, src, { shapes: [] }));
+      pg.shapes = shapes;
       // each copy's text is its own (linked boxes stay linked within a copy)
       const walk = (s) => {
         if (s.text && s.text.story && !s.from_master) { if (!stories.has(s.text.story)) stories.set(s.text.story, freshStory()); s.text.story = stories.get(s.text.story); }
@@ -4298,10 +4472,28 @@
       made.push([pg, stories]);
       out.push(pg);
     };
-    if (fill) {
+    const copy = (pi, person, stories) => add(pi, filled(pi, doc.pages[pi].shapes, person), stories);
+    if (how === 'catalogue') {
       doc.pages.forEach((p, pi) => {
-        const n = OpenPubMerge.eachField(p.shapes, owners, () => {});
-        for (let at = 0; at === 0 || (n && at < rows.length); at += n) { copy(pi, (nth) => at + nth, new Map()); if (at) delete out[out.length - 1].section; }
+        const b = catalogueBlock(pi);
+        if (!b) { copy(pi, () => 0, new Map()); return; }
+        const before = p.shapes.slice(0, p.shapes.indexOf(b.list[0])), after = p.shapes.filter((s) => !b.list.includes(s) && !before.includes(s));
+        for (let at = 0; at < rows.length; at += b.across * b.down) {
+          const items = [];
+          for (let k = 0; k < b.across * b.down && at + k < rows.length; k++) {
+            const one = filled(pi, b.list, () => at + k);
+            for (const s of one) { reseq(s); delete s.merge_area; shift(s, (k % b.across) * b.dx, Math.floor(k / b.across) * b.dy); }
+            restory(one);
+            items.push(...one);
+          }
+          add(pi, [...filled(pi, before, () => at), ...items, ...filled(pi, after, () => at)], new Map());
+          if (at) delete out[out.length - 1].section;
+        }
+      });
+    } else if (fill) {
+      doc.pages.forEach((p, pi) => {
+        const n = placesOn(p.shapes);
+        for (let at = 0; at === 0 || (n && at < rows.length); at += n || 1) { copy(pi, (nth) => at + nth, new Map()); if (at) delete out[out.length - 1].section; }
       });
     } else {
       rows.forEach((_, at) => { const stories = new Map(); doc.pages.forEach((p, pi) => {
@@ -4319,14 +4511,17 @@
   function makeCopies(fill) {
     if (!doc || busy || !mail.list) return;
     const places = mergePlaces();
+    if (mergeNames().pics.size && !mail.pics) { showNotes(['Some pictures come from the list. Choose Pictures folder first, to say where they are.'], 8000); return; }
     if (!places) { showNotes(['There is no field on the page yet. Click in some text, then choose Insert field.'], 7000); return; }
-    const total = fill ? doc.pages.reduce((n, p) => { const k = OpenPubMerge.eachField(p.shapes, owners, () => {}); return n + (k ? Math.ceil(mail.list.rows.length / k) : 1); }, 0) : doc.pages.length * mail.list.rows.length;
+    const total = fill === 'catalogue' ? 0 : fill ? doc.pages.reduce((n, p) => { const k = placesOn(p.shapes); return n + (k ? Math.ceil(mail.list.rows.length / k) : 1); }, 0) : doc.pages.length * mail.list.rows.length;
     if (total > 1000) { showNotes([`That would make ${total} pages: 1000 at most in one go. Use a shorter list.`], 8000); return; }
     if (masterMode) setMasterMode(false);
     const pages = mergedPages(fill);
     if (sel) showSel();
     send({ cmd: 'merged', doc: JSON.stringify(Object.assign({}, doc, { pages })) });
-    showNotes([`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} made. They open in a new window, ready to print or save.`], 7000);
+    const b = sheetsPlan('a4'), many = b.cols * b.rows; // small pages: badges, tickets
+    showNotes([`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} made. They open in a new window, ready to print or save.`]
+      .concat(pages.length > 1 && many > 1 ? [`To save paper, use File > Print > Print several to a sheet there: ${many} of these fit on a sheet of A4.`] : []), many > 1 ? 12000 : 7000);
   }
 
   // ---- header, footer and page numbers, as in Publisher (0.3.71) -----------------------------
@@ -6279,6 +6474,7 @@
       const pic = one ? picIn(shape) : null;
       if (pic) add(ctxItem(pic.image == null ? 'Add a picture…' : 'Change picture…', pic === shape && pic.image == null ? 'Enter' : '', () => replacePicture(pic)));
       if (pic && pic.image != null) add(ctxItem('Take the picture out', '', takeOutPicture));
+      if (pic && pic.merge_picture) add(ctxItem('No picture from the list', '', () => { commitEdit(); pushUndo(page); const f = selFrame(); if (f) delete f.merge_picture; rerender(page); updateButtons(); }));
       if (one && calendarHere()) {
         const y = calendarHere().yearOnly;
         add(ctxItem(y ? 'Next year' : 'Next month', '', () => changeCalendar({ step: 1 })));
@@ -8859,8 +9055,8 @@
   function drawFrames(wrap, scale) {
     for (const el of wrap.querySelectorAll('.op-shape')) {
       const s = el.opShape;
-      if (!s || !s.placeholder || s.image != null || !(s.w > 4) || !(s.h > 4)) continue;
-      const live = scale > 0 && !(s.from_master && !masterMode), least = Math.min(s.w, s.h);
+      if (!s || !s.placeholder || s.image != null || !(s.w > 4) || !(s.h > 4) || el.querySelector(':scope > .op-pic')) continue;
+      const named = s.merge_picture, live = scale > 0 && !named && !(s.from_master && !masterMode), least = Math.min(s.w, s.h);
       const f = mk('div', 'op-frame'), ask = mk('div', live ? 'op-ask' : 'op-sign');
       f.setAttribute('aria-hidden', 'true');
       if (scale > 0) f.style.outlineWidth = 1 / scale + 'px';
@@ -8870,6 +9066,11 @@
       ask.firstChild.style.width = ask.firstChild.style.height = sign + 'pt';
       if (live && s.w > size * 11.5 && s.h > sign + size * 2.6) {
         ask.appendChild(mk('span', '', 'Click to add a picture'));
+        ask.style.fontSize = size + 'pt';
+      }
+      if (named && scale > 0 && s.h > sign + size * 2.6) { // (its picture comes from a list)
+        ask.classList.add('op-named');
+        ask.appendChild(mk('span', '', '\u00ab' + named + '\u00bb'));
         ask.style.fontSize = size + 'pt';
       }
       f.appendChild(ask);
@@ -8894,6 +9095,7 @@
   /** Puts picture `index` (w x h px) in a frame, cut to the frame's shape. */
   function putInFrame(s, index, w, h) {
     delete s.placeholder;
+    delete s.merge_picture;
     s.kind = 'picture';
     if (s.shape_type === 1) s.shape_type = 75;
     s.image = index;
@@ -8911,12 +9113,15 @@
     commitEdit();
     cropMode = false;
     pushUndo(sel.page);
-    for (const at of ['image', 'crop', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency']) delete s[at];
-    s.kind = 'shape';
-    s.placeholder = true;
+    emptyFrame(s);
     rerender(sel.page);
     updateButtons();
     syncToolbar();
+  }
+  function emptyFrame(s) {
+    for (const at of ['image', 'crop', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency']) delete s[at];
+    s.kind = 'shape';
+    s.placeholder = true;
   }
 
   // ---- captions (0.3.85): web/captions.js says what each looks like
@@ -10020,6 +10225,7 @@
     if (pane === 'info') { fillInfo(); fillTemplateSave(); }
     if (pane === 'print' || pane === 'export') bookletInfo();
     if (pane === 'print' && !$('posterbox').hidden) posterInfo(true);
+    if (pane === 'print' && !$('sheetsbox').hidden) sheetsInfo(true);
     $('file').hidden = false;
     $('filebody').scrollTop = 0;
     if (cur) cur.focus();
@@ -10626,7 +10832,7 @@
           // empty text boxes added here and never typed in (a publication's own empty boxes are
           // usually spaces left to write in; the later boxes of linked text fill as text flows)
           if (sh.kind === 'text' && !sh.wordart && sh.text && sh.seq >= 1000000 && !chains.has(sh.text.story) && !textOfShape(sh).trim()) add(page, sh, 'Empty text box', 'Type in it or delete it');
-          if (sh.placeholder && sh.image == null) add(page, sh, 'Empty picture frame', 'Click it to add a picture, or delete it');
+          if (sh.placeholder && sh.image == null && !sh.merge_picture) add(page, sh, 'Empty picture frame', 'Click it to add a picture, or delete it');
           // a link to a page that has been deleted
           let dead = false;
           eachLinked([Object.assign({}, sh, { children: null })], (x) => { if (isPageLink(x.link) && pageOfLink(x.link, page) < 0) dead = true; });
@@ -11688,6 +11894,96 @@
     });
   }
 
+  // ---- several to a sheet (0.4.4) -------------------------------------------------------------
+  // Small pages (badges, tickets, postcards) side by side on each sheet, at their real size, as
+  // Publisher prints them; short lines round the edge show where to cut.
+  /** How the pages go on sheets of `paper`: { paper: [w, h], cols, rows, x, y (the first one) }. */
+  function sheetsPlan(paper) {
+    const p = PAPERS[paper] || PAPERS.a4, lay = (w, h) => {
+      const cols = Math.floor((w - 2 * POSTER.edge + 0.5) / doc.width), rows = Math.floor((h - 2 * POSTER.edge + 0.5) / doc.height);
+      return { paper: [w, h], cols, rows, x: (w - cols * doc.width) / 2, y: (h - rows * doc.height) / 2 };
+    };
+    const tall = lay(p[0], p[1]), wide = lay(p[1], p[0]);
+    return wide.cols * wide.rows > tall.cols * tall.rows ? wide : tall;
+  }
+  /** The pages (from 0) on each sheet. */
+  function sheetsPages(b, same) {
+    const n = b.cols * b.rows, all = doc.pages.map((p, i) => i), out = [];
+    if (n < 1) return out;
+    if (same) for (const i of all) out.push(new Array(n).fill(i));
+    else for (let i = 0; i < all.length; i += n) out.push(all.slice(i, i + n));
+    return out;
+  }
+  function sheetsInfo(fresh) {
+    if (!doc) return;
+    if (fresh) $('sheetswhat').value = doc.pages.length > 1 ? 'once' : 'same';
+    const paper = $('sheetspaper').value, b = sheetsPlan(paper), n = b.cols * b.rows, s = sheetsPages(b, $('sheetswhat').value === 'same').length;
+    $('sheetsinfo').textContent = n < 2 ? `These pages are too big to go side by side on ${paper.toUpperCase()}.` : `${b.cols} across and ${b.rows} down: ${n} to a sheet${b.paper[0] > b.paper[1] ? ', landscape' : ''}. ${s === 1 ? '1 sheet' : s + ' sheets'} of ${paper.toUpperCase()}.`;
+    $('sheetsgo').disabled = $('sheetspdf').disabled = n < 2 || busy;
+  }
+  function prepareSheets(b, pages) {
+    commitEdit();
+    select(0, null);
+    busy = true;
+    const style = document.createElement('style');
+    style.textContent = `@page { size: ${b.paper[0]}pt ${b.paper[1]}pt; margin: 0; }`;
+    document.head.appendChild(style);
+    const box = document.createElement('div');
+    box.id = 'printbook-out';
+    document.body.appendChild(box);
+    const wraps = [], failed = [], W = doc.width, H = doc.height;
+    for (const list of pages) {
+      const side = mk('div', 'bside pside');
+      side.style.width = b.paper[0] + 'pt';
+      side.style.height = b.paper[1] + 'pt';
+      list.forEach((page, k) => {
+        const slot = mk('div', 'bslot');
+        slot.dataset.page = page + 1;
+        slot.style.cssText = `left:${b.x + (k % b.cols) * W}pt;top:${b.y + Math.floor(k / b.cols) * H}pt;width:${W}pt;height:${H}pt`;
+        side.appendChild(slot);
+        try {
+          const wrap = OpenPub.renderPage(doc, page, { scale: 1, imageUrl, imageMask });
+          wrap.style.left = wrap.style.top = '0';
+          slot.appendChild(wrap);
+          wraps.push(wrap);
+        } catch (e) {
+          failed.push(`Page ${page + 1} couldn't be drawn: ${e && e.message ? e.message : e}`);
+        }
+      });
+      // where to cut: a short line at both ends of every edge
+      const cols = Math.min(b.cols, list.length), rows = Math.ceil(list.length / b.cols), long = 12;
+      const mark = (css) => { const d = mk('div', 'cutmark'); d.style.cssText = css; side.appendChild(d); };
+      for (let i = 0; i <= cols; i++) for (const y of [b.y - long - 3, b.y + rows * H + 3]) mark(`left:${b.x + i * W - 0.25}pt;top:${y}pt;width:0.5pt;height:${long}pt`);
+      for (let i = 0; i <= rows; i++) for (const x of [b.x - long - 3, b.x + cols * W + 3]) mark(`left:${x}pt;top:${b.y + i * H - 0.25}pt;width:${long}pt;height:0.5pt`);
+      box.appendChild(side);
+    }
+    for (const w of wraps) { try { w.opFinish(); } catch (e) { failed.push(`A page may not be drawn completely: ${e && e.message ? e.message : e}`); } }
+    document.body.classList.add('bookprint');
+    printRestore = () => {
+      printRestore = null;
+      busy = false;
+      pdfMax = null;
+      pdfSplit = null;
+      style.remove();
+      box.remove();
+      document.body.classList.remove('bookprint');
+      updateButtons();
+    };
+    return loadPictures(box).then((p) => notePictures(p, [...new Set(failed)]));
+  }
+  function doSheets(pdf) {
+    if (!doc || busy) return;
+    const b = sheetsPlan($('sheetspaper').value), pages = sheetsPages(b, $('sheetswhat').value === 'same');
+    if (b.cols * b.rows < 2) return;
+    hideFile();
+    busy = true;
+    preparePictures(pdf ? PDF_DPI : PRINT_DPI).then(() => prepareSheets(b, pages)).then(() => {
+      if (pdf) { send({ cmd: 'pdf', width: b.paper[0], height: b.paper[1], path: doSheets.path }); return; }
+      window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
+      window.print();
+    });
+  }
+
   // ---- events ------------------------------------------------------------------------------
 
   const on = (id, fn) => $(id).addEventListener('click', fn);
@@ -11711,6 +12007,16 @@
     $('printposter').setAttribute('aria-expanded', String(open));
     if (open) { posterInfo(true); $('posterbox').scrollIntoView({ block: 'nearest' }); }
   });
+  on('printsheet', () => {
+    const open = $('sheetsbox').hidden;
+    $('sheetsbox').hidden = !open;
+    $('printsheet').setAttribute('aria-expanded', String(open));
+    if (open) { sheetsInfo(true); $('sheetsbox').scrollIntoView({ block: 'nearest' }); }
+  });
+  onChange('sheetspaper', () => sheetsInfo(false));
+  onChange('sheetswhat', () => sheetsInfo(false));
+  on('sheetsgo', () => doSheets(false));
+  on('sheetspdf', () => doSheets(true));
   onChange('posterpage', () => posterInfo(false));
   onChange('posterpaper', () => posterInfo(false));
   onChange('postersize', () => posterInfo(false));
@@ -11839,11 +12145,11 @@
   $('listpick').addEventListener('change', async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
-    if (!f) return;
-    if (f.size > 5e6) { $('listsay').textContent = 'That file is too big for a list of people.'; return; }
-    $('listtext').value = OpenPubMerge.decode(new Uint8Array(await f.arrayBuffer()));
-    sayList();
+    await listFile(f);
   });
+  $('listsheet').addEventListener('change', listSheet);
+  on('mailfolder', () => askPictures(false));
+  on('mailcat', () => { closeMenus(); makeCopies('catalogue'); });
   on('addfile', () => {
     if (!doc || busy) return;
     fileMark = editMark();
@@ -11860,7 +12166,7 @@
   on('mailback', () => showPerson(Math.max(0, (mail.at || 0) - 1)));
   on('mailnext', () => showPerson(Math.min(mail.list.rows.length - 1, (mail.at || 0) + 1)));
   $('fieldbtn').addEventListener('click', fillFields, true);
-  $('mailgo').addEventListener('click', () => { $('mailfill').disabled = mergePlaces() < 2; }, true);
+  $('mailgo').addEventListener('click', () => { $('mailfill').disabled = mergePlaces() < 2; $('mailcat').disabled = !doc.pages.some((p, i) => catalogueBlock(i)); }, true);
   on('mailone', () => { closeMenus(); makeCopies(false); });
   on('mailfill', () => { closeMenus(); makeCopies(true); });
   on('qrcancel', () => answerQr('cancel'));
@@ -12393,7 +12699,7 @@
         document.execCommand('insertText', false, e.key);
       }
     }
-    else if (sel && e.key === 'Enter' && single() && sel.shape.placeholder) { e.preventDefault(); pickPicture(sel.page, sel.shape); }
+    else if (sel && e.key === 'Enter' && single() && sel.shape.placeholder && !sel.shape.merge_picture) { e.preventDefault(); pickPicture(sel.page, sel.shape); }
     else if (sel && e.key === 'Enter' && single()) {
       const target = cellSel ? rangeCells(cellSel)[0] : null;
       const el = shapeEl(sel.page, sel.shape);
@@ -12419,6 +12725,7 @@
     keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || tabAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
+    mergePictures,
     drag: (v) => {
       document.body.classList.toggle('drag', !!v);
       document.body.classList.toggle('dragpics', v === 2 && !!doc);
@@ -12509,7 +12816,7 @@
       setPattern,
       armTool, cancelTool, tool: () => tool, snapTargets, snap1, showCtx, hideCtx, openSwatches, hideSwatches, setArrows, picturesAdded,
       autosaveNow, docJsonLive, checkUnsaved, setUnsavedSince: (t) => { unsavedSince = t; },
-      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, addFrame, takeOutPicture, setCaption, picIn, pickPicture, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
+      editWordArt, endWordArt, setFit, textBottom, pushUndo, rerender, mail, sheetsPlan, doSheets, listFile, askPictures, insertMergePicture, catalogueBlock, build, selection: () => sel, insertFile, own, ownAsk, insertOwn, savePart, partAsk, addFrame, takeOutPicture, setCaption, picIn, pickPicture, setColours, setFontScheme, schemeColours, schemePart, insertPart, partOpts, partDate, fillParts, isHollow, meetFonts, chainOf, insertMergeField, showPerson, makeCopies, mergedPages, fitBoxToText, shrinkTextToFit, overflowing, openPick, closePick, applyPick,
       armLink, linkTo, breakLink, stepLinked, chainOf, linkSource, insertSymbol, insertPageNumber, waEditing: () => !!waEdit, setWrap, wrapModeOf, armPainter, paintSelection, paintShape, checkPublication, showCheck, copyLook, pasteLook,
       pickRows: () => pick.rows.map((d) => d.dataset.v), systemFonts: () => systemFonts, loadSystemFonts,
     },

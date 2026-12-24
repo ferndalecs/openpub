@@ -2638,8 +2638,11 @@
     }
     // (not 'op-' + kind: 'op-text' is the clipping text body, and a frame's outline reaches
     // outside the frame)
+    // (a mail merge being previewed: the frame has the person's own picture in it)
+    const own = shape;
+    if (shape.merge_picture && window.OpenPub.mergeRow && window.OpenPub.mergePicture) shape = window.OpenPub.mergePicture(shape) || shape;
     const d = el('div', 'op-shape op-kind-' + shape.kind);
-    d.opShape = shape;
+    d.opShape = own;
     if (runLink(shape)) d.title = linkTitle(shape.link);
     d.dataset.seq = shape.seq;
     d.style.left = pt(shape.x);

@@ -120,6 +120,18 @@ mod freeform_tests {
     }
 
     #[test]
+    fn merge_columns_and_quotation_marks() {
+        let c: Vec<String> = ["First name", "Price  £", ""].map(String::from).to_vec();
+        assert_eq!(merge_name(&c, 0, "First name").as_deref(), Some("First name"));
+        assert_eq!(merge_name(&c, 1, "Price £").as_deref(), Some("Price £"));
+        // (words somebody put in such marks, another column, a column without a name, none there)
+        assert_eq!(merge_name(&c, 0, "Bonjour"), None);
+        assert_eq!(merge_name(&c, 1, "First name"), None);
+        assert_eq!(merge_name(&c, 2, ""), None);
+        assert_eq!(merge_name(&c, 9, "First name"), None);
+    }
+
+    #[test]
     fn gradient_focus() {
         let two = vec![("#000000".to_string(), 0.0), ("#ffffff".to_string(), 1.0)];
         assert_eq!(focus_stops(&two, 0.0), two);
@@ -245,6 +257,11 @@ struct ContentsInfo {
     border_arts: Vec<(Vec<usize>, Vec<Vec<u8>>)>,
     /// shape seq -> which picture border it has
     border_art_of: HashMap<u32, u32>,
+    /// mail merge (0.4.4): the names of the list's columns, the picture frames that take their
+    /// picture from one (counted from 1), and the groups repeated for each row
+    merge_columns: Vec<String>,
+    merge_pictures: HashMap<u32, u32>,
+    merge_areas: HashSet<u32>,
 }
 
 fn ints(bs: &[Block]) -> Vec<u32> {
@@ -323,6 +340,21 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                     if let Some(v) = int(sub, 5) {
                         info.fits.insert(id, v);
                     }
+                }
+            }
+            // the columns of the mail merge list. (Where the list is, the chunk before says: that
+            // is somebody's file and is left alone.)
+            0x5d if info.merge_columns.is_empty() => {
+                let bs = chunk_blocks(d, *off);
+                for e in list(&bs, 2).unwrap_or(&[]).iter().take(255) {
+                    let name = match &e.val {
+                        BVal::List(sub) => match find(sub, 2).map(|b| &b.val) {
+                            Some(BVal::Str(s)) => s.clone(),
+                            _ => String::new(),
+                        },
+                        _ => String::new(),
+                    };
+                    info.merge_columns.push(name);
                 }
             }
             0x4c => {
@@ -406,6 +438,14 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
             // low byte is the wrap type (0x05 holds it for top-and-bottom)
             if let Some(v) = int(&bs, 0xb7).filter(|v| has(&bs, 0xb6) && (2..=202).contains(v) && *v != 75) {
                 info.crop_shapes.insert(*seq, v);
+            }
+            if *t == 0x01 {
+                if let Some(v) = int(&bs, 0x4a).filter(|v| *v > 0) {
+                    info.merge_pictures.insert(*seq, v);
+                }
+            }
+            if *t == 0x30 && int(&bs, 0xb4) == Some(1) {
+                info.merge_areas.insert(*seq);
             }
             if matches!(t, 0x01 | 0x10 | 0x20 | 0x30) || has(&bs, 0xaa) {
                 for id in [0x04u8, 0x05] {
@@ -556,6 +596,16 @@ fn scheme_shade(c: Option<u32>, base: Option<u32>, change: Option<u32>) -> Optio
 struct TextCtx<'a> {
     q: &'a QuillData,
     palette: &'a [[u8; 3]],
+    merge_columns: &'a [String],
+}
+
+/// The name of a column of the mail merge list as a field has it, if there is that column and it
+/// is called `shown` (ordinary words in «quotation marks» are never taken for a field).
+fn merge_name(columns: &[String], column: u32, shown: &str) -> Option<String> {
+    let tidy = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = tidy(columns.get(column as usize)?);
+    let good = !n.is_empty() && n.chars().count() <= 60 && !n.contains(|c: char| c.is_control() || c == '«' || c == '»');
+    (good && n == tidy(shown)).then_some(n)
 }
 
 impl TextCtx<'_> {
@@ -635,12 +685,18 @@ impl TextCtx<'_> {
                     continue;
                 }
                 let mut m = k;
-                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] && q.cdate[m] == q.cdate[k] && q.cguide[m] == q.cguide[k] {
+                while m <= mark && q.cprops[m] == q.cprops[k] && q.clink[m] == q.clink[k] && q.cdate[m] == q.cdate[k] && q.cguide[m] == q.cguide[k] && q.cmerge[m] == q.cmerge[k] {
                     m += 1;
                 }
                 // a date field is one run, in the look of its first letter
                 let date = q.cdate[k].and_then(|i| q.dates.get(i as usize));
                 if date.is_some() && k > 0 && q.cdate[k - 1] == q.cdate[k] {
+                    k = m;
+                    continue;
+                }
+                // ...and so is a place for a word from a list
+                let merge = q.cmerge[k].and_then(|i| q.merges.get(i as usize)).and_then(|(column, name)| merge_name(self.merge_columns, *column, name));
+                if merge.is_some() && k > 0 && q.cmerge[k - 1] == q.cmerge[k] {
                     k = m;
                     continue;
                 }
@@ -672,6 +728,9 @@ impl TextCtx<'_> {
                 }
                 if date.is_some() {
                     text = "#".into();
+                }
+                if let Some(name) = &merge {
+                    text = format!("«{name}»");
                 }
                 let guide = q.cguide[k].and_then(|i| q.guides.get(i as usize)).map(|g| {
                     let look = q.cprops.get(g.at).copied().flatten().map(|x| q.runs[x].clone()).unwrap_or_default().over(base_run);
@@ -711,7 +770,7 @@ impl TextCtx<'_> {
                         Some(t) if t != 1000 && (10..=6000).contains(&t) => t as f64 / 1000.0,
                         _ => 0.0,
                     },
-                    field: if let Some((p, _)) = date { Some(format!("date:{p}")) } else if rp.field == Some(5) { Some("page".into()) } else { None },
+                    field: if let Some(name) = merge { Some(format!("merge:{name}")) } else if let Some((p, _)) = date { Some(format!("date:{p}")) } else if rp.field == Some(5) { Some("page".into()) } else { None },
                     lang: date.map(|(_, l)| *l).or(rp.lang).filter(|l| *l > 0 && *l < 0x10000).unwrap_or(0),
                     highlight: None,
                     link: q.clink[k].and_then(|i| q.links.get(i as usize)).cloned(),
@@ -1460,7 +1519,11 @@ impl<'a> Conv<'a> {
             g.rotation = s.props.get(&0x04).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0);
             g.flip_h = s.flags & 0x40 != 0;
             g.flip_v = s.flags & 0x80 != 0;
-            for c in &s.children {
+            // (a catalogue's block: its first object is only the frame Publisher shows on screen)
+            g.merge_area = self.info.merge_areas.contains(&g.seq);
+            let frame = |c: &&EShape| g.merge_area && c.shape_type == 75 && c.text_id.is_none() && !c.props.contains_key(&0x104);
+            let inside: Vec<_> = s.children.iter().filter(|c| !frame(c)).collect();
+            for c in inside {
                 self.convert(c, Some(gm), from_master, &mut g.children);
             }
             out.push(g);
@@ -1618,6 +1681,9 @@ impl<'a> Conv<'a> {
         .into();
         // an empty picture frame: Publisher offers to put a picture in it, and so does OpenPub
         sh.placeholder = sh.kind == "shape" && sh.wordart.is_none() && s.props.get(&0x104).is_some_and(|pib| self.empty_frame(*pib));
+        if sh.placeholder {
+            sh.merge_picture = self.info.merge_pictures.get(&sh.seq).and_then(|n| merge_name(&self.info.merge_columns, *n - 1, self.info.merge_columns.get(*n as usize - 1)?));
+        }
         if is_text_box && sh.text.is_none() && sh.fill.is_none() && sh.line.is_none() {
             return; // an empty, invisible frame
         }
@@ -1879,7 +1945,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
             stories.insert(*id, (k, *a, *b));
         }
     }
-    let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), unbevelled: false, border_tiles: HashMap::new(), keyed: HashMap::new(), losses: Default::default(), counted: Default::default() };
+    let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette, merge_columns: &info.merge_columns }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), unbevelled: false, border_tiles: HashMap::new(), keyed: HashMap::new(), losses: Default::default(), counted: Default::default() };
     let masters: HashMap<u32, &PageInfo> = info.pages.iter().filter(|p| p.is_master).map(|p| (p.seq, p)).collect();
     let mut section = None;
     for p in info.pages.iter().filter(|p| !p.is_master) {

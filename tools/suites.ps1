@@ -54,6 +54,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'fittest', 90),
   @('samples\probe\probe-compat.pub', 'likepubtest', 60),
   @('samples\Worksheet_8.pub', 'mailtest', 90),
+  @('samples\Worksheet_8.pub', 'mergetest', 120),
+  @('samples\probe\merge-catalogue.pub', 'mergepubtest', 60),
   @('samples\Worksheet_8.pub', 'wordfiletest', 90),
   @('samples\Worksheet_8.pub', 'fixtest', 150),
   @('samples\Worksheet_8.pub', 'qrtest', 150),
