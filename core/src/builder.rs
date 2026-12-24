@@ -11,19 +11,42 @@ fn emu(v: u32) -> f64 {
 
 use crate::outline::{mso_array, outline};
 
-/// Gradient colours (fill colour at 0, second colour at 1) laid out for a focus (0-1): the fill
-/// colour at the focus, the gradient mirrored on either side of it.
+/// Gradient colours (fill colour at 0, second colour at 1) laid out for a focus (-1 to 1): 0 as
+/// they are, 1 or -1 the other way round, and anything between there and back - from the fill
+/// colour when it is above 0, from the second colour when below (0.4.2, tools/makeprobe33.vbs;
+/// Publisher draws them all with the turn in the middle).
 fn focus_stops(stops: &[(String, f64)], focus: f64) -> Vec<(String, f64)> {
-    if focus <= 0.01 {
+    let back = || stops.iter().rev().map(|(c, p)| (c.clone(), 1.0 - p));
+    if focus.abs() <= 0.005 {
         return stops.to_vec();
     }
-    // before the focus: from the second colour back to the fill colour
-    let mut out: Vec<(String, f64)> = stops.iter().rev().map(|(c, p)| (c.clone(), (1.0 - p) * focus)).collect();
-    if focus < 0.99 {
-        // after it: from the fill colour to the second colour again
-        out.extend(stops.iter().skip(1).map(|(c, p)| (c.clone(), focus + p * (1.0 - focus))));
+    if focus.abs() >= 0.995 {
+        return back().collect();
     }
+    let there: Vec<(String, f64)> = if focus > 0.0 { stops.to_vec() } else { back().collect() };
+    let mut out: Vec<(String, f64)> = there.iter().map(|(c, p)| (c.clone(), p / 2.0)).collect();
+    out.extend(there.iter().rev().skip(1).map(|(c, p)| (c.clone(), 1.0 - p / 2.0)));
     out
+}
+
+/// A colour given as a change of the fill's own (0x10PP01F0 darker, 0x10PP02F0 lighter; PP 255 for
+/// no change): the second colour of Publisher's one-colour blends (0.4.2).
+fn changed_color(c: u32, fill: &str) -> Option<String> {
+    if c >> 24 != 0x10 || c & 0xff != 0xf0 {
+        return None;
+    }
+    let k = ((c >> 16) & 0xff) as f64 / 255.0;
+    let mut out = String::from("#");
+    for i in 0..3 {
+        let v = u8::from_str_radix(fill.get(1 + i * 2..3 + i * 2)?, 16).ok()? as f64;
+        let v = match (c >> 8) & 0xf {
+            1 => v * k,
+            2 => 255.0 - (255.0 - v) * k,
+            _ => return None,
+        };
+        out.push_str(&format!("{:02x}", v.round() as u8));
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -102,8 +125,9 @@ mod freeform_tests {
         assert_eq!(focus_stops(&two, 0.0), two);
         // 100: the other way round
         assert_eq!(focus_stops(&two, 1.0), vec![("#ffffff".to_string(), 0.0), ("#000000".to_string(), 1.0)]);
-        // 50: second colour, fill colour in the middle, second colour
-        assert_eq!(focus_stops(&two, 0.5), vec![("#ffffff".to_string(), 0.0), ("#000000".to_string(), 0.5), ("#ffffff".to_string(), 1.0)]);
+        // 50: fill colour, second colour in the middle, fill colour; -50: the other way about
+        assert_eq!(focus_stops(&two, 0.5), vec![("#000000".to_string(), 0.0), ("#ffffff".to_string(), 0.5), ("#000000".to_string(), 1.0)]);
+        assert_eq!(focus_stops(&two, -0.5), vec![("#ffffff".to_string(), 0.0), ("#000000".to_string(), 0.5), ("#ffffff".to_string(), 1.0)]);
     }
 }
 
@@ -615,7 +639,16 @@ impl TextCtx<'_> {
                     k = m;
                     continue;
                 }
-                let rp = q.cprops[k].map(|x| q.runs[x].clone()).unwrap_or_default().over(base_run);
+                let own = q.cprops[k].map(|x| q.runs[x].clone()).unwrap_or_default();
+                let mut rp = own.over(base_run);
+                // (bold on words whose style is bold already turns it off, as in Word: 0.4.2, a
+                // note of the A4 guide's and a heading of Publisher's own newsletter)
+                if own.bold == Some(true) && base_run.bold == Some(true) {
+                    rp.bold = Some(false);
+                }
+                if own.italic == Some(true) && base_run.italic == Some(true) {
+                    rp.italic = Some(false);
+                }
                 let mut text = String::new();
                 let mut inline = None;
                 if m == k + 1 && q.chars[k] == 0xfffc {
@@ -781,7 +814,9 @@ struct Conv<'a> {
     images: Vec<Image>,
     image_of_blip: HashMap<u32, usize>,
     /// picture border number -> its tiles as pictures of the document (None: couldn't be drawn)
-    border_tiles: HashMap<u32, Option<Vec<usize>>>,
+    /// The shape being read has a bevel that isn't drawn.
+    unbevelled: bool,
+    border_tiles: HashMap<(u32, Option<[u8; 3]>), Option<(Vec<usize>, Vec<f64>)>>,
     /// keyed_image results: (picture, colour) -> picture with that colour see-through
     keyed: HashMap<(usize, u32), usize>,
     /// `Document::losses`, and the shapes already counted (a master page's are met on every page)
@@ -895,9 +930,10 @@ impl<'a> Conv<'a> {
         j
     }
 
-    /// The tiles of picture border `n`, drawn as PNG pictures (once per publication).
-    fn border_art(&mut self, n: u32) -> Option<Vec<usize>> {
-        if let Some(t) = self.border_tiles.get(&n) {
+    /// The tiles of picture border `n`, drawn as PNG pictures (once per publication and colour),
+    /// and how long each is along its edge (empty: all square).
+    fn border_art(&mut self, n: u32, tint: Option<[u8; 3]>) -> Option<(Vec<usize>, Vec<f64>)> {
+        if let Some(t) = self.border_tiles.get(&(n, tint)) {
             return t.clone();
         }
         let info = self.info;
@@ -905,17 +941,27 @@ impl<'a> Conv<'a> {
         if let Some((tiles, pictures)) = info.border_arts.get(n as usize) {
             if tiles.len() == 8 && pictures.len() <= 64 {
                 let mut at: Vec<Option<usize>> = Vec::new();
-                for p in pictures {
-                    let png = crate::metafile::to_png(p, true, 160, 160);
+                let shape: Vec<f64> = pictures.iter().map(|p| crate::metafile::wmf_size(p).map_or(1.0, |(w, h)| (w / h).clamp(0.1, 10.0))).collect();
+                for (p, k) in pictures.iter().zip(&shape) {
+                    let png = crate::metafile::to_png(p, true, (160.0 * k.max(1.0)) as u32, (160.0 / k.min(1.0)) as u32);
+                    let png = match tint {
+                        Some(c) => png.and_then(|b| crate::metafile::tinted(&b, c)),
+                        None => png,
+                    };
                     at.push(png.map(|bytes| {
                         self.images.push(Image { mime: "image/png".into(), bytes, orientation: 1 });
                         self.images.len() - 1
                     }));
                 }
-                made = tiles.iter().map(|t| at.get(*t).copied().flatten()).collect::<Option<Vec<usize>>>();
+                // (the tiles go round from the top left corner: 1 and 5 lie along, 3 and 7 stand)
+                let mut long: Vec<f64> = tiles.iter().enumerate().map(|(i, t)| { let k = shape.get(*t).copied().unwrap_or(1.0); [1.0, k, 1.0, 1.0 / k][i % 4] }).collect();
+                if long.iter().all(|k| (0.9..1.1).contains(k)) {
+                    long.clear();
+                }
+                made = tiles.iter().map(|t| at.get(*t).copied().flatten()).collect::<Option<Vec<usize>>>().map(|t| (t, long));
             }
         }
-        self.border_tiles.insert(n, made.clone());
+        self.border_tiles.insert((n, tint), made.clone());
         made
     }
 
@@ -961,8 +1007,21 @@ impl<'a> Conv<'a> {
         let mut slots = vec![scheme_shade(prop(0x181), prop(0x19e), prop(0x1a0)).unwrap_or_default()];
         let back_slot = scheme_shade(prop(0x183), prop(0x1a2), prop(0x1a4)).unwrap_or_default();
         if (4..=7).contains(&fill_type) {
-            let back = s.props.get(&0x183).and_then(|v| self.color(*v)).unwrap_or_else(|| "#ffffff".into());
-            f.angle = s.props.get(&0x18b).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0);
+            let back = s.props.get(&0x183).and_then(|v| changed_color(*v, &f.color).or_else(|| self.color(*v))).unwrap_or_else(|| "#ffffff".into());
+            let mut angle = s.props.get(&0x18b).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0);
+            // "focus" (percent): see focus_stops. An angle below 0 is half a turn on, which
+            // turns a there-and-back blend about.
+            let mut focus = s.props.get(&0x18c).map(|v| (*v as i32 as f64 / 100.0).clamp(-1.0, 1.0)).unwrap_or(0.0);
+            if angle < 0.0 {
+                angle += 180.0;
+                if focus.abs() > 0.005 && focus.abs() < 0.995 {
+                    focus = -focus;
+                }
+            }
+            // (the model's angle is where the last colour lies, clockwise from the top)
+            f.angle = (-angle).rem_euclid(360.0);
+            // (0x19c: how the colours are mixed; 0, in the ready-made ones, evenly)
+            f.blend = Some(if s.props.get(&0x19c).is_none_or(|v| v & 0x4000_0000 != 0) { "soft" } else { "even" }.into());
             // the colours from the fill colour (0) to the second colour (1): two, or a list of
             // colours and positions (0x197: WordArt's rainbow, chrome and gold styles)
             let mut stops: Vec<(String, f64)> = s
@@ -983,9 +1042,6 @@ impl<'a> Conv<'a> {
             if stops.len() < 2 {
                 stops = vec![(format!("{} {}", f.color, slots[0]), 0.0), (format!("{back} {back_slot}"), 1.0)];
             }
-            // "focus" (percent) is where the fill colour sits: 0 at the start, 100 at the end
-            // (the other way round), 50 in the middle with the second colour at both ends
-            let focus = s.props.get(&0x18c).map(|v| ((*v as i32).abs() as f64 / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
             stops = focus_stops(&stops, focus);
             // (each colour was carried with its scheme colour, if any, after a space)
             let marks: Vec<String> = stops.iter().map(|(c, _)| c.split_once(' ').map_or("", |x| x.1).to_string()).collect();
@@ -998,6 +1054,12 @@ impl<'a> Conv<'a> {
             }
             // from the middle out (the "from centre" and "from shape" styles)
             f.radial = fill_type == 5 || fill_type == 6;
+            if f.radial {
+                let part = |id: u16| s.props.get(&id).map(|v| *v as i32 as f64 / 65536.0).unwrap_or(0.0).clamp(0.0, 1.0);
+                let (l, t) = (part(0x18d), part(0x18e));
+                f.rect = Some([l, t, part(0x18f).max(l), part(0x190).max(t)]);
+                f.shaped = fill_type == 6;
+            }
             f.color = stops[0].0.clone();
             f.color2 = Some(stops[stops.len() - 1].0.clone());
             if stops.len() > 2 {
@@ -1022,6 +1084,19 @@ impl<'a> Conv<'a> {
             f.sc = Some(slots.join(","));
         }
         Some(f)
+    }
+
+    /// A glow (0x87f, with its "use" bit): its colour (0x840), how strong (0x842, 65536ths) and how
+    /// far it reaches (0x843; tools/makeprobe34.vbs).
+    fn glow(&self, s: &EShape) -> Option<Glow> {
+        if !s.props.get(&0x87f).is_some_and(|v| v & 0x10001 == 0x10001) {
+            return None;
+        }
+        let color = s.props.get(&0x840).copied()?;
+        let size = s.props.get(&0x843).map(|v| emu(*v)).filter(|r| (0.1..=400.0).contains(r))?;
+        let opacity = s.props.get(&0x842).map(|v| (*v as f64 / 65536.0).clamp(0.0, 1.0)).unwrap_or(1.0);
+        (opacity > 0.0).then_some(())?;
+        Some(Glow { color: self.color(color)?, sc: scheme_slot(color), opacity, size })
     }
 
     /// Line style from the property set starting at `base` (0x1c0 for the outline).
@@ -1325,12 +1400,13 @@ impl<'a> Conv<'a> {
             Some(v) if v & (1 << 20) != 0 => v & (1 << 4) != 0,
             _ => true,
         };
-        let color = self.color(b.props.get(&0x181).copied().unwrap_or(0))?;
+        // (no colour stored: white, as for any fill; black is stored as 0. 0.4.2)
+        let color = self.color(b.props.get(&0x181).copied().unwrap_or(0xff_ffff))?;
         let width = b.props.get(&0x1cb).map(|v| emu(*v)).unwrap_or(0.75);
         if !filled || width <= 0.0 {
             return None;
         }
-        Some(Line { color, sc: scheme_shade(Some(b.props.get(&0x181).copied().unwrap_or(0)), b.props.get(&0x19e).copied(), b.props.get(&0x1a0).copied()), width, ..Default::default() })
+        Some(Line { color, sc: scheme_shade(b.props.get(&0x181).copied(), b.props.get(&0x19e).copied(), b.props.get(&0x1a0).copied()), width, ..Default::default() })
     }
 
     fn convert(&mut self, s: &EShape, group: Option<GroupMap>, from_master: bool, out: &mut Vec<Shape>) {
@@ -1399,7 +1475,14 @@ impl<'a> Conv<'a> {
         if !is_table {
             sh.shadow = self.shadow(s);
             (sh.soft_edge, sh.reflection) = (soft_edge(s), reflection(s));
-            if !s.complex.contains_key(&0xc0) {
+            sh.glow = self.glow(s);
+            let bevel = bevel(s);
+            let flat = s.props.get(&0x285) == Some(&0) && [0x2c0, 0x2c1].iter().all(|p| s.props.get(p).is_none_or(|v| *v == 0));
+            if bevel.is_some() && flat {
+                // (a bevel is kept among the 3-D settings: with no depth and no turn it is all there is)
+                if s.complex.contains_key(&0xc0) || is_line { self.unbevelled = true } else { sh.bevel = bevel }
+            } else if !s.complex.contains_key(&0xc0) {
+                self.unbevelled = bevel.is_some();
                 sh.extrude = self.extrude(s);
                 // (some of Publisher's styles go back "for ever": to a point, nearly)
                 if let (Some(v), Some(d)) = (sh.extrude.as_mut().and_then(|e| e.view.as_mut()), s.props.get(&0x285)) {
@@ -1414,8 +1497,10 @@ impl<'a> Conv<'a> {
         }
         if let Some(&n) = self.info.border_art_of.get(&seq) {
             let size = s.props.get(&0x1cb).map(|v| emu(*v)).unwrap_or(0.0);
-            if let (true, Some(tiles)) = ((1.0..=400.0).contains(&size), self.border_art(n)) {
-                sh.border_art = Some(BorderArt { tiles, size });
+            // (a one-colour border takes the line's second colour: tools/makeprobe33.vbs, "A4 guide" p4)
+            let tint = s.props.get(&0x1c2).and_then(|v| resolve_color(*v, &self.info.palette)).filter(|c| *c != [0, 0, 0]);
+            if let (true, Some((tiles, long))) = ((1.0..=400.0).contains(&size), self.border_art(n, tint)) {
+                sh.border_art = Some(BorderArt { tiles, size, long });
                 sh.line = None;
             }
         }
@@ -1541,8 +1626,13 @@ impl<'a> Conv<'a> {
         if sh.link.is_none() {
             sh.link = s.complex.get(&0x382).and_then(|b| hlink_address(b));
         }
+        let unbevelled = std::mem::take(&mut self.unbevelled);
         if seq == 0 || self.counted.insert(seq) {
             self.count_losses(s, &sh);
+            // (a bevel on WordArt, or on a shape that has depth as well)
+            if unbevelled {
+                *self.losses.entry("bevel".into()).or_default() += 1;
+            }
         }
         out.push(sh);
     }
@@ -1582,6 +1672,18 @@ impl<'a> Conv<'a> {
 fn soft_edge(s: &EShape) -> Option<f64> {
     let on = s.props.get(&0x83f).is_some_and(|v| v & 0x10001 == 0x10001);
     s.props.get(&0x800).map(|v| emu(*v)).filter(|r| on && (0.1..=400.0).contains(r))
+}
+
+/// A bevel (among the 3-D settings, 0x2bf, when they are on): its width (0x298), height (0x299) and
+/// kind (0x29a, from 1; 5 when it doesn't say; tools/makeprobe34.vbs).
+fn bevel(s: &EShape) -> Option<Bevel> {
+    if !s.props.get(&0x2bf).is_some_and(|v| v & 0x8_0008 == 0x8_0008) {
+        return None;
+    }
+    let len = |id: u16| s.props.get(&id).map(|v| emu(*v)).filter(|v| (0.05..=1000.0).contains(v));
+    let (w, h) = (len(0x298)?, len(0x299)?);
+    let kind = s.props.get(&0x29a).copied().unwrap_or(5) as usize;
+    Some(Bevel { kind: BEVELS.get(kind.checked_sub(1)?)?.to_string(), w, h })
 }
 
 /// A reflection (0x8bf, with its "use" bit): how blurred (0x880), how strong at the top (0x881,
@@ -1758,7 +1860,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
             stories.insert(*id, (k, *a, *b));
         }
     }
-    let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), border_tiles: HashMap::new(), keyed: HashMap::new(), losses: Default::default(), counted: Default::default() };
+    let mut cv = Conv { info: &info, esc: &esc, text: quill.as_ref().map(|q| TextCtx { q, palette: &info.palette }), stories, cell_shapes, by_seq: by_seq.clone(), border_shapes, page_w, page_h, images: Vec::new(), image_of_blip: HashMap::new(), unbevelled: false, border_tiles: HashMap::new(), keyed: HashMap::new(), losses: Default::default(), counted: Default::default() };
     let masters: HashMap<u32, &PageInfo> = info.pages.iter().filter(|p| p.is_master).map(|p| (p.seq, p)).collect();
     let mut section = None;
     for p in info.pages.iter().filter(|p| !p.is_master) {

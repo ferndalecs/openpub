@@ -165,6 +165,17 @@ elif what == 'solid':
     check('...in the place Word wants it', not re.search(r'</a:sp3d>(?!</(?:wps|pic):spPr>)', a))
     check('the parallel ones have no depth, as Publisher draws them', 'extrusionH="0"' in a and 'legacyOblique' not in a)
     check('the one that looks the same has pictures of those with depth', b.count('<pic:pic') > a.count('<pic:pic') + 10 and 'extrusionH="457200"' not in b, (a.count('<pic:pic'), b.count('<pic:pic')))
+elif what == 'glow':
+    # (tools/glowtest.js) glows and bevels are Word's own, in both documents
+    for name, x in (('edit', body(files[0])), ('same', body(files[1]))):
+        glows = re.findall(r'<a:glow rad="(\d+)">', x)
+        check(f'{name}: glows are Word\'s own', len(glows) >= 11, len(glows))
+        kinds = set(re.findall(r'<a:bevelT [^>]*prst="(\w+)"', x))
+        check(f'{name}: all twelve kinds of bevel', len(kinds) == 12, kinds)
+        check(f'{name}: ...in the place Word wants them', not re.search(r'</a:sp3d>(?!</(?:wps|pic):spPr>)', x))
+        # (WordArt is a picture, glow and all, in the one that looks the same)
+        check(f'{name}: letters glow too', '<w14:glow ' in x or (name == 'same' and x.count('<pic:pic') >= 3), x.count('<pic:pic'))
+        check(f'{name}: blends that follow the shape or start in a corner', '<a:path path="shape">' in x and '<a:path path="rect">' in x)
 elif what == 'solidline':
     # (tools/solidlinetest.js) 3-D lines are Word's own plain bars in the document to edit, and
     # pictures in the one that looks the same

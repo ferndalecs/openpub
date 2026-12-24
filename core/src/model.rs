@@ -121,7 +121,8 @@ pub struct FontScheme {
 ///  14  (0.3.97) soft edges and reflections (`Shape::soft_edge`, `Shape::reflection`)
 ///  15  (0.3.99) 3-D shapes (`Shape::extrude`)
 ///  16  (0.4.1) table cells with a diagonal, or filled with a picture, blend or pattern
-pub const OPUB_FORMAT: u32 = 16;
+///  17  (0.4.2) glow and bevelled edges (`Shape::glow`, `Shape::bevel`)
+pub const OPUB_FORMAT: u32 = 17;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -227,6 +228,15 @@ pub struct FontMetrics {
     pub ascent: f64,
     pub descent: f64,
     pub gap: f64,
+    /// How far the font raises superscript and lowers subscript (0.4.2; 0: it doesn't say).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sup: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sub: f64,
+    /// The average width the font gives itself (0.4.2; 0: it doesn't say): letter spacing is a
+    /// share of this.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub avg: f64,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
@@ -388,6 +398,12 @@ pub struct Shape {
     /// A reflection under the shape (0.3.97).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reflection: Option<Reflection>,
+    /// A glow round the shape (0.4.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<Glow>,
+    /// Bevelled edges (0.4.2). (Not drawn on a shape that is a solid as well.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bevel: Option<Bevel>,
     /// 3-D (0.3.99): the shape as the front of a solid. (WordArt has its own: `WordArt::extrude`.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extrude: Option<Extrude>,
@@ -444,6 +460,46 @@ pub struct Reflection {
     /// How blurred it is, in points.
     #[serde(skip_serializing_if = "is_zero")]
     pub blur: f64,
+}
+
+/// Light round a shape's edges (0.4.2; Publisher's Glow).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Glow {
+    pub color: String,
+    /// The scheme colour it follows (see `Scheme`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sc: Option<String>,
+    pub opacity: f64,
+    /// How far out it reaches, in points.
+    pub size: f64,
+}
+
+impl Default for Glow {
+    fn default() -> Self {
+        Glow { color: "#ffc000".into(), sc: None, opacity: 0.6, size: 8.0 }
+    }
+}
+
+/// The names of the kinds of bevel, in the order Publisher numbers them (from 1), as DrawingML
+/// spells them.
+pub const BEVELS: [&str; 12] = ["relaxedInset", "circle", "slope", "cross", "angle", "softRound", "convex", "coolSlant", "divot", "riblet", "hardEdge", "artDeco"];
+
+/// Edges cut at a slant, or rounded, as if the shape stood out of the page (0.4.2).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Bevel {
+    /// One of `BEVELS`.
+    pub kind: String,
+    /// How far in from the edge it reaches, and how high it stands, in points.
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Default for Bevel {
+    fn default() -> Self {
+        Bevel { kind: "circle".into(), w: 6.0, h: 6.0 }
+    }
 }
 
 impl Default for Reflection {
@@ -596,11 +652,56 @@ pub struct Fill {
     /// The gradient runs out from the middle (`color` at the edges, `color2` in the middle).
     #[serde(skip_serializing_if = "is_false")]
     pub radial: bool,
+    /// How the colours run into each other (0.4.2). None: evenly, along a line half the shape
+    /// long each way from its middle (OpenPub's own until then). "even": evenly, from corner to
+    /// corner. "soft": as Publisher does it, slowly at both ends and mixed as light is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blend: Option<String>,
+    /// With `radial`: the box in the shape (left, top, right, bottom, 0-1) the colours run out
+    /// from, in boxes; or, `shaped`, in the shape's own outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rect: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub shaped: bool,
+}
+
+/// How far a "soft" blend has got (0-1) at `t` of the way: a bell curve's sum, quick in the middle
+/// (measured on Publisher's drawing of tools/makeprobe33.vbs).
+pub fn blend_ease(t: f64) -> f64 {
+    // the error function (Abramowitz and Stegun 7.1.26: right to 0.00000015)
+    fn erf(x: f64) -> f64 {
+        let k = 1.0 / (1.0 + 0.3275911 * x.abs());
+        let y = 1.0 - ((((1.061405429 * k - 1.453152027) * k + 1.421413741) * k - 0.284496736) * k + 0.254829592) * k * (-x * x).exp();
+        if x < 0.0 { -y } else { y }
+    }
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / std::f64::consts::SQRT_2));
+    (phi((t - 0.5) / 0.25) - phi(-2.0)) / (phi(2.0) - phi(-2.0))
+}
+
+/// Two colours ("#rrggbb") mixed as light is, `k` (0-1) of the second.
+pub fn mix_light(a: &str, b: &str, k: f64) -> Option<String> {
+    let rgb = |c: &str| -> Option<[f64; 3]> {
+        let h = c.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+        let mut o = [0.0; 3];
+        for (i, v) in o.iter_mut().enumerate() {
+            let s = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()? as f64 / 255.0;
+            *v = if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) };
+        }
+        Some(o)
+    };
+    let (a, b) = (rgb(a)?, rgb(b)?);
+    let mut out = String::from("#");
+    for i in 0..3 {
+        let l = a[i] + (b[i] - a[i]) * k;
+        let s = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+        out.push_str(&format!("{:02x}", (s * 255.0).round().clamp(0.0, 255.0) as u8));
+    }
+    Some(out)
 }
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, pattern: None, back: None, stops: Vec::new(), radial: false }
+        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
     }
 }
 
@@ -628,6 +729,18 @@ pub fn pattern_blend(f: &Fill) -> Option<String> {
 pub struct BorderArt {
     pub tiles: Vec<usize>,
     pub size: f64,
+    /// How long each tile is along its edge, in sizes (0.4.2; empty: they are square).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub long: Vec<f64>,
+}
+
+impl BorderArt {
+    /// How many tiles fit along an edge `w` long between its corners, and how long each comes out.
+    pub fn along(&self, tile: usize, w: f64, size: f64) -> (usize, f64) {
+        let long = self.long.get(tile).copied().filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.1, 20.0);
+        let n = (((w - 2.0 * size) / (size * long)).round().max(0.0) as usize).min(400);
+        (n, (w - 2.0 * size) / n.max(1) as f64)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

@@ -70,7 +70,8 @@ const check = (name, cond, detail) => {
     check('the notices are read and shown', notice(0, on)[0] === '(Continued on page 2)' && notice(1, from)[0] === '(Continued from page 1)', [notice(0, on), notice(1, from)]);
     const shown = (i, s) => T.flowLines(flowOf(i, s), T.shapeEl(i, s), s).lines;
     check('...one on its own line under two of text', shown(0, on).length === 3 && Math.abs(Math.max(...shown(0, on).map((l) => l.y)) - 45.5) < 1.2, shown(0, on).map((l) => l.y));
-    check('...the other on the first line, the text below it', Math.abs(Math.min(...shown(1, from).map((l) => l.y)) - 13.54) < 1.2 && Math.abs(lines(1, from)[0] - 29.5) < 1.2, shown(1, from).map((l) => l.y).sort((x, y) => x - y).slice(0, 3));
+    // (after an empty line: in Publisher's PDF of this file the text starts on the third)
+    check('...the other on the first line, the text below it', Math.abs(Math.min(...shown(1, from).map((l) => l.y)) - 13.54) < 1.2 && Math.abs(lines(1, from)[0] - 45.5) < 1.2, shown(1, from).map((l) => l.y).sort((x, y) => x - y).slice(0, 3));
     T.select(0, on); await wait(150);
     T.showTab('textbox'); await wait(150);
     check('the button is lit', !$('contbtn').disabled && $('contbtn').classList.contains('on'));

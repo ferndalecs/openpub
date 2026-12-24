@@ -102,6 +102,7 @@
         mark(s.recolor, ['color'], w * 0.3);
         mark(s.shadow, ['color'], 0.0005);
         mark(s.extrude, ['color'], 0.0005);
+        mark(s.glow, ['color'], 0.0005);
         if (s.text) paras(s.text.paras);
         for (const c of (s.table && s.table.cells) || []) {
           fill(c.fill, w / s.table.cells.length);

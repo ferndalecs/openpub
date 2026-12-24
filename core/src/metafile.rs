@@ -32,6 +32,40 @@ pub fn to_png(data: &[u8], is_wmf: bool, w: u32, h: u32) -> Option<Vec<u8>> {
     Some(png)
 }
 
+/// The width and height a WMF drawing says it has, in its own units.
+pub fn wmf_size(data: &[u8]) -> Option<(f64, f64)> {
+    let body = if data.len() > 22 && data[..4] == [0xd7, 0xcd, 0xc6, 0x9a] { &data[22..] } else { data };
+    let i16_at = |o: usize| body.get(o..o + 2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64);
+    let mut p = 18;
+    for _ in 0..200 {
+        let size = u32::from_le_bytes(body.get(p..p + 4)?.try_into().ok()?) as usize;
+        if !(3..1_000_000).contains(&size) {
+            return None;
+        }
+        // META_SETWINDOWEXT: height, width
+        if body.get(p + 4..p + 6)? == [0x0c, 0x02] {
+            let (h, w) = (i16_at(p + 6)?.abs(), i16_at(p + 8)?.abs());
+            return (w > 0.0 && h > 0.0).then_some((w, h));
+        }
+        p += size * 2;
+    }
+    None
+}
+
+/// The same picture in shades of one colour: black becomes the colour, white stays white.
+pub fn tinted(png: &[u8], color: [u8; 3]) -> Option<Vec<u8>> {
+    let mut im = image::load_from_memory(png).ok()?.into_rgba8();
+    for p in im.pixels_mut() {
+        let l = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+        for k in 0..3 {
+            p[k] = (color[k] as u32 + (255 - color[k] as u32) * l / 255) as u8;
+        }
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgba8(im).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
+}
+
 /// One drawing pass: BGRA pixels of the picture drawn on a plain background.
 #[cfg(windows)]
 fn draw(data: &[u8], is_wmf: bool, w: u32, h: u32, background: u8) -> Option<Vec<u8>> {

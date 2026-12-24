@@ -4507,7 +4507,7 @@
     let look = null;
     if (!editing && sel && sel.shapes.length === 1 && !sel.shape.wordart && sel.shape.kind !== 'table' && sel.shape.kind !== 'group') {
       const s = sel.shape;
-      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind };
+      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, glow: s.glow ? clone(s.glow) : null, bevel: s.bevel ? clone(s.bevel) : null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind };
     }
     return text || look ? { text, look } : null;
   }
@@ -4522,6 +4522,8 @@
       if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
       if (t.look.soft_edge) shape.soft_edge = t.look.soft_edge; else delete shape.soft_edge;
       if (t.look.reflection) shape.reflection = clone(t.look.reflection); else delete shape.reflection;
+      if (t.look.glow) shape.glow = clone(t.look.glow); else delete shape.glow;
+      if (t.look.bevel && OpenPub.canBeBevelled(shape)) shape.bevel = clone(t.look.bevel); else delete shape.bevel;
       if (t.look.extrude && OpenPub.canBeSolid(shape)) shape.extrude = clone(t.look.extrude); else delete shape.extrude;
     }
     if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
@@ -4677,8 +4679,7 @@
       if (!s.fill || (s.fill.color || '').toLowerCase() === '#ffffff') s.fill = { color: '#1e88e5', opacity: s.fill ? s.fill.opacity : 1 };
       delete s.fill.color2;
       delete s.fill.angle;
-      delete s.fill.stops;
-      delete s.fill.radial;
+      for (const k of ['stops', 'radial', 'blend', 'rect', 'shaped']) delete s.fill[k];
       s.fill.pattern = bits.toLowerCase();
       s.fill.back = s.fill.back || '#ffffff';
     });
@@ -4689,12 +4690,12 @@
       if (!s.fill || s.fill.image != null || s.kind === 'line') return;
       // (a gradient set here has the two colours chosen: a file's own colour list and
       // middle-out style go)
-      delete s.fill.stops;
-      delete s.fill.radial;
+      for (const k of ['stops', 'radial', 'blend', 'rect', 'shaped']) delete s.fill[k];
       if (dir === null) { delete s.fill.color2; delete s.fill.angle; return; }
       delete s.fill.pattern;
       delete s.fill.back;
       s.fill.color2 = color2 || s.fill.color2 || $('fill2').value;
+      s.fill.blend = 'soft'; // (as Publisher blends the gradients made in it: 0.4.2)
       if (dir !== undefined) s.fill.angle = dir;
       else if (s.fill.angle == null) s.fill.angle = 180;
     });
@@ -4730,6 +4731,7 @@
       const was = s.extrude && s.extrude.view && s.extrude.view.depth;
       s.extrude = Object.assign({ dx: 0, dy: 0 }, s.extrude, { view: Object.assign(clone(view), was > 0 && was <= 400 ? { depth: was } : {}) });
       delete s.shadow;
+      delete s.bevel; // (its edges are the solid's now)
     });
   }
   function setDepth(v) {
@@ -4744,6 +4746,31 @@
   }
   function setReflection(look) {
     editShapes((s) => { if (look) s.reflection = clone(look); else delete s.reflection; });
+  }
+  // ---- glow and bevelled edges (0.4.2): Publisher's sizes and kinds, under its names
+  const GLOWS = [5, 8, 11, 18];
+  const BEVELS = [['circle', 'Circle'], ['relaxedInset', 'Relaxed inset'], ['cross', 'Cross'], ['coolSlant', 'Cool slant'], ['angle', 'Angle'], ['softRound', 'Soft round'],
+    ['convex', 'Convex'], ['slope', 'Slope'], ['divot', 'Divot'], ['riblet', 'Riblet'], ['hardEdge', 'Hard edge'], ['artDeco', 'Art deco']];
+  /** The colour a new glow gets: the first of the publication's scheme that is a colour. */
+  function glowColour() {
+    const S = OpenPubSchemes, colors = doc && doc.scheme && doc.scheme.colors;
+    const vivid = (c) => { const v = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return Math.max(...v) - Math.min(...v) > 60 && Math.max(...v) > 120; };
+    if (colors && colors.length >= 8 && colors.every(isHex)) for (const i of S.ACCENTS) if (vivid(colors[i])) return colors[i].toLowerCase();
+    return '#f9a825';
+  }
+  function setGlow(size, color) {
+    editShapes((s) => {
+      if (!(size > 0)) { delete s.glow; return; }
+      s.glow = Object.assign({ color: glowColour(), opacity: 0.6 }, s.glow, { size: Math.min(100, size) }, isHex(color) ? { color } : {});
+    });
+  }
+  function setBevel(kind) {
+    editShapes((s) => {
+      if (!kind) { delete s.bevel; return; }
+      if (!OpenPub.canBeBevelled(s)) return;
+      s.bevel = Object.assign({ w: 6, h: 6 }, s.bevel, { kind });
+      delete s.extrude; // (edges or depth: OpenPub draws one of them)
+    });
   }
   /** Fills the Effects menu: the selected object itself with each choice. */
   function fillEffects() {
@@ -4769,7 +4796,7 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); pick(c.value); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
-        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art', 'extrude']) delete s[k];
+        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art', 'extrude', 'glow', 'bevel']) delete s[k];
         Object.assign(s, { x: 4, y: 4, w, h, seq: 1, rotation: 0 }, c.show(z));
         if (bare || p.border_art) s.fill = { color: '#9aa5b1', opacity: 1 };
         if (s.line && s.line.width) s.line.width = Math.max(0.5, s.line.width * z);
@@ -4794,6 +4821,22 @@
     group('Reflection', 20, [{ key: 'r0', name: 'None', title: 'No reflection', value: null, show: () => ({}) }].concat(REFLECTIONS.map((q, i) => (
       { key: 'r' + (i + 1), name: q.name, title: q.title, value: q.look, show: (z) => ({ reflection: Object.assign({}, q.look, { distance: q.look.distance * z, blur: 0 }) }) }))),
     r ? 1 + REFLECTIONS.findIndex((q) => Math.abs(q.look.size - r.size) < 0.02 && Math.abs(q.look.distance - (r.distance || 0)) < 0.5) || -1 : 0, setReflection);
+    const g = p.glow && p.glow.size > 0 ? p.glow : null, gc = g && isHex(g.color) ? g.color : glowColour();
+    group('Glow', 34, [{ key: 'g0', name: 'None', title: 'No glow', value: 0, show: () => ({}) }].concat(GLOWS.map((v) => (
+      { key: 'g' + v, name: v + ' pt', title: `Glow, ${v} pt`, value: v, show: () => ({ glow: { color: gc, opacity: g && g.opacity > 0 ? g.opacity : 0.6, size: v * 0.4 } }) }))),
+    g ? 1 + GLOWS.findIndex((v) => Math.abs(v - g.size) < 0.3) || -1 : 0, setGlow);
+    const gl = mk('label', 'popfield', 'Glow colour '), gi = mk('input', '');
+    Object.assign(gi, { type: 'color', id: 'fxglow', value: gc, title: 'The colour of the glow' });
+    gi.setAttribute('aria-label', 'Glow colour');
+    wireColourBox(gi);
+    gi.addEventListener('change', () => { closeMenus(); setGlow(g ? g.size : 8, gi.value); });
+    gl.appendChild(gi);
+    pop.appendChild(gl);
+    if (OpenPub.canBeBevelled(p)) {
+      group('Bevel (edges that catch the light)', 34, [{ key: 'b0', name: 'None', title: 'Plain edges', value: null, show: () => ({}) }].concat(BEVELS.map(([k, name]) => (
+        { key: 'b-' + k, name, title: `Bevel: ${name.toLowerCase()}`, value: k, show: () => ({ bevel: { kind: k, w: 5, h: 5 } }) }))),
+      p.bevel ? 1 + BEVELS.findIndex((q) => q[0] === p.bevel.kind) || -1 : 0, setBevel);
+    }
     if (!OpenPub.canBeSolid(p)) return;
     const x = p.extrude && p.extrude.view, off = (a, b) => ['ox', 'oy', 'rot_x', 'rot_y'].reduce((t, k) => t + Math.abs((a[k] || 0) - (b[k] || 0)), 0);
     group('3-D', 34, [{ key: 'd0', name: 'None', title: 'Flat', value: null, show: () => ({}) }].concat(SOLIDS.map((q, i) => (
@@ -5954,7 +5997,7 @@
         add(ctxItem(y ? 'Another year…' : 'Another month…', '', calAsk));
       }
       if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { openRibbonMenu('picture', 'recbtn'); }));
-      if (one && fxShapes().length) add(ctxItem('Soft edges, reflection, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
+      if (one && fxShapes().length) add(ctxItem('Soft edges, glow, bevel, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
       if (pic) add(ctxItem('Caption…', '', () => { openRibbonMenu('picture', 'capbtn'); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
@@ -8126,7 +8169,7 @@
       if (color) {
         const old = s.fill && !s.fill.image ? s.fill : null;
         s.fill = { color, opacity: old && old.opacity != null ? old.opacity : 1 };
-        if (old && old.color2) { s.fill.color2 = old.color2; if (old.angle) s.fill.angle = old.angle; }
+        if (old && old.color2) { s.fill.color2 = old.color2; if (old.angle) s.fill.angle = old.angle; if (old.blend) s.fill.blend = old.blend; }
         if (old && old.pattern) { s.fill.pattern = old.pattern; s.fill.back = old.back || '#ffffff'; }
       }
       else delete s.fill;
@@ -8734,7 +8777,7 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); recolourPicture(key === 'none' ? null : key); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
-        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'reflection', 'extrude']) delete s[k];
+        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'reflection', 'extrude', 'glow', 'bevel']) delete s[k];
         Object.assign(s, { x: 0, y: 0, w, h, seq: 1, rotation: 0, line: null, gray: key === 'gray', recolor: isHex(key) ? { color: key } : undefined });
         const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
         wrap.setAttribute('aria-hidden', 'true');
@@ -9553,6 +9596,7 @@
     wordart_near: () => null,
     // (since 0.3.99 only of lines and tables; in files saved before that, of any shape)
     shape_3d: (n) => `The 3-D effect on ${n} object${n > 1 ? "s isn't" : " isn't"} drawn. If this was saved in OpenPub 0.3.99 or older, open the Publisher file again to see ${n > 1 ? 'them' : 'it'} in 3-D.`,
+    bevel: (n) => `The shaped edges (bevel) of ${n} WordArt, line or 3-D object${n > 1 ? "s aren't" : " isn't"} drawn.`,
     shadow_kind: (n) => `${n} shadow${n > 1 ? 's are' : ' is'} drawn as a plain shadow, not Publisher's soft or slanted one.`,
     // (files opened from Publisher and saved before 0.3.97, which reads them)
     effect: (n) => `Soft edges or a reflection on ${n} object${n > 1 ? 's were' : ' was'} left out when this was made from the Publisher file. Open the Publisher file again to have ${n > 1 ? 'them' : 'it'}.`,
@@ -10845,7 +10889,7 @@
         // (the lines of words round a circle lie outside and inside it; a reflection hangs below)
         const round = s.wordart && s.shape_type >= 144 && s.shape_type <= 147 && /\n/.test(String(s.wordart.text || '').trim());
         const mirror = s.reflection ? (s.reflection.size || 0) * b.h + (s.reflection.distance || 0) + 4 : 0;
-        const m = Math.ceil(Math.max(6, shadow, mirror, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2,
+        const m = Math.ceil(Math.max(6, shadow, mirror, s.glow && s.glow.size > 0 ? Math.min(400, s.glow.size) + 4 : 0, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2,
           ...(solid ? [b.x - solid[0], b.y - solid[1], solid[2] - b.x - b.w, solid[3] - b.y - b.h].map((v) => Math.min(1000, v + 2)) : [])));
         const crop = { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m };
         const dpi = Math.max(72, Math.min(200, 4000 * 72 / Math.max(crop.w, crop.h)));

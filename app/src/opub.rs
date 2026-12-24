@@ -94,6 +94,14 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 17) a glow or a bevel
+    fn lit(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(lit),
+            serde_json::Value::Object(o) => ["glow", "bevel"].iter().any(|k| o.get(*k).is_some_and(|x| x.is_object())) || o.values().any(lit),
+            _ => false,
+        }
+    }
     // (format 15) a 3-D shape (`fields` is of what is inside `v`; WordArt always had its own)
     fn solid(v: &serde_json::Value, wordart: bool) -> bool {
         match v {
@@ -115,7 +123,9 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
         }
     }
     // (format 7) no page number on the first page
-    let needed = if rich_cells(doc, false) {
+    let needed = if lit(doc) {
+        17
+    } else if rich_cells(doc, false) {
         16
     } else if solid(doc, false) {
         15
@@ -521,6 +531,22 @@ mod tests {
         letters.pages[0].shapes[0].wordart.as_mut().unwrap().extrude = depth();
         write(&letters, &hl).unwrap();
         assert_eq!(read(&hl).unwrap().format, 1);
+        // a glow or a bevel is format 17; a gradient's blend is no reason for a warning
+        let mut lit = doc_with_wordart(136);
+        lit.pages[0].shapes[0].glow = Some(openpub_core::model::Glow { size: 11.0, ..Default::default() });
+        write(&lit, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].glow.as_ref().unwrap().size), (17, 11.0));
+        let mut cut = doc_with_wordart(136);
+        cut.pages[0].shapes[0].bevel = Some(openpub_core::model::Bevel { kind: "slope".into(), ..Default::default() });
+        write(&cut, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].bevel.as_ref().unwrap().kind.as_str()), (17, "slope"));
+        let mut blend = doc_with_wordart(136);
+        blend.pages[0].shapes[0].fill = Some(openpub_core::model::Fill { color: "#ff0000".into(), color2: Some("#0000ff".into()), blend: Some("soft".into()), ..Default::default() });
+        write(&blend, &hl).unwrap();
+        let back = read(&hl).unwrap();
+        assert_eq!((back.format, back.pages[0].shapes[0].fill.as_ref().unwrap().blend.as_deref()), (1, Some("soft")));
         // from a later OpenPub with a higher format number and a field this one doesn't know
         let later = dir.join("later.opub");
         {

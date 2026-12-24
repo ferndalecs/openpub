@@ -129,15 +129,19 @@ fn read_metrics(data: &[u8]) -> Option<FontMetrics> {
     }
     let hhea = *tables.get(&b"hhea".to_vec())?;
     let (h_asc, h_desc, h_gap) = (i16_at(hhea + 4)?, i16_at(hhea + 6)?, i16_at(hhea + 8)?);
+    let (mut sup, mut sub, mut avg) = (0.0, 0.0, 0.0);
     if let Some(&os2) = tables.get(&b"OS/2".to_vec()) {
+        // (where the font wants its small raised and lowered letters: Publisher does as it says)
+        let part = |o: usize| i16_at(o).map(|v| v / upem).filter(|v| (0.0..1.0).contains(v)).unwrap_or(0.0);
+        (sup, sub, avg) = (part(os2 + 24), part(os2 + 16), part(os2 + 2));
         if u16_at(os2)? >= 2 {
             let (a, d, g) = (i16_at(os2 + 68)?, i16_at(os2 + 70)?, i16_at(os2 + 72)?);
             if a > 0.0 && a - d > 0.0 {
-                return Some(FontMetrics { ascent: a / upem, descent: -d / upem, gap: g.max(0.0) / upem });
+                return Some(FontMetrics { ascent: a / upem, descent: -d / upem, gap: g.max(0.0) / upem, sup, sub, avg });
             }
         }
     }
-    Some(FontMetrics { ascent: h_asc / upem, descent: -h_desc / upem, gap: h_gap.max(0.0) / upem })
+    Some(FontMetrics { ascent: h_asc / upem, descent: -h_desc / upem, gap: h_gap.max(0.0) / upem, sup, sub, avg })
 }
 
 /// Metrics of an installed font family, if it is installed.

@@ -62,7 +62,7 @@ const check = (name, cond, detail) => {
     const stopsDrawn = w15 && T.shapeEl(0, w15).querySelectorAll('linearGradient stop').length;
     check('...and draws them', stopsDrawn >= 5, stopsDrawn);
     const w12 = byText('WordArt 12');
-    check('a "from the centre" gradient is drawn from the middle out', w12 && w12.fill.radial && !!T.shapeEl(0, w12).querySelector('radialGradient'), w12 && w12.fill);
+    check('a "from the centre" gradient is drawn from the middle out', w12 && w12.fill.radial && !!T.shapeEl(0, w12).querySelector('radialGradient, pattern path, pattern rect'), w12 && w12.fill);
     const w26 = byText('WordArt 26');
     check('focus 50 puts the fill colour in the middle', w26 && w26.fill.stops && w26.fill.stops.length === 3 && Math.abs(w26.fill.stops[1][1] - 0.5) < 0.01, w26 && w26.fill);
     // ---- WordArt shapes (0.3.15): slant up rises from left to right, deflate pinches the middle

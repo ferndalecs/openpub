@@ -7,7 +7,7 @@
 //! shape's fill, outline and shadow as Word 2010 text effects. Office shape types map to
 //! DrawingML presets (adjust values converted), shadows to hard outer shadows.
 
-use crate::model::{Cell, Document, ExactText, Fill, Line, Para, Reflection, Run, Shadow, Shape, Table, TextBody, BorderArt, Image, VisPiece};
+use crate::model::{Glow, BEVELS, Cell, Document, ExactText, Fill, Line, Para, Reflection, Run, Shadow, Shape, Table, TextBody, BorderArt, Image, VisPiece};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -484,17 +484,17 @@ fn border_picture(images: &[Image], b: &BorderArt, w: f64, h: f64) -> Option<Vec
         let scaled = image::imageops::resize(&tiles[t], tw, th, image::imageops::FilterType::Triangle);
         image::imageops::overlay(&mut out, &scaled, (x * k).round() as i64, (y * k).round() as i64);
     };
-    let nx = ((w / size).round() as usize).clamp(2, 400);
-    let ny = ((h / size).round() as usize).clamp(2, 400);
-    let ex = (w - 2.0 * size) / (nx - 2).max(1) as f64;
-    let ey = (h - 2.0 * size) / (ny - 2).max(1) as f64;
-    for i in 0..nx.saturating_sub(2) {
-        put(1, size + i as f64 * ex, 0.0, ex, size);
-        put(5, size + i as f64 * ex, h - size, ex, size);
-    }
-    for j in 0..ny.saturating_sub(2) {
-        put(7, 0.0, size + j as f64 * ey, size, ey);
-        put(3, w - size, size + j as f64 * ey, size, ey);
+    for t in [1, 3, 5, 7] {
+        let (n, e) = b.along(t, if t % 4 == 1 { w } else { h }, size);
+        for i in 0..n {
+            let at = size + i as f64 * e;
+            match t {
+                1 => put(1, at, 0.0, e, size),
+                5 => put(5, at, h - size, e, size),
+                7 => put(7, 0.0, at, size, e),
+                _ => put(3, w - size, at, size, e),
+            }
+        }
     }
     put(0, 0.0, 0.0, size, size);
     put(2, w - size, 0.0, size, size);
@@ -546,6 +546,16 @@ fn upright_jpeg(b: &[u8]) -> Vec<u8> {
 
 fn is_symbol_font(font: &str) -> bool {
     matches!(font.to_ascii_lowercase().as_str(), "symbol" | "wingdings" | "wingdings 2" | "wingdings 3" | "webdings")
+}
+
+/// What a run's letter spacing ("tracking") adds after each letter, in points: Publisher takes a
+/// share of the font's average width, the same for every letter, in whole 600ths of an inch.
+fn tracked(r: &Run) -> f64 {
+    if r.tracking <= 0.0 || r.tracking == 1.0 {
+        return 0.0;
+    }
+    let avg = crate::fonts::metrics(&r.font).map(|m| m.avg).filter(|v| *v > 0.0).unwrap_or(0.5);
+    ((r.tracking - 1.0) * avg * r.size * 600.0 / 72.0).round() * 72.0 / 600.0
 }
 
 /// Fallback single-spaced line height (multiple of the font size) and average character width
@@ -1219,7 +1229,7 @@ impl<'a> Exporter<'a> {
             Some(fill) if fill.image.is_none() => g.push_str(&self.fill_xml(Some(fill))),
             _ => {}
         }
-        if s.line.is_some() || s.shadow.is_some() || s.reflection.is_some() || s.soft_edge.is_some() || s.extrude.is_some() {
+        if s.line.is_some() || s.shadow.is_some() || s.reflection.is_some() || s.soft_edge.is_some() || s.extrude.is_some() || s.glow.is_some() || s.bevel.is_some() {
             g.push_str(&ln_xml(s.line.as_ref(), inset_shape(s)));
         }
         g.push_str(&effects_xml(s));
@@ -1253,13 +1263,20 @@ impl<'a> Exporter<'a> {
         if f.color2.is_some() {
             let gs: String = grad_stops(f).iter().map(|(c, at)| format!("<a:gs pos=\"{}\">{}</a:gs>", (at * 100000.0).round() as i64, col(c))).collect();
             if f.radial {
+                if let Some([l, t, r, b]) = f.rect {
+                    let part = |v: f64| (v.clamp(0.0, 1.0) * 100_000.0).round() as i64;
+                    let gs: String = grad_stops(f).iter().rev().map(|(c, at)| format!("<a:gs pos=\"{}\">{}</a:gs>", part(1.0 - at), col(c))).collect();
+                    let how = if f.shaped { "shape" } else { "rect" };
+                    return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:path path=\"{how}\"><a:fillToRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/></a:path></a:gradFill>", part(l), part(t), part(1.0 - r), part(1.0 - b));
+                }
                 // from the middle out: DrawingML's first stop is the middle
                 let gs: String = grad_stops(f).iter().rev().map(|(c, at)| format!("<a:gs pos=\"{}\">{}</a:gs>", ((1.0 - at) * 100000.0).round() as i64, col(c))).collect();
                 return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:path path=\"circle\"><a:fillToRect l=\"50000\" t=\"50000\" r=\"50000\" b=\"50000\"/></a:path></a:gradFill>");
             }
             // model: 0 degrees runs bottom to top, clockwise; DrawingML: 0 runs left to right
             let ang = (f.angle - 90.0).rem_euclid(360.0);
-            return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:lin ang=\"{}\" scaled=\"0\"/></a:gradFill>", (ang * 60000.0).round() as i64);
+            // ("scaled": from corner to corner, whatever the shape's proportions)
+            return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:lin ang=\"{}\" scaled=\"{}\"/></a:gradFill>", (ang * 60000.0).round() as i64, f.blend.is_some() as u8);
         }
         format!("<a:solidFill>{}</a:solidFill>", col(&f.color))
     }
@@ -1469,7 +1486,7 @@ impl<'a> Exporter<'a> {
         let natural = |p: &VisPiece, m: &mut Metrics| -> i64 {
             let run = &ex.styles[p.s];
             let scale = if run.scale > 0.0 { run.scale } else { 1.0 };
-            let extra = run.kerning + if run.tracking > 0.0 { (run.tracking - 1.0) * 0.5 * run.size } else { 0.0 };
+            let extra = run.kerning + tracked(run);
             let mut w = 0.0;
             for c in p.t.chars().filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t')) {
                 // capitals: all, or - small capitals - Word draws small letters as capitals four fifths the size
@@ -1557,7 +1574,7 @@ impl<'a> Exporter<'a> {
         for p in seg {
             let run = &ex.styles[p.s];
             let scale = if run.scale > 0.0 { run.scale } else { 1.0 };
-            let extra = run.kerning + if run.tracking > 0.0 { (run.tracking - 1.0) * 0.5 * run.size } else { 0.0 };
+            let extra = run.kerning + tracked(run);
             for c in p.t.chars() {
                 if matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\n' | '\r' | '\t') {
                     continue;
@@ -1687,7 +1704,7 @@ impl<'a> Exporter<'a> {
         };
         let hp = ((size * 2.0).round() as i64).clamp(2, 3276);
         let _ = write!(rpr, "<w:color w:val=\"{solid}\"/><w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>");
-        rpr.push_str(&w14_effects(fill.as_ref(), s.line.as_ref(), s.shadow.as_ref(), s.reflection.as_ref()));
+        rpr.push_str(&w14_effects(fill.as_ref(), s.line.as_ref(), s.shadow.as_ref(), s.reflection.as_ref(), s.glow.as_ref()));
         rpr.push_str("</w:rPr>");
         let mut content = String::new();
         for l in &lines {
@@ -2574,9 +2591,8 @@ fn rpr_spaced(r: &Run, hide: bool, add: i64) -> String {
         2 => o.push_str("<w:caps/>"),
         _ => {}
     }
-    // character spacing: Word has a fixed amount per character (twentieths of a point); tracking
-    // scales each character's width, about half the font size on average
-    let extra = r.kerning + if r.tracking > 0.0 { (r.tracking - 1.0) * 0.5 * r.size } else { 0.0 };
+    // character spacing: Word has a fixed amount per character (twentieths of a point)
+    let extra = r.kerning + tracked(r);
     let spacing = if extra.abs() >= 0.05 { (extra * 20.0).round() as i64 } else { 0 } + add;
     if spacing != 0 {
         let _ = write!(o, "<w:spacing w:val=\"{}\"/>", spacing.clamp(-31680, 31680));
@@ -2782,6 +2798,9 @@ fn shadow_offset(sh: &Shadow) -> Option<(i64, i64)> {
 /// A shape's shadow, reflection and soft edges, as an effect list for `<*:spPr>`.
 fn effects_xml(s: &Shape) -> String {
     let mut o = String::new();
+    if let Some((g, rad)) = s.glow.as_ref().and_then(|g| glow_radius(g).map(|r| (g, r))) {
+        let _ = write!(o, "<a:glow rad=\"{rad}\"><a:srgbClr val=\"{}\"><a:alpha val=\"{}\"/></a:srgbClr></a:glow>", hex(&g.color), (g.opacity.clamp(0.0, 1.0) * 100_000.0).round() as i64);
+    }
     if let Some((sh, (dist, dir))) = s.shadow.as_ref().and_then(|sh| shadow_offset(sh).map(|d| (sh, d))) {
         let _ = write!(o, "<a:outerShdw blurRad=\"{}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"tl\" rotWithShape=\"1\">{}</a:outerShdw>", (sh.blur.clamp(0.0, 200.0) * 12700.0).round() as i64, color_xml(&sh.color, sh.opacity));
     }
@@ -2794,9 +2813,21 @@ fn effects_xml(s: &Shape) -> String {
     if o.is_empty() { o } else { format!("<a:effectLst>{o}</a:effectLst>") }
 }
 
+/// How far a glow reaches, in EMU, if it is one.
+fn glow_radius(g: &Glow) -> Option<i64> {
+    (g.size.is_finite() && g.size > 0.0 && g.opacity > 0.0).then(|| (g.size.min(400.0) * 12700.0).round() as i64)
+}
+
+/// A bevel (`Shape::bevel`): Word has the same twelve kinds.
+fn bevel_xml(s: &Shape) -> String {
+    let Some(b) = s.bevel.as_ref().filter(|b| BEVELS.contains(&b.kind.as_str()) && b.w > 0.0 && b.h > 0.0 && b.w.is_finite() && b.h.is_finite()) else { return String::new() };
+    let len = |v: f64| (v.min(1000.0) * 12700.0).round() as i64;
+    format!("<a:scene3d><a:camera prst=\"orthographicFront\"/><a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d><a:sp3d><a:bevelT w=\"{}\" h=\"{}\" prst=\"{}\"/></a:sp3d>", len(b.w), len(b.h), b.kind)
+}
+
 /// A 3-D shape (`Shape::extrude`) in Word's own 3-D, which has Publisher's old settings by name.
 fn solid_xml(s: &Shape) -> String {
-    let Some((ex, v)) = s.extrude.as_ref().and_then(|e| e.view.as_ref().map(|v| (e, v))) else { return String::new() };
+    let Some((ex, v)) = s.extrude.as_ref().and_then(|e| e.view.as_ref().map(|v| (e, v))) else { return bevel_xml(s) };
     let sign = |a: f64| if a > 1e-3 { 1 } else if a < -1e-3 { -1 } else { 0 };
     let turned = v.rot_x.abs() > 0.01 || v.rot_y.abs() > 0.01;
     let place = match (sign(v.oy), sign(v.ox)) {
@@ -2846,7 +2877,7 @@ fn reflection_attrs(r: &Reflection, ns: &str) -> String {
 }
 
 /// Word 2010 text effects for WordArt letters: the shape's shadow, outline and fill.
-fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>, reflection: Option<&Reflection>) -> String {
+fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>, reflection: Option<&Reflection>, glow: Option<&Glow>) -> String {
     let clr = |c: &str, opacity: f64| {
         if opacity < 1.0 {
             format!("<w14:srgbClr w14:val=\"{}\"><w14:alpha w14:val=\"{}\"/></w14:srgbClr>", hex(c), (opacity.clamp(0.0, 1.0) * 100000.0).round() as i64)
@@ -2855,6 +2886,9 @@ fn w14_effects(fill: Option<&Fill>, line: Option<&Line>, shadow: Option<&Shadow>
         }
     };
     let mut o = String::new();
+    if let Some((g, rad)) = glow.and_then(|g| glow_radius(g).map(|r| (g, r))) {
+        let _ = write!(o, "<w14:glow w14:rad=\"{rad}\">{}</w14:glow>", clr(&g.color, g.opacity));
+    }
     if let Some((sh, (dist, dir))) = shadow.and_then(|sh| shadow_offset(sh).map(|d| (sh, d))) {
         let _ = write!(
             o,
@@ -3237,10 +3271,22 @@ fn poly(w: f64, h: f64, pts: &[(f64, f64)]) -> String {
 
 /// A gradient's colours and positions (0-1): its own list, or its two colours.
 fn grad_stops(f: &Fill) -> Vec<(String, f64)> {
-    if f.stops.len() > 2 {
-        return f.stops.clone();
+    let stops = if f.stops.len() > 2 { f.stops.clone() } else { vec![(f.color.clone(), 0.0), (f.color2.clone().unwrap_or_else(|| f.color.clone()), 1.0)] };
+    if f.blend.as_deref() != Some("soft") {
+        return stops;
     }
-    vec![(f.color.clone(), 0.0), (f.color2.clone().unwrap_or_else(|| f.color.clone()), 1.0)]
+    // (a soft blend as a run of even ones: 0.4.2)
+    let mut out = vec![stops[0].clone()];
+    for p in stops.windows(2) {
+        for i in 1..6 {
+            let t = i as f64 / 6.0;
+            if let Some(c) = crate::model::mix_light(&p[0].0, &p[1].0, crate::model::blend_ease(t)) {
+                out.push((c, p[0].1 + (p[1].1 - p[0].1) * t));
+            }
+        }
+        out.push(p[1].clone());
+    }
+    out
 }
 
 /// Converts an SVG path (absolute M, L, H, V, C, Q, Z commands) to a DrawingML custom geometry.

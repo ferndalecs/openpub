@@ -11,19 +11,20 @@
 .op-shape { position: absolute; }
 .op-svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .op-look, .op-mirror { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
-.op-mirror { pointer-events: none; }
-.op-mirror * { pointer-events: none !important; }
+.op-mirror, .op-glow { pointer-events: none; }
+.op-mirror *, .op-glow * { pointer-events: none !important; }
 .op-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
 .op-pic img { position: absolute; display: block; max-width: none; }
 .op-text { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
 .op-flow { flex: none; width: 100%; }
+.op-flow.op-under::before { content: ""; display: block; height: var(--op-under); }
 .op-text.op-whole { overflow: visible; overflow-x: clip; }
 .op-turn { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .op-flow.op-cut { height: var(--op-cut); overflow: visible; overflow-y: clip; }
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .op-split::after { content: '-'; }
 .op-tab { display: inline-block; text-indent: 0; white-space: pre; }
-.op-tab[data-lead]::before { content: attr(data-lead); display: block; text-align: right; padding-right: var(--op-lead-pad, 0); letter-spacing: 0; overflow-x: clip; overflow-y: visible; text-decoration: none; }
+.op-tab[data-lead]::before { content: attr(data-lead); display: block; text-align: right; padding-right: var(--op-lead-pad, 0); letter-spacing: var(--op-lead-ls, 0); overflow-x: clip; overflow-y: visible; text-decoration: none; }
 .op-obj { display: inline-block; position: relative; text-indent: 0; vertical-align: baseline; }
 .op-wrap { margin: 0; padding: 0; }
 .op-bullet { display: inline-block; text-indent: 0; white-space: pre; }
@@ -291,19 +292,33 @@
       span.opBelow = single - pubBase - x.desc * run.size;
       span.opLine = { base: x.asc * run.size - ref.shift + ref.dAsc, lh, top: ref.top + pubBase - ref.pub, shift: ref.shift, single };
     }
-    // character spacing: tracking scales every character's width (CSS adds a fixed amount per
-    // character, so use the average width of this run's characters); kerning adds points
+    // character spacing: tracking is a share of the characters' width (of this run's average
+    // where the font doesn't give its own); kerning adds points
     let ls = run.kerning || 0;
     if (!kerned(run)) s.fontKerning = 'none';
     if (run.tracking && run.tracking !== 1 && run.text) {
       const chars = [...run.text].length;
       // (a hair tighter: Publisher's own character widths are rounded, and lines it just fits
       // must fit here too)
-      if (chars) ls += (run.tracking - 1) * textWidth(run, run.text) / chars - 0.03;
+      // (a share of the font's average width, the same after every letter, in whole 600ths of an
+      // inch: 0.4.2, measured on tight and loose Rockwell and Calibri)
+      const avg = FONTS[run.font] && FONTS[run.font].avg;
+      if (avg) ls += Math.round((run.tracking - 1) * avg * run.size * 600 / 72) * 72 / 600;
+      else if (chars) ls += (run.tracking - 1) * textWidth(run, run.text) / chars - 0.03;
     }
     if (ls) s.letterSpacing = pt(ls);
-    if (run.script === 1) { s.verticalAlign = 'super'; s.fontSize = pt(run.size * 0.65); span.opLine = null; }
-    if (run.script === 2) { s.verticalAlign = 'sub'; s.fontSize = pt(run.size * 0.65); span.opLine = null; }
+    if (run.script === 1 || run.script === 2) {
+      // raised or lowered by what the font says (its OS/2 table), from the baseline the words
+      // beside it stand on; the line is no taller for it (0.4.2, tools/makeprobe33.vbs)
+      const f = FONTS[run.font] || {}, up = run.script === 1;
+      const off = run.size * (up ? f.sup || 0.35 : f.sub || 0.14);
+      s.fontSize = pt(run.size * 0.65);
+      s.verticalAlign = 'baseline';
+      s.lineHeight = pt(Math.max(0.1, lh - Math.max(0, bm.asc - bm.desc) * 0.35 * run.size));
+      s.position = 'relative';
+      s.top = pt((ref ? ref.shift : shift) + (up ? -off : off));
+      span.opLine = null;
+    }
   }
 
   /** Text with its characters made wider or narrower (Publisher's character scaling): CSS can't
@@ -691,26 +706,39 @@
   }
 
   /**
+   * Where Publisher counts a leader's dots from, in points from the left of the text. Found by
+   * fitting: one place that suits every leader measured, to 0.3 pt.
+   */
+  const LEAD_FROM = 528 * 0.12;
+
+  /**
    * The leader of a tab stop: the dots, dashes or line that fill a tab `w` points wide. Publisher
-   * draws them on one grid for every line (so the dots of a contents list stand under each other):
-   * here, counted from the left of the text frame. Only whole characters are drawn.
+   * draws them on one grid for every line (so the dots of a contents list stand under each other),
+   * counted from a fixed point in the text area. Each is a whole number of 600ths of
+   * an inch wide, worked out from a letter size that is itself a whole number of them (0.4.2,
+   * measured in the PDFs of tools/makeprobe33.vbs and the tab leaders test: 9.5, 12, 14 and
+   * 24 pt; dots, dashes and lines). Only whole characters are drawn.
    */
   function leadTab(span, stop, w, k) {
     const ch = stop && typeof stop.leader === 'string' ? [...stop.leader][0] : '';
     const run = span.opRun;
-    const adv = ch && ch.trim() && run ? textWidth(run, ch) : 0;
-    const flow = adv > 0.05 && w > adv ? span.closest('.op-flow') : null;
+    const own = ch && ch.trim() && run ? textWidth(run, ch) : 0;
+    const size = (run && run.size) || 10;
+    const adv = own > 0.05 ? Math.max(1, Math.round((own / size) * Math.round(size / 0.12))) * 0.12 : 0;
+    const flow = adv && w > adv ? span.closest('.op-flow') || span.closest('.op-page') : null;
     if (!flow) {
       delete span.dataset.lead;
       span.style.removeProperty('--op-lead-pad');
+      span.style.removeProperty('--op-lead-ls');
       span.opLead = null;
       return;
     }
     const end = (span.getBoundingClientRect().left - flow.getBoundingClientRect().left) / k + w;
-    const pad = ((end % adv) + adv) % adv;
+    const pad = (((end - LEAD_FROM) % adv) + adv) % adv;
     const n = Math.min(4000, Math.max(0, Math.floor((w - pad + 0.01) / adv)));
     span.dataset.lead = ch.repeat(n);
     span.style.setProperty('--op-lead-pad', pt(pad));
+    span.style.setProperty('--op-lead-ls', pt(adv - own));
     span.opLead = { pad, w: n * adv };
   }
 
@@ -1938,7 +1966,8 @@
   /** The "(Continued on page 2)" and "(Continued from page 1)" notices of a linked frame
    * (0.3.79), where there is a box for the text to go on to or come from: each takes a line of
    * the frame - the first, or the last that fits - and stands on that line's baseline
-   * (tools/makeprobe18.vbs). [{ top, y, room, node }] */
+   * (tools/makeprobe18.vbs). The text after "Continued from" starts as many whole lines
+   * down as the notice and the space after it need (0.4.2: that is an empty line). [{ top, y, room, node }] */
   function noticesOf(body, ctx, frame, m) {
     const chain = (body.continued_on || body.continued_from) && ctx.storyFrames ? ctx.storyFrames.get(body.story) : null;
     if (!chain) return [];
@@ -1954,6 +1983,8 @@
     const out = [];
     const add = (para, other, top) => {
       if (!para || !other || !para.runs || !para.runs.length || h < 2 * lh) return;
+      const need = (para.spacing_exact ? para.spacing : para.spacing * lineEm(para.runs[0].font, para.runs[0].bold, para.runs[0].italic) * para.runs[0].size) + (para.before || 0) + (para.after || 0);
+      const more = !top ? 0 : Math.max(0, Math.min(Math.ceil(need / lh - 0.02) - 1, Math.floor(h / lh) - 2)) * lh;
       const page = ctx.pageNumber;
       ctx.pageNumber = ctx.pageTextOf(other.page);
       const node = renderPara(Object.assign({}, para, { before: 0, after: 0, drop: null }), Object.assign({}, ctx, { editable: false, numberOff: false, noHyphen: true }));
@@ -1962,7 +1993,7 @@
       const em = lineEm(r.font, r.bold, r.italic) * r.size;
       const own = pubBaseline(r, para, em, para.spacing_exact ? para.spacing : para.spacing * em, cssMetrics(r.font, r.bold, r.italic));
       const line = top ? 0 : Math.max(1, Math.floor((h - single + 0.375) / lh)) * lh;
-      out.push({ top, y: m[1] + line + base - own, room: top ? lh : h - line, node });
+      out.push({ top, y: m[1] + line + base - own, room: (top ? lh : h - line) + more, node });
     };
     add(body.continued_from, chain[at - 1], true);
     add(body.continued_on, chain[at + 1], false);
@@ -1992,7 +2023,10 @@
     }
     const notices = frame ? noticesOf(body, ctx, frame, m) : [];
     if (notices.length) {
-      m = notices.reduce((v, n) => (n.top ? [v[0], v[1] + n.room, v[2], v[3]] : [v[0], v[1], v[2], v[3] + n.room]), m);
+      // (in columns the first notice is at the top of the first one only)
+      const split = columnsOf(body, frame);
+      for (const n of notices) if (n.top && split) { n.first = n.room; n.wide = split.w; }
+      m = notices.reduce((v, n) => (n.first ? v : n.top ? [v[0], v[1] + n.room, v[2], v[3]] : [v[0], v[1], v[2], v[3] + n.room]), m);
       body = Object.assign({}, body, { margins: m });
     }
     box.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
@@ -2026,6 +2060,8 @@
       flow.opCols = cols; // { n, w, gap, h }
       box.style.justifyContent = 'flex-start';
     }
+    const first = notices.find((n) => n.first);
+    if (first && cols) { flow.classList.add('op-under'); flow.style.setProperty('--op-under', pt(first.first)); }
     // (turned text doesn't make way for other objects)
     const wraps = frame && ctx.wraps && !turned ? ctx.wraps.get(frame) : null;
     if (wraps && wraps.length) addWrap(flow, Object.assign({}, body, { wrap: wraps }), frame);
@@ -2040,7 +2076,7 @@
     for (const n of notices) {
       const holder = el('div', 'op-notice');
       holder.contentEditable = 'false';
-      holder.style.cssText = `position:absolute;left:${pt(m[0])};right:${pt(m[2])};top:${pt(n.y)}`;
+      holder.style.cssText = `position:absolute;left:${pt(m[0])};${n.wide ? `width:${pt(n.wide)}` : `right:${pt(m[2])}`};top:${pt(n.y)}`;
       holder.appendChild(n.node);
       box.appendChild(holder);
     }
@@ -2080,6 +2116,62 @@
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / ${pt(8 * PATTERN_DOT)} ${pt(8 * PATTERN_DOT)} repeat`;
   }
 
+  // ---- blends of colours (0.4.2; model.rs Fill::blend, measured on tools/makeprobe33.vbs and 34)
+  const erf = (x) => {
+    const k = 1 / (1 + 0.3275911 * Math.abs(x));
+    const y = 1 - ((((1.061405429 * k - 1.453152027) * k + 1.421413741) * k - 0.284496736) * k + 0.254829592) * k * Math.exp(-x * x);
+    return x < 0 ? -y : y;
+  };
+  const bellSum = (x) => 0.5 * (1 + erf(x / Math.SQRT2));
+  const blendEase = (t) => (bellSum((t - 0.5) / 0.25) - bellSum(-2)) / (bellSum(2) - bellSum(-2));
+  function mixLight(a, b, k) {
+    const lin = (h, i) => { const s = parseInt(h.slice(i, i + 2), 16) / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+    return '#' + [1, 3, 5].map((i) => {
+      const l = lin(a, i) + (lin(b, i) - lin(a, i)) * k, s = l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+      return Math.max(0, Math.min(255, Math.round(s * 255))).toString(16).padStart(2, '0');
+    }).join('');
+  }
+  /** A blend's colours and where each lies (0-1), with a soft one's steps put in. */
+  function blendStops(f) {
+    const stops = (Array.isArray(f.stops) && f.stops.length > 2 ? f.stops : [[f.color, 0], [f.color2, 1]]).filter((s) => Array.isArray(s) && HEX6.test(s[0] || '') && isFinite(s[1]));
+    if (f.blend !== 'soft' || stops.length < 2 || stops.length > 40) return stops;
+    const out = [stops[0]];
+    for (let i = 1; i < stops.length; i++) {
+      const [a, p] = stops[i - 1], [b, q] = stops[i];
+      for (let j = 1; j < 12; j++) out.push([mixLight(a, b, blendEase(j / 12)), Math.round((p + (q - p) * j / 12) * 1e4) / 1e4]);
+      out.push(stops[i]);
+    }
+    return out;
+  }
+  /** The colour `t` (0-1) of the way along a list of stops. */
+  function colorAt(stops, t) {
+    let i = 1;
+    while (i < stops.length - 1 && stops[i][1] < t) i++;
+    const [a, p] = stops[i - 1], [b, q] = stops[i], k = q > p ? Math.max(0, Math.min(1, (t - p) / (q - p))) : 1;
+    return '#' + [1, 3, 5].map((j) => Math.round(parseInt(a.slice(j, j + 2), 16) * (1 - k) + parseInt(b.slice(j, j + 2), 16) * k).toString(16).padStart(2, '0')).join('');
+  }
+  /** A blend running out from a box in the shape (Fill::rect), as boxes one inside the other in
+   * a unit square; or, with an outline `d` for a shape w × h, as smaller and smaller copies of it. */
+  function nestedBlend(f, d, w, h) {
+    const N = 64, [l, t, r, b] = f.rect.map((v) => Math.max(0, Math.min(1, +v || 0))), out = [];
+    const stops = blendStops(f);
+    const cx = (l + r) / 2 * w, cy = (t + b) / 2 * h;
+    for (let i = N; i > 0; i--) {
+      const k = i / N, fill = colorAt(stops, 1 - (i - 0.5) / N);
+      if (d) {
+        if (i === N) out.push(svgEl('rect', { x: -w, y: -h, width: 3 * w, height: 3 * h, fill }));
+        else out.push(svgEl('path', { d, fill, transform: `translate(${(cx * (1 - k)).toFixed(3)} ${(cy * (1 - k)).toFixed(3)}) scale(${k.toFixed(4)})` }));
+        continue;
+      }
+      const x0 = l * (1 - k), y0 = t * (1 - k), x1 = r + (1 - r) * k, y1 = b + (1 - b) * k;
+      // (its edges on the shape's go a little over them)
+      const e = 0.002;
+      out.push(svgEl('rect', { x: (x0 - e).toFixed(4), y: (y0 - e).toFixed(4), width: (x1 - x0 + 2 * e).toFixed(4), height: (y1 - y0 + 2 * e).toFixed(4), fill }));
+    }
+    return out;
+  }
+  const nested = (f) => f.radial && Array.isArray(f.rect) && f.rect.length === 4 && blendStops(f).length > 1;
+
   /** A fill that isn't one plain colour as a CSS background (the page's, a table cell's), or null.
    * `url(i)`: the address of picture i. */
   function fillCss(f, url) {
@@ -2093,7 +2185,14 @@
     if (!hex(f.color)) return null;
     if (HEX16.test(f.pattern || '')) return patternCss(f);
     if (!hex(f.color2)) return null;
-    const stops = (Array.isArray(f.stops) && f.stops.length > 2 ? f.stops : [[f.color, 0], [f.color2, 1]]).filter(([c]) => hex(c));
+    if (nested(f)) {
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1' preserveAspectRatio='none' width='100' height='100'>${nestedBlend(f).map((n) => n.outerHTML.replace(/"/g, "'").replace(/ xmlns='[^']*'/, '')).join('')}</svg>`;
+      return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / 100% 100% no-repeat`;
+    }
+    const stops = blendStops(f);
+    // (from corner to corner: CSS says that by the corner's name)
+    const turn = ((Number(f.angle) || 0) % 360 + 360) % 360, corner = f.blend && { 45: 'top right', 135: 'bottom right', 225: 'bottom left', 315: 'top left' }[turn];
+    if (corner) return `linear-gradient(to ${corner}, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`;
     return f.radial
       ? `radial-gradient(closest-side, ${[...stops].reverse().map(([c, at]) => `${c} ${Math.round((1 - at) * 1000) / 10}%`).join(', ')})`
       : `linear-gradient(${Number(f.angle) || 0}deg, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`;
@@ -2131,15 +2230,22 @@
       if (f.color2) {
         const id = 'opg' + (++gradId);
         // (more than two colours: WordArt's rainbow, chrome and gold styles)
-        const stops = Array.isArray(f.stops) && f.stops.length > 2 ? f.stops : [[f.color, 0], [f.color2, 1]];
+        const stops = blendStops(f);
         let g;
-        if (f.radial) {
+        if (nested(f)) {
+          const d = f.shaped && shape.w > 0 && shape.h > 0 && ![undefined, 0, 1, 75, 201, 202].includes(shape.shape_type) ? node.getAttribute('d') : null;
+          g = d ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', x: -shape.w, y: -shape.h, width: 3 * shape.w, height: 3 * shape.h, viewBox: `${-shape.w} ${-shape.h} ${3 * shape.w} ${3 * shape.h}` })
+            : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
+          for (const n of nestedBlend(f, d, shape.w, shape.h)) g.appendChild(n);
+        } else if (f.radial) {
           // from the edges (the first colour) in to the middle
           g = svgEl('radialGradient', { id, cx: 0.5, cy: 0.5, r: 0.5 });
           for (const [c, at] of [...stops].reverse()) g.appendChild(svgEl('stop', { offset: 1 - at, 'stop-color': c }));
         } else {
           const a = ((f.angle || 0) - 90) * Math.PI / 180;
-          const dx = Math.cos(a) / 2, dy = Math.sin(a) / 2;
+          // (from corner to corner; 0.4.2)
+          const far = f.blend ? Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)) : 1;
+          const dx = Math.cos(a) / 2 * far, dy = Math.sin(a) / 2 * far;
           g = svgEl('linearGradient', { id, x1: 0.5 - dx, y1: 0.5 - dy, x2: 0.5 + dx, y2: 0.5 + dy });
           for (const [c, at] of stops) g.appendChild(svgEl('stop', { offset: at, 'stop-color': c }));
         }
@@ -2257,18 +2363,27 @@
       case 2: d = `M${P(0, 0)}L${P(-len, hw)}L${P(-len * 0.6, 0)}L${P(-len, -hw)}Z`; break;
       case 3: d = `M${P(len / 2, 0)}L${P(0, hw)}L${P(-len / 2, 0)}L${P(0, -hw)}Z`; break;
       case 4: return svgEl('ellipse', { cx: x, cy: y, rx: Math.max(hw, len / 2), ry: Math.max(hw, len / 2), fill: color });
-      case 5: d = `M${P(-len, hw)}L${P(0, 0)}L${P(-len, -hw)}`; fill = 'none'; stroke = color; break;
+      case 5: {
+        // (two strokes that meet in a point at the line's end; 0.4.2, tools/makeprobe34.vbs)
+        const wide = hw * 2 / Math.sqrt(3), tip = openTip(wSize, lSize, lw);
+        d = `M${P(-len - tip, wide)}L${P(-tip, 0)}L${P(-len - tip, -wide)}`; fill = 'none'; stroke = color; break;
+      }
       default: d = `M${P(0, 0)}L${P(-len, hw)}L${P(-len, -hw)}Z`;
     }
     const node = svgEl('path', { d, fill, stroke });
-    if (stroke !== 'none') { node.setAttribute('stroke-width', lw); node.setAttribute('stroke-linejoin', 'miter'); }
+    if (stroke !== 'none') { node.setAttribute('stroke-width', lw); node.setAttribute('stroke-linejoin', 'miter'); node.setAttribute('stroke-miterlimit', '10'); node.setAttribute('stroke-linecap', 'round'); }
     return node;
   }
+  /** How far the strokes of an open arrowhead meet behind its tip. */
+  function openTip(wSize, lSize, lw) {
+    const k = [2, 3, 5], a = Math.atan((k[wSize] || 3) / Math.sqrt(3) / (k[lSize] || 3));
+    return lw / (2 * Math.sin(a));
+  }
   /** How far a line should stop short of its end so it doesn't poke through the arrowhead. */
-  function arrowInset(style, lSize, lw) {
+  function arrowInset(style, lSize, lw, wSize) {
     const k = [2, 3, 5];
     const len = (k[lSize] != null ? k[lSize] : 3) * Math.max(lw, 1);
-    return style === 1 ? len * 0.9 : style === 2 ? len * 0.55 : 0;
+    return style === 1 ? len * 0.9 : style === 2 ? len * 0.55 : style === 5 ? openTip(wSize == null ? 1 : wSize, lSize, lw) : 0;
   }
 
   function transformOf(shape, flips) {
@@ -2311,11 +2426,13 @@
       const node = svgEl('path', { d: p.d });
       if (p.evenodd) node.setAttribute('fill-rule', 'evenodd');
       if (layer === 'fill') {
-        paint(node, { fill: p.shade ? Object.assign({}, shape.fill, { color: shadeColor(shape.fill.color, p.shade) }) : shape.fill }, svg);
+        paint(node, { fill: p.shade ? Object.assign({}, shape.fill, { color: shadeColor(shape.fill.color, p.shade) }) : shape.fill, w: shape.w, h: shape.h, shape_type: shape.shape_type }, svg);
         svg.appendChild(node);
         continue;
       }
       paint(node, { line: shape.line }, svg);
+      // (the dashes round a box start at its bottom left and go right first, as in Publisher)
+      if (shape.line.dash && [0, 1, 75, 201, 202].includes(shape.shape_type) && geo.paths.length === 1) node.setAttribute('d', `M0 ${shape.h}H${shape.w}V0H0Z`);
       node.setAttribute('fill', 'none');
       node.setAttribute('stroke-linejoin', geo.join || 'miter');
       node.setAttribute('stroke-miterlimit', '10');
@@ -2324,10 +2441,12 @@
       const inset = l.inset && insetShape(shape) && shape.w > lw && shape.h > lw && p.fill !== false;
       const scaleAbout = (by) => `translate(${by} ${by}) scale(${(shape.w - 2 * by) / shape.w} ${(shape.h - 2 * by) / shape.h})`;
       const compound = l.compound || 0;
-      const strands = { 1: [[0, 1 / 3], [2 / 3, 1]], 2: [[0, 0.6], [0.8, 1]], 3: [[0, 0.2], [0.4, 1]], 4: [[0, 1 / 6], [5 / 12, 7 / 12], [5 / 6, 1]] }[compound];
-      // a straight line: the strands side by side, the first on the left of its direction
+      const strands = { 1: [[0, 1 / 3], [2 / 3, 1]], 2: [[0, 0.6], [0.8, 1]], 3: [[0, 0.2], [0.4, 1]], 4: [[0, 1 / 6], [1 / 3, 2 / 3], [5 / 6, 1]] }[compound];
+      // a straight line: the strands side by side, the first on the right of its direction (on
+      // the left when it is flipped one way; 0.4.2, tools/makeprobe33.vbs)
       if (strands && p.fill === false && geo.ends && /^M[-\d.e ,]+L?[-\d.e ,]+$/i.test(p.d) && (shape.w > 0 || shape.h > 0)) {
-        const len = Math.hypot(shape.w, shape.h), nx = shape.h / len, ny = -shape.w / len;
+        const side = !!shape.flip_h !== !!shape.flip_v ? 1 : -1;
+        const len = Math.hypot(shape.w, shape.h), nx = side * shape.h / len, ny = -side * shape.w / len;
         for (const [a, b] of strands) {
           const n = node.cloneNode(), off = (0.5 - (a + b) / 2) * lw;
           n.setAttribute('stroke-width', (b - a) * lw);
@@ -2368,12 +2487,12 @@
   function trimForArrows(shape, geo) {
     const l = shape.line;
     if (!l || !geo.ends || (!l.start_arrow && !l.end_arrow)) return geo;
-    const cut = (e, style, ls) => {
-      const by = arrowInset(style, ls == null ? 1 : ls, l.width);
+    const cut = (e, style, ls, ws) => {
+      const by = arrowInset(style, ls == null ? 1 : ls, l.width, ws);
       return by ? { x: e.x - e.dx * by, y: e.y - e.dy * by } : null;
     };
-    const s = l.start_arrow ? cut(geo.ends.start, l.start_arrow, l.start_arrow_l) : null;
-    const e = l.end_arrow ? cut(geo.ends.end, l.end_arrow, l.end_arrow_l) : null;
+    const s = l.start_arrow ? cut(geo.ends.start, l.start_arrow, l.start_arrow_l, l.start_arrow_w) : null;
+    const e = l.end_arrow ? cut(geo.ends.end, l.end_arrow, l.end_arrow_l, l.end_arrow_w) : null;
     if (!s && !e) return geo;
     const paths = geo.paths.map((p) => {
       if (p.fill !== false) return p;
@@ -2423,7 +2542,8 @@
     // (an SVG without height isn't painted: give lines at least 1pt)
     const W = Math.max(shape.w, 1), H = Math.max(shape.h, 1);
     const mkSvg = () => {
-      const s = svgEl('svg', { class: 'op-svg', width: pt(W), height: pt(H), viewBox: `0 0 ${W} ${H}` });
+      // (stretched to its box: a line's 1pt, rounded to the screen, would shrink its length too)
+      const s = svgEl('svg', { class: 'op-svg', width: pt(W), height: pt(H), viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
       if (shape.flip_h || shape.flip_v) s.style.transform = `scale(${shape.flip_h ? -1 : 1}, ${shape.flip_v ? -1 : 1})`;
       // (mirrored about its own middle, not that of the 1pt it is given)
       if (shape.w < 1 || shape.h < 1) s.style.transformOrigin = `${pt(shape.w / 2)} ${pt(shape.h / 2)}`;
@@ -2554,6 +2674,8 @@
     if (shape.border_art) d.appendChild(renderBorderArt(shape, ctx));
     if (solid) addSolid(d, shape, geo, solid);
     else addShadow(d, shape, ctx); // (one or the other, as in Publisher)
+    const cut = bevelOf(shape);
+    if (cut) addBevel(d, shape, geo, cut);
     addLooks(d, shape);
     parent.appendChild(d);
   }
@@ -2874,6 +2996,146 @@
     face.style.transform = `matrix3d(${cu[0]},${cu[1]},0,${cu[2] / PX},${cw[0]},${cw[1]},0,${cw[2] / PX},0,0,1,0,${o[0] * PX},${o[1] * PX},0,${o[2]})`;
   }
 
+  // ---- bevelled edges (0.4.2) ----
+  // Publisher's own shading of each kind of bevel (tools/makeprobe34.vbs, page 2): how light a grey
+  // of 192 comes out, from the edge of the shape inwards in 24 steps, on a face turned up, left,
+  // right and down.
+  const BEVEL_SHADES = {
+    relaxedInset: ['a7b6c0c6ccced0d1d2d1d0be655a5a5a606c7f94a6b4bec5', '6e6f76808c98a1a9b1b7bcb26c636469717e8ea0b0bac2c5', '1e26304152606e7a8690989e9a9a9ca0a4acb6c0c7cac8c8', 'ac948574665f5d68747f8995c2d0d0d0d2d2d0ced0ceccc8'],
+    circle: ['acbbc4cacdcfd1d2d1d1d0ceccceced0d0d0d0cfcdcbcac8', '76707a869099a2a8aeb2b8bcc0c2c5c7c8c9cacacacac9c8', '212b3c4c5a657079818b939aa0a6acb0b4b8bcbec1c3c6c7', 'a88b796a62626267707a848b9399a0a5abb0b4b8bcbfc2c6'],
+    slope: ['a6a9aab9cdd1cfccc8c7c7c6c3bca576759ba5a59e7296be', '6e6f6f7498bdc9c9c8c7c7c7c4c0af8244231f1f22589fc1', '1e1f202c629bbac3c6c7c7c7c8cac6ae83706f6f7092bfc8', 'aea5a4946d82adbfc4c7c7c7cacdd0d0c9b5a9a9aac2cecb'],
+    cross: ['cbcdc7c7c7c7c7c7c7c8cebfcacdc7c7c7c7c7c7c7c7c7c7', 'a2c4c7c7c7c7c7c7c7c6ba86a0c4c7c7c7c7c7c7c7c7c7c7', '70b2c6c7c7c7c7c7c7c098456cb1c6c7c7c7c7c7c7c7c7c7', '829dc2c7c7c7c7c7c7c39d7c7c9cc2c7c7c7c7c7c7c7c7c7'],
+    angle: ['d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2cf', 'a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6ad', '727373737373737373737373737373737373737373737385', '696161616161616161616161616161616161616161616168'],
+    softRound: ['9ea9bbb46a6c706c625b5c626e7a85909aa3abb2b8bec2c6', '776f709e7b4b4247505a66717c86919ba4abb2b7bcc0c4c6', '1c1f2e9c9b8381868c949da5adb4bac0c4c6c8c9cacac8c8', 'b4a69293cec8c8caccced1d2d2d1cfcfcfd0d0d0cecccac8'],
+    convex: ['cbcdc9cccfd0cfcececfd0d2d2d1d1d0cecccac6bdb6d0ca', 'a9c7c8c9cac9c6c2bebab6b0aba6a09b948f877d727ebac8', '7ebac4bfbab2aaa39c938b837c746d665d554a3e2e389bc1', '88acc2beb6aca2998f867c746c655f5b5c60677382948ab9'],
+    coolSlant: ['b2bcc0c0c1c2c4ccd1d0cecfcdc9c7c7c7c7c7c7c7c7c7c7', '6d6f727475767d91a5b7c3c8cac8c7c7c7c7c7c7c7c7c7c7', '23282e3032333c56728ca4b5c0c5c7c7c7c7c7c7c7c7c7c7', 'a08a8482807e79655f7793aabcc4c7c7c7c7c7c7c7c7c7c7'],
+    divot: ['aab6bdc4caced2d2d0ccced0bfbcc7c7c7c7c7c6c2d0cec8', '6e6c717a8898a6afb6bec3c8b5bac7c7c7c7c7c5a5c2cac8', '1f242d3b4d6274828f9ba7b2b4c1c7c7c7c7c7c37eaabec5', 'aa9487796a5e606e7e8d9ba8b5c4c7c7c7c7c7c7ae97b6c3'],
+    riblet: ['b0bec6cbcdcfd0d1d2d2d2d0cfcfcfccc9c7c7c7c8cacccb', '75717b858d949aa0a4a7acb4bec4c8cac8c8c7c7c7b4a2c7', '222e3e4c565e666c7278808ea0aebbc4c7c7c7c7c47f8ac1', 'a48776695e5a5a5d60646d7c90a4b4c0c5c7c7c7c69e86b8'],
+    hardEdge: ['a5a9a9adc9ccc7c7c7c7c7c7c7c7bf866a8498a7b2bac0c5', '6e6f6f74b0c8c7c7c7c7c7c7c7c7c26f6e92a4b0b8bec3c6', '1e1f1f268cc1c7c7c7c7c7c7c7c7c89ea2b8c3c8cacac9c8', 'aca5a5a28eb8c6c7c7c7c7c7c7c7c8cccdcfced0d0ceccc8'],
+    artDeco: ['bdcdd0d0cfd0cebeb2c1cacfd2d1d0d0cfcfcfd0d0cecbc8', '7996acbac4c8c9b1707b8c9aa6aeb5bcc0c4c7c8cacac8c8', '365f7e94a6b4bf972638506273808c97a0a8afb6bcc0c4c6', '9266688098aab8c0a1806861626d7b88939ea6aeb4bac0c5'] };
+  const BEVEL_FACE = 199 / 192;
+  /** A shape's bevel ready to draw with (it comes from a file), or null. */
+  function bevelOf(shape) {
+    const b = shape.bevel;
+    if (!b || typeof b !== 'object' || !Object.prototype.hasOwnProperty.call(BEVEL_SHADES, b.kind) || !canBeBevelled(shape)) return null;
+    const len = (v) => (typeof v === 'number' && v > 0.05 ? Math.min(1000, v) : 0), w = len(b.w), h = len(b.h);
+    return w && h && !solidOf(shape) ? { kind: b.kind, w, h } : null;
+  }
+  /** Whether a shape can have bevelled edges: something with a surface. */
+  function canBeBevelled(shape) {
+    return !shape.wordart && !shape.border_art && !['table', 'group', 'line'].includes(shape.kind) && (!!shape.fill || shape.image != null);
+  }
+  const bevelMade = new Map();
+  /** Draws a shape's bevel: a picture of the light and shade on its edges, over everything it
+   * shows but its words. The light stays where it is when the shape is turned. */
+  function addBevel(d, shape, geo, b) {
+    const W = shape.w, H = shape.h;
+    if (!(W > 0.5 && H > 0.5)) return;
+    const l = shape.line, lw = l ? l.width || 0 : 0, out = l && !(l.inset && insetShape(shape)) ? lw / 2 : 0;
+    const box = [0, 1, 75, 201, 202].includes(shape.shape_type);
+    const ds = box ? [`M0 0H${W}V${H}H0Z`] : geo.paths.filter((p) => p.fill !== false).map((p) => p.d);
+    const f = shape.fill;
+    const plain = f && !l && shape.image == null && f.image == null && !f.color2 && !f.pattern && !(f.opacity < 1) && HEX6.test(f.color || '') && !geo.paths.some((p) => p.shade) ? f.color : null;
+    const key = JSON.stringify([W, H, out, ds, b, plain, shape.rotation || 0, !!shape.flip_h, !!shape.flip_v]);
+    let url = bevelMade.get(key);
+    if (!url) {
+      url = bevelPicture(W, H, out, ds, b, plain, shape);
+      if (bevelMade.size > 80) bevelMade.delete(bevelMade.keys().next().value);
+      bevelMade.set(key, url);
+    }
+    const img = el('img', 'op-bevel');
+    img.src = url;
+    img.alt = '';
+    img.draggable = false;
+    img.style.cssText = `position:absolute;pointer-events:none;left:${pt(-out)};top:${pt(-out)};width:${pt(W + 2 * out)};height:${pt(H + 2 * out)};max-width:none`;
+    const words = [...d.children].filter((e) => e.classList.contains('op-text') || e.classList.contains('op-turn') || e.querySelector('.op-flow'));
+    d.appendChild(img);
+    for (const e of words) d.appendChild(e);
+  }
+  function bevelPicture(W, H, out, ds, b, plain, shape) {
+    const TW = W + 2 * out, TH = H + 2 * out;
+    const k = Math.min(3, Math.sqrt(1.2e6 / (TW * TH))), cw = Math.max(1, Math.round(TW * k)), ch = Math.max(1, Math.round(TH * k));
+    const kx = cw / TW, ky = ch / TH;
+    // for every dot: how far the nearest edge is, and which way
+    const far = new Float32Array(cw * ch).fill(1e9), ux = new Float32Array(cw * ch), uy = new Float32Array(cw * ch);
+    const grown = ([x, y]) => [W / 2 + (x - W / 2) * TW / W, H / 2 + (y - H / 2) * TH / H];
+    for (const d of ds) for (const { pts } of pathLoops(d)) {
+      const q = pts.map(grown);
+      q.forEach((a, i) => {
+        const c = q[(i + 1) % q.length], sx = c[0] - a[0], sy = c[1] - a[1], ll = sx * sx + sy * sy;
+        if (ll < 1e-9) return;
+        const px0 = Math.max(0, Math.floor((Math.min(a[0], c[0]) - b.w + out) * kx)), px1 = Math.min(cw - 1, Math.ceil((Math.max(a[0], c[0]) + b.w + out) * kx));
+        const py0 = Math.max(0, Math.floor((Math.min(a[1], c[1]) - b.w + out) * ky)), py1 = Math.min(ch - 1, Math.ceil((Math.max(a[1], c[1]) + b.w + out) * ky));
+        for (let py = py0; py <= py1; py++) for (let px = px0; px <= px1; px++) {
+          const x = (px + 0.5) / kx - out, y = (py + 0.5) / ky - out;
+          const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / ll));
+          const vx = a[0] + t * sx - x, vy = a[1] + t * sy - y, dd = vx * vx + vy * vy, n = py * cw + px;
+          if (dd >= far[n]) continue;
+          far[n] = dd; ux[n] = vx; uy[n] = vy;
+        }
+      });
+    }
+    const rows = BEVEL_SHADES[b.kind].map((s) => s.match(/../g).map((v) => parseInt(v, 16) / 192));
+    const a = (+shape.rotation || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), mx = shape.flip_h ? -1 : 1, my = shape.flip_v ? -1 : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const g = canvas.getContext('2d'), im = g.createImageData(cw, ch), o = im.data;
+    const rgb = plain ? [1, 3, 5].map((i) => parseInt(plain.slice(i, i + 2), 16)) : null, steep = b.h / b.w;
+    for (let n = 0; n < cw * ch; n++) {
+      const dist = Math.sqrt(far[n]);
+      let m = BEVEL_FACE, q = dist / b.w;
+      if (q < 1) {
+        // (a round one that isn't as high as it is wide: as light as the round one is where it
+        // slopes as much)
+        if (b.kind === 'circle' && Math.abs(steep - 1) > 0.02) { const s = steep * (1 - q) / Math.sqrt(Math.max(1e-6, 1 - (1 - q) * (1 - q))); q = 1 - s / Math.sqrt(1 + s * s); }
+        const at = Math.max(0, Math.min(23, q * 24 - 0.5)), i = Math.floor(at), r = at - i;
+        const [T, L, R, B] = rows.map((v) => v[i] * (1 - r) + v[Math.min(23, i + 1)] * r);
+        // which way the edge faces on the page (up, left, right, down and all between)
+        const x = ux[n] * mx / (dist || 1), y = uy[n] * my / (dist || 1), c = x * ca - y * sa, s = x * sa + y * ca;
+        m = (T + L + R + B) / 4 + (R - L) / 2 * c + (B - T) / 2 * s + (R + L - T - B) / 4 * (c * c - s * s);
+      }
+      const j = n * 4;
+      if (rgb) { for (let i = 0; i < 3; i++) o[j + i] = Math.max(0, Math.min(255, rgb[i] * m)); o[j + 3] = 255; }
+      else if (m < 1) o[j + 3] = Math.min(255, (1 - m) * 255);
+      else { o[j] = o[j + 1] = o[j + 2] = 255; o[j + 3] = Math.min(255, (m - 1) * 255); }
+    }
+    g.putImageData(im, 0, 0);
+    // cut out along the shape's own outline
+    const cut = document.createElement('canvas');
+    cut.width = cw; cut.height = ch;
+    const e = cut.getContext('2d');
+    e.setTransform(kx, 0, 0, ky, out * kx, out * ky);
+    e.lineWidth = 2 * out;
+    e.lineJoin = 'miter';
+    for (const d of ds) { const p = new Path2D(d); e.fill(p, 'evenodd'); if (out) e.stroke(p); }
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(cut, 0, 0);
+    if (mx > 0 && my > 0) return canvas.toDataURL();
+    // (a mirrored shape: the light was reckoned for it mirrored)
+    const flip = document.createElement('canvas');
+    flip.width = cw; flip.height = ch;
+    const h = flip.getContext('2d');
+    h.setTransform(mx, 0, 0, my, mx < 0 ? cw : 0, my < 0 ? ch : 0);
+    h.drawImage(canvas, 0, 0);
+    return flip.toDataURL();
+  }
+
+  /** A shape's glow as numbers to draw with, or null. */
+  function glowOf(shape) {
+    const g = shape.glow;
+    if (!g || typeof g !== 'object' || !HEX6.test(g.color || '') || !(g.size > 0.05)) return null;
+    const opacity = typeof g.opacity === 'number' ? Math.max(0, Math.min(1, g.opacity)) : 1;
+    return opacity > 0 ? { color: g.color, opacity, size: Math.min(400, g.size) } : null;
+  }
+  /** Copies of parts of a drawn shape. */
+  function copyDrawn(list, into) {
+    for (const e of list) {
+      const c = e.cloneNode(true), was = [...e.querySelectorAll('img')];
+      [...c.querySelectorAll('img')].forEach((im, i) => { if (was[i].opMask) im.opMask = was[i].opMask; });
+      into.appendChild(c);
+    }
+  }
+
   /** A shape's soft edges and reflection as numbers to draw with, or null (they come from a file). */
   function softEdge(shape) {
     return typeof shape.soft_edge === 'number' && shape.soft_edge > 0.05 ? Math.min(400, shape.soft_edge) : 0;
@@ -2898,8 +3160,8 @@
    * page: a turned shape is mirrored turned, about a level line. It fades evenly to nothing.
    */
   function addLooks(d, shape) {
-    const soft = softEdge(shape), mirror = reflectionOf(shape);
-    if (!soft && !mirror) return;
+    const soft = softEdge(shape), mirror = reflectionOf(shape), glow = glowOf(shape);
+    if (!soft && !mirror && !glow) return;
     const shadow = d.querySelector(':scope > .op-shadow');
     const words = (e) => e.classList.contains('op-text') || e.classList.contains('op-turn') || !!e.querySelector('.op-flow');
     const drawn = [...d.children].filter((e) => e !== shadow && !words(e));
@@ -2926,6 +3188,35 @@
       d.insertBefore(defs, d.firstChild);
       look.style.filter = `url(#${id})`;
       if (shadow) shadow.style.filter = `${shadow.style.filter || ''} url(#${id})`.trim();
+    }
+    // A glow (0.4.2, tools/makeprobe34.vbs): the outline drawn out by a little under half its size,
+    // in one colour, and then blurred. It shows through a shape that has no fill.
+    if (glow) {
+      const now = [...d.children].filter((e) => e !== shadow && !words(e) && !(e.classList.contains('op-svg') && e.getAttribute('width') === '0'));
+      if (now.length) {
+        const px = 96 / 72, r = glow.size, id = 'ops' + (++gradId);
+        const reach = (3 * r + (shape.line ? shape.line.width || 0 : 0) * 5 + (shape.wordart ? 0.4 * Math.max(shape.w, shape.h) : 0)) * px;
+        const defs = svgEl('svg', { class: 'op-svg', width: 0, height: 0 });
+        const f = svgEl('filter', { id, filterUnits: 'userSpaceOnUse', x: -reach, y: -reach, width: shape.w * px + 2 * reach, height: shape.h * px + 2 * reach, 'color-interpolation-filters': 'sRGB' });
+        const step = (from, slope, intercept, result) => {
+          const t = svgEl('feComponentTransfer', { in: from, result });
+          t.appendChild(svgEl('feFuncA', { type: 'linear', slope, intercept }));
+          f.appendChild(t);
+        };
+        step('SourceAlpha', 20, 0, 'solid');
+        f.appendChild(svgEl('feGaussianBlur', { in: 'solid', stdDeviation: (r * 0.3 * px).toFixed(2), result: 'spread' }));
+        step('spread', 30, 0.5 - 30 * 0.057, 'core');
+        f.appendChild(svgEl('feGaussianBlur', { in: 'core', stdDeviation: (r * 0.16 * px).toFixed(2), result: 'fade' }));
+        f.appendChild(svgEl('feFlood', { 'flood-color': glow.color, 'flood-opacity': glow.opacity, result: 'light' }));
+        f.appendChild(svgEl('feComposite', { in: 'light', in2: 'fade', operator: 'in' }));
+        defs.appendChild(f);
+        const light = el('div', 'op-look op-glow');
+        light.setAttribute('aria-hidden', 'true');
+        light.style.filter = `url(#${id})`;
+        copyDrawn(now, light);
+        now[0].before(light);
+        d.insertBefore(defs, d.firstChild);
+      }
     }
     if (!mirror) return;
     const W = shape.w, H = shape.h;
@@ -2955,13 +3246,7 @@
     copy.style.cssText = `position:absolute;width:${pt(W)};height:${pt(H)};left:${pt(-x0 + pad - W / 2)};top:${pt(-y1 - H / 2)}`;
     copy.style.transform = `translate(0, ${pt(2 * y1 + gap)}) scale(1, -1)${deg ? ` rotate(${deg}deg)` : ''}`;
     if (mirror.blur > 1) copy.style.filter = `blur(${pt(mirror.blur / 2)})`;
-    for (const e of [...d.children]) {
-      if (words(e)) continue;
-      const c = e.cloneNode(true);
-      const was = [...e.querySelectorAll('img')];
-      [...c.querySelectorAll('img')].forEach((im, i) => { if (was[i].opMask) im.opMask = was[i].opMask; });
-      copy.appendChild(c);
-    }
+    copyDrawn([...d.children].filter((e) => !words(e)), copy);
     fade.appendChild(copy);
     holder.appendChild(fade);
     d.insertBefore(holder, d.firstChild);
@@ -3054,7 +3339,12 @@
     const size = Math.min(b.size, shape.w / 2, shape.h / 2);
     if (!(size >= 1) || t.length !== 8 || t.some((i) => !ctx.images[i])) return box;
     // (Publisher fits the nearest whole number of tiles, squeezing or stretching them a little)
-    const nx = Math.min(400, Math.max(2, Math.round(shape.w / size))), ny = Math.min(400, Math.max(2, Math.round(shape.h / size)));
+    // (a tile along an edge may be longer than the border is wide: a coupon's dashes. 0.4.2)
+    const along = (tile, w) => {
+      const k = Array.isArray(b.long) && isFinite(b.long[tile]) ? Math.max(0.1, Math.min(20, b.long[tile])) : 1;
+      const n = Math.min(400, Math.max(0, Math.round((w - 2 * size) / (size * k))));
+      return [n, (w - 2 * size) / Math.max(1, n)];
+    };
     const put = (tile, x, y, w, h) => {
       const img = el('img');
       img.src = ctx.imageUrl(t[tile]);
@@ -3063,9 +3353,13 @@
       box.appendChild(img);
     };
     const right = shape.w - size, bottom = shape.h - size;
-    const ex = (shape.w - 2 * size) / Math.max(1, nx - 2), ey = (shape.h - 2 * size) / Math.max(1, ny - 2);
-    for (let i = 0; i < nx - 2; i++) { put(1, size + i * ex, 0, ex + 0.05); put(5, size + i * ex, bottom, ex + 0.05); }
-    for (let j = 0; j < ny - 2; j++) { put(7, 0, size + j * ey, 0, ey + 0.05); put(3, right, size + j * ey, 0, ey + 0.05); }
+    for (const t of [1, 3, 5, 7]) {
+      const [n, e] = along(t, t % 4 === 1 ? shape.w : shape.h);
+      for (let i = 0; i < n; i++) {
+        const at = size + i * e;
+        if (t % 4 === 1) put(t, at, t === 1 ? 0 : bottom, e + 0.05); else put(t, t === 3 ? right : 0, at, 0, e + 0.05);
+      }
+    }
     put(0, 0, 0); put(2, right, 0); put(4, right, bottom); put(6, 0, bottom);
     return box;
   }
@@ -3644,6 +3938,9 @@
     });
     const taken = new Set();
     const cells = t.cells.slice().sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0);
+    // (cells in one solid colour: such neighbours overlap by a hair, or the page shows between them)
+    const solid = new Set();
+    for (const c of cells) if (c.fill && c.fill.image == null && !c.fill.color2 && !c.fill.pattern && (c.fill.opacity == null || c.fill.opacity >= 1)) for (let r = c.r0; r <= Math.min(c.r1, 9999); r++) for (let k = c.c0; k <= Math.min(c.c1, 999); k++) solid.add(r + ',' + k);
     const drawn = [];
     for (const c of cells) {
       if (c.r0 >= rows.length || c.c0 >= t.cols.length || taken.has(c.r0 + ',' + c.c0)) continue;
@@ -3660,7 +3957,7 @@
       // saved for their text - text + margins + those borders gives Publisher's row height to
       // 0.1pt (Year 7 booklet p4, p17, p20, p21; no borders, p12: nothing added).
       const bw = (i) => (c.borders[i] ? c.borders[i].width / 2 : 0);
-      const m = [c.margins[0] + bw(0), c.margins[1] + bw(1) * (c.r0 === 0 ? 2 : 1), c.margins[2] + bw(2), c.margins[3] + bw(3) * (r1 === rows.length - 1 ? 2 : 1)];
+      const m = [c.margins[0] + bw(0) * (c.c0 === 0 ? 2 : 1), c.margins[1] + bw(1) * (c.r0 === 0 ? 2 : 1), c.margins[2] + bw(2) * (c1 === t.cols.length - 1 ? 2 : 1), c.margins[3] + bw(3) * (r1 === rows.length - 1 ? 2 : 1)];
       td.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
       td.style.verticalAlign = c.valign;
       if (c.fill) {
@@ -3674,6 +3971,13 @@
           bg.style.background = rich;
           if (o < 1) bg.style.opacity = o;
           td.appendChild(bg);
+        } else if (c.fill.image == null && o >= 1) {
+          td.style.background = c.fill.color;
+          const all = (n, at) => { for (let i = 0; i < n; i++) if (!solid.has(at(i))) return false; return true; };
+          const hair = [];
+          if (all(r1 - c.r0 + 1, (i) => (c.r0 + i) + ',' + (c1 + 1))) hair.push(`0.4px 0 0 ${c.fill.color}`);
+          if (all(c1 - c.c0 + 1, (i) => (r1 + 1) + ',' + (c.c0 + i))) hair.push(`0 0.4px 0 ${c.fill.color}`);
+          if (hair.length && /^#[0-9a-f]{6}$/i.test(c.fill.color)) td.style.boxShadow = hair.join(', ');
         } else if (c.fill.image == null) td.style.background = o < 1 ? `color-mix(in srgb, ${c.fill.color} ${Math.round(o * 1000) / 10}%, transparent)` : c.fill.color;
       }
       const inner = el('div', 'op-cell');
@@ -3718,7 +4022,7 @@
     ctx.after.push(() => {
       const svg = svgEl('svg', { class: 'op-svg' });
       const px = 96 / 72;
-      const seen = new Set();
+      const seen = new Set(), rules = [];
       // exact (fractional) cell edges, in the table's own unscaled pixels: whole-pixel offsets can
       // put a cell's bottom a pixel away from the next one's top, drawing both (Year 7 p17)
       // (a turned table is measured unturned)
@@ -3741,9 +4045,25 @@
           const key = sides[i].map((v) => Math.round(v * 4)).join(',');
           if (seen.has(key)) continue;
           seen.add(key);
-          const [ax, ay, bx, by] = sides[i];
-          svg.appendChild(svgEl('line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: b.color, 'stroke-width': b.width * px, 'stroke-linecap': 'square' }));
+          // (the table's own edges are drawn inside it, and no line reaches out of it: 0.4.2,
+          // tools/makeprobe33.vbs)
+          let [ax, ay, bx, by] = sides[i];
+          const c = drawn[n].cell, half = b.width * px / 2, stand = i % 2 === 0;
+          const edge = [c.c0 === 0, c.r0 === 0, c.c1 >= t.cols.length - 1, c.r1 >= rows.length - 1];
+          if (edge[i]) { const by1 = i < 2 ? half : -half; if (stand) { ax += by1; bx += by1; } else { ay += by1; by += by1; } }
+          rules.push({ stand, at: stand ? ax : ay, a: stand ? ay : ax, b: stand ? by : bx, color: b.color, w: b.width * px, half, from: stand ? edge[1] : edge[0], to: stand ? edge[3] : edge[2] });
         }
+      }
+      // (pieces of one line are drawn as one: overlapping ends showed as darker ticks. 0.4.2)
+      const near = (p, q) => Math.abs(p - q) < 0.3;
+      for (const q of rules.sort((p, r) => p.a - r.a)) {
+        const on = !q.gone && rules.filter((r) => r !== q && r.stand === q.stand && r.color === q.color && r.w === q.w && near(r.at, q.at)).sort((p, r) => p.a - r.a);
+        for (const r of on || []) if (!r.gone && r.a >= q.a && near(r.a, q.b)) { q.b = r.b; q.to = r.to; r.gone = true; }
+      }
+      for (const q of rules) {
+        if (q.gone) continue;
+        const a = q.a - (q.from ? 0 : q.half), b = q.b + (q.to ? 0 : q.half);
+        svg.appendChild(svgEl('line', Object.assign(q.stand ? { x1: q.at, y1: a, x2: q.at, y2: b } : { x1: a, y1: q.at, x2: b, y2: q.at }, { stroke: q.color, 'stroke-width': q.w })));
       }
       wrap.appendChild(svg);
     });
@@ -4397,5 +4717,5 @@
     return span;
   }
 
-  window.OpenPub = { solidBox, canBeSolid, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { solidBox, canBeSolid, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

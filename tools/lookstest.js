@@ -45,7 +45,7 @@ const all = (list) => list.flatMap((s) => (s.kind === 'group' ? all(s.children) 
     const pickCell = async (k) => { cell(k).scrollIntoView({ block: 'center' }); await wait(80); await click(mid(cell(k))); await wait(250); };
     await tab('t-shape');
     await open('fxbtn');
-    check('Shape Format > Effects opens', !$('fxpop').hidden && document.querySelectorAll('#fxpop [data-fx]').length === 26, document.querySelectorAll('#fxpop [data-fx]').length);
+    check('Shape Format > Effects opens', !$('fxpop').hidden && document.querySelectorAll('#fxpop [data-fx]').length === 44, document.querySelectorAll('#fxpop [data-fx]').length);
     const r = $('fxpop').getBoundingClientRect();
     check('...inside the window', r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && r.width > 200, [r.left, r.right, r.bottom, innerWidth, innerHeight]);
     check('...with None marked in both lists', cell('s0').getAttribute('aria-checked') === 'true' && cell('r0').getAttribute('aria-checked') === 'true');

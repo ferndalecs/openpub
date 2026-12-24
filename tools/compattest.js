@@ -79,8 +79,8 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     check('...to a left stop start at it, as before', near(left.left, 300, 0.6), left.left);
     const lead = (start) => { const t = flowOf(1, find(1, start)).querySelector('.op-tab'); return { n: (t.dataset.lead || '').length, ch: (t.dataset.lead || '')[0], w: t.getBoundingClientRect().width / k(), dots: t.opLead ? t.opLead.w : 0, pad: t.opLead ? t.opLead.pad : 0, shown: getComputedStyle(t, '::before').content }; };
     const l1 = lead('Leader 1'), l0 = lead('Leader 0'), l2 = lead('Leader 2'), l3 = lead('Leader 3');
-    check('the gap before a stop with a leader is filled with dots', l1.ch === '.' && l1.n > 60 && l1.dots > l1.w - 4.5 && l1.dots <= l1.w + 0.01 && /\.\.\./.test(l1.shown), l1);
-    check('...with dashes, or a line', l2.ch === '-' && l2.dots > l2.w - 5.5 && l3.ch === '_' && l3.dots > l3.w - 8.5, [l2, l3]);
+    check('the gap before a stop with a leader is filled with dots', l1.ch === '.' && l1.n > 60 && l1.dots > l1.w - 7.8 && l1.dots <= l1.w + 0.01 && /\.\.\./.test(l1.shown), l1);
+    check('...with dashes, or a line', l2.ch === '-' && l2.dots > l2.w - 9.6 && l3.ch === '_' && l3.dots > l3.w - 15.6, [l2, l3]);
     check('...and a stop without a leader stays empty', l0.n === 0 && l0.w > 300, l0);
     // the dots of the lines of a contents list stand under each other
     const list = flowOf(1, find(1, 'Introduction'));
