@@ -1320,6 +1320,7 @@
         <div><h3>Add a picture</h3><p>Drag a picture from File Explorer onto the page, paste one with <kbd>Ctrl+V</kbd> (a screenshot works too), or use <b>Insert</b> &gt; <b>Picture</b>.</p></div>
         <div><h3>Add a shape or a line</h3><p><b>Insert</b> &gt; <b>Shapes</b> (or Rectangle, Ellipse, Line), then click on the page or drag to draw it. Hold <kbd>Shift</kbd> for a square, a circle or a straight line.</p></div>
         <div><h3>Add WordArt</h3><p><b>Insert</b> &gt; <b>WordArt</b>, type your words in the box that appears, then press <kbd>Esc</kbd>. Double-click WordArt to change its words. <b>Shape Format</b> &gt; <b>WordArt shape</b> bends it into an arch, a circle or a wave - make the box square for a round circle.</p></div>
+        <div><h3>Change how OpenPub works</h3><p><b>File</b> &gt; <b>Options</b>: measure in inches or millimetres, choose what shows when OpenPub starts, the language of new text, the folder to save in, and more. Each change is kept straight away.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>
         <div><h3>Make a PDF or print</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>PDF</b> to hand in or share; <b>File</b> &gt; <b>Print</b> (<kbd>Ctrl+P</kbd>) to print.</p></div>
@@ -1330,6 +1331,7 @@
         <div><h3>Change the font, size or colour</h3><p>Select the words (or click the box's edge for all of it), then use the <b>Home</b> tab. The font and size boxes open lists; the colour box opens a palette. With only the cursor in the text, the look goes on the word it is in, or on what you type next.</p></div>
         <div><h3>Welsh letters (ŵ, ŷ, â...) and symbols</h3><p><b>Insert</b> &gt; <b>Symbol</b> while typing. Or press <kbd>Ctrl+Shift+6</kbd>, then the letter: <kbd>w</kbd> gives ŵ. <kbd>Ctrl+'</kbd> then a letter gives é.</p></div>
         <div><h3>Check the spelling</h3><p><b>Home</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language in the bar at the bottom.</p></div>
+        <div><h3>Stop OpenPub changing what I type</h3><p>OpenPub corrects small slips as you type, such as "teh", and makes quotation marks curly. Press <kbd>Ctrl+Z</kbd> straight away to get back what you typed. To turn a correction off, use <b>File</b> &gt; <b>Options</b> &gt; <b>Correct as you type</b>.</p></div>
         <div><h3>Capitals and small letters</h3><p>Select the words, then <b>Home</b> &gt; <b>Aa</b> and choose capitals, small letters or a capital for each word. Or press <kbd>Shift+F3</kbd> again and again to go through them.</p></div>
         <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
         <div><h3>Text effects and letter spacing</h3><p>Select some words, then <b>Home</b> &gt; the outlined <b>A</b> (Text effects): small capitals, a shadow, an outline, or letters closer together or further apart. If the font has extra shapes - joined letters, other numbers, letters with flourishes - they are shown there too. Try Gabriola.</p></div>
@@ -1436,8 +1438,41 @@
     </section>
     <section id="fp-options" hidden>
       <h1>Options</h1>
-      <div class="rows">
+      <p class="lead">A change is kept straight away, for your Windows account on this computer.</p>
+      <h2>General</h2>
+      <div class="optlist">
+        <label class="optrow"><span><b>When OpenPub starts, show</b></span><select data-opt="start"><option value="auto">Recent publications, if there are any</option><option value="open">Always recent publications</option><option value="new">Always the ready-made designs</option></select></label>
+        <label class="optrow"><span><b>Measure in</b><small>For the rulers, sizes, margins and tab stops. You can still type another, such as 20 mm.</small></span><select data-opt="unit"><option value="cm">Centimetres</option><option value="mm">Millimetres</option><option value="in">Inches</option><option value="pt">Points</option></select></label>
+        <label class="optrow"><span><b>Language of new text</b><small>For the spelling check, and for screen readers.</small></span><select data-opt="lang"><option value="2057">English (UK)</option><option value="1106">Cymraeg (Welsh)</option><option value="1036">Français (French)</option><option value="3082">Español (Spanish)</option><option value="1031">Deutsch (German)</option></select></label>
+        <label class="optrow"><span><b>Hyphenate new text boxes</b><small>Long words may be split at the end of a line. For one box, use Text Box &gt; Text fit.</small></span><input type="checkbox" data-opt="hyphenate"></label>
+        <label class="optrow"><span><b>Offer &ldquo;Keep text only&rdquo; after pasting</b></span><input type="checkbox" data-opt="pastechip"></label>
+      </div>
+      <h2>Spelling</h2>
+      <div class="optlist">
+        <label class="optrow"><span><b>Underline misspelt words as you type</b></span><input type="checkbox" data-opt="spelltype"></label>
+        <label class="optrow"><span><b>Skip words in CAPITALS</b><small>Short ones such as ICT are always skipped.</small></span><input type="checkbox" data-opt="ignorecaps"></label>
+        <label class="optrow"><span><b>Skip words with numbers in them</b><small>Such as 7B or 3rd.</small></span><input type="checkbox" data-opt="ignorenumbers"></label>
+        <label class="optrow"><span><b>Point out the same word twice</b><small>Such as &ldquo;the the&rdquo;.</small></span><input type="checkbox" data-opt="repeats"></label>
+      </div>
+      <h2>Correct as you type</h2>
+      <p class="lead">If OpenPub changes something you meant, press Ctrl+Z straight away to get it back. Text in a font for computer programs, such as Consolas, is never changed.</p>
+      <div class="optlist">
+        <label class="optrow"><span><b>Start sentences with a capital letter</b></span><input type="checkbox" data-opt="sentences"></label>
+        <label class="optrow"><span><b>Correct TWo capitals at the start of a word</b></span><input type="checkbox" data-opt="twocaps"></label>
+        <label class="optrow"><span><b>Correct common typing mistakes</b><small>&ldquo;teh&rdquo; becomes &ldquo;the&rdquo;, &ldquo;i&rdquo; becomes &ldquo;I&rdquo; (English only), and (c) becomes &copy;.</small></span><input type="checkbox" data-opt="typos"></label>
+        <label class="optrow"><span><b>Use curly quotation marks</b><small>&quot;Hello&quot; becomes &ldquo;Hello&rdquo;.</small></span><input type="checkbox" data-opt="quotes"></label>
+        <label class="optrow"><span><b>Use a proper dash</b><small>Bread - butter becomes Bread &ndash; butter.</small></span><input type="checkbox" data-opt="dashes"></label>
+      </div>
+      <h2>Opening and saving</h2>
+      <div class="optlist">
+        <label class="optrow"><span><b>Keep a recovery copy every</b><small>Used to get your work back if OpenPub or the computer stops.</small></span><select data-opt="recovery"><option value="30">30 seconds</option><option value="60">minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option><option value="600">10 minutes</option></select></label>
+        <label class="optrow"><span><b>Remind me to save a new publication</b><small>After five minutes of work.</small></span><input type="checkbox" data-opt="remind"></label>
+        <label class="optrow"><span><b>Recent publications to list</b></span><select data-opt="recent"><option value="0">None</option><option value="5">5</option><option value="10">10</option><option value="15">15</option><option value="25">25</option></select></label>
+        <div class="optrow"><span><b>Folder to open and save in</b><small id="optfolder">The one used last</small></span><span class="optbtns"><button id="optfolderx" class="btn" title="Go back to the folder used last" hidden>Clear</button><button id="optfolderset" class="btn" title="Choose the folder that Open and Save start in">Choose&hellip;</button></span></div>
+      </div>
+      <div class="rows optafter">
         <button id="assoc" class="rowbtn"><b>Open .pub files with OpenPub…</b><span>Registers OpenPub for Publisher files for your Windows account, then shows the Windows Default apps page.</span></button>
+        <button id="optreset" class="rowbtn"><b>Put the usual settings back</b><span>Everything on this page goes back to how it was when OpenPub was new. Your publications aren't changed.</span></button>
       </div>
       <h2>About OpenPub</h2>
       <p class="lead" id="about"></p>
@@ -1603,6 +1638,7 @@
 <script src="spelling.js"></script>
 <script src="calendar.js"></script>
 <script src="textcase.js"></script>
+<script src="options.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -11,6 +11,7 @@ mod clip;
 mod convert;
 mod merge;
 mod opub;
+mod options;
 mod pdf;
 mod recent;
 mod recovery;
@@ -50,6 +51,7 @@ const KEYTIPS_JS: &str = include_str!("../../web/keytips.js");
 const SPELLING_JS: &str = include_str!("../../web/spelling.js");
 const CALENDAR_JS: &str = include_str!("../../web/calendar.js");
 const TEXTCASE_JS: &str = include_str!("../../web/textcase.js");
+const OPTIONS_JS: &str = include_str!("../../web/options.js");
 /// The licences of OpenPub and of everything built into it (made by tools/licences.py), shown
 /// under File > Options: they ask to be passed on with the program.
 const LICENCES: &str = include_str!("../../THIRD-PARTY-LICENSES.txt");
@@ -217,6 +219,10 @@ enum UserEvent {
     /// The page has loaded: offer any work left over from a window that closed unexpectedly.
     Ready,
     Associate,
+    /// File > Options: one setting changed ({key, value}), or all of them back to the usual.
+    Option(serde_json::Value),
+    /// File > Options: choose the folder Open and Save start in.
+    OptionFolder,
     /// Open a web or e-mail address in the person's browser, after asking.
     OpenLink(String),
     /// Save a picture of a page (PNG data from the page) where the person chooses.
@@ -333,13 +339,15 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "spelling.js" => respond(js, SPELLING_JS.as_bytes().into(), false),
         "calendar.js" => respond(js, CALENDAR_JS.as_bytes().into(), false),
         "textcase.js" => respond(js, TEXTCASE_JS.as_bytes().into(), false),
+        "options.js" => respond(js, OPTIONS_JS.as_bytes().into(), false),
         "render.js" => respond(js, openpub_core::export::RENDER_JS.as_bytes().into(), false),
         "hyphen.js" => respond(js, openpub_core::export::HYPHEN_JS.as_bytes().into(), false),
         // what the start screen should offer
         "start.json" => {
-            let ask = !state.lock().unwrap().testing && !recent::assoc_asked() && !assoc::pub_is_ours();
+            let ask = !state.lock().unwrap().testing && !options::assoc_asked() && !assoc::pub_is_ours();
             respond("application/json; charset=utf-8", format!("{{\"askAssoc\":{ask}}}").into_bytes().into(), false)
         }
+        "options.json" => respond("application/json; charset=utf-8", options::json().into_bytes().into(), false),
         "about.json" => respond("application/json; charset=utf-8", format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")).into_bytes().into(), false),
         "licences.txt" => respond("text/plain; charset=utf-8", LICENCES.as_bytes().into(), false),
         "templatefolder.json" => respond("application/json; charset=utf-8", templates::folder_json().into_bytes().into(), false),
@@ -586,6 +594,10 @@ fn main() -> wry::Result<()> {
     }
     let state = Arc::new(Mutex::new(State::default()));
     let testing = test_script.is_some();
+    // (OPENPUB_TEST_KEEP: a test of the settings file itself, run with a LOCALAPPDATA of its own)
+    if testing && std::env::var_os("OPENPUB_TEST_KEEP").is_none() {
+        options::testing();
+    }
     {
         let mut st = state.lock().unwrap();
         st.testing = testing;
@@ -727,6 +739,7 @@ fn main() -> wry::Result<()> {
     };
     let initial_given = initial_path.is_some();
 
+    let mut opened_before = false;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -764,7 +777,13 @@ fn main() -> wry::Result<()> {
                 if !asked && !discard_ok(&state, &webview, Pending::Choose) {
                     return;
                 }
-                let picked = rfd::FileDialog::new()
+                let mut dlg = rfd::FileDialog::new();
+                // (the folder from File > Options the first time; after that Windows goes back to
+                // the one used last)
+                if let (false, Some(d)) = (std::mem::replace(&mut opened_before, true), options::folder()) {
+                    dlg = dlg.set_directory(d);
+                }
+                let picked = dlg
                     .set_title("Open")
                     .add_filter("Publications", &["pub", "opub"])
                     .add_filter("Publisher files", &["pub"])
@@ -1016,6 +1035,9 @@ fn main() -> wry::Result<()> {
                             dlg = dlg.set_file_name(format!("{}.opub", named.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())));
                         } else {
                             dlg = dlg.set_file_name("Publication.opub");
+                            if let Some(dir) = options::folder() {
+                                dlg = dlg.set_directory(dir);
+                            }
                         }
                         dlg.save_file().map(|p| if is_opub(&p) { p } else { with_ext(p, "opub") })
                     }
@@ -1319,6 +1341,28 @@ fn main() -> wry::Result<()> {
                     Err(e) => error(&webview, &e),
                 }
             }
+            Event::UserEvent(UserEvent::Option(msg)) => {
+                let result = if msg["reset"] == true { options::reset() } else { options::set(msg["key"].as_str().unwrap_or(""), &msg["value"]) };
+                if let Err(e) = result {
+                    error(&webview, &format!("That setting couldn't be kept: {e}"));
+                }
+                if !testing {
+                    recent::trim();
+                }
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.options({})", options::json()));
+            }
+            Event::UserEvent(UserEvent::OptionFolder) => {
+                if testing {
+                    return;
+                }
+                let mut dlg = rfd::FileDialog::new().set_title("The folder to open and save in").set_parent(&window);
+                if let Some(d) = options::folder() {
+                    dlg = dlg.set_directory(d);
+                }
+                if let Some(d) = dlg.pick_folder() {
+                    let _ = proxy.send_event(UserEvent::Option(serde_json::json!({ "key": "folder", "value": d.to_string_lossy() })));
+                }
+            }
             Event::UserEvent(UserEvent::Associate) => match assoc::register() {
                 Ok(()) => {
                     assoc::open_default_apps();
@@ -1345,7 +1389,7 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::SavePng { data, name, forced }) => {
                 let target = forced.or_else(|| {
                     let mut dlg = rfd::FileDialog::new().set_title("Save page as a picture").add_filter("PNG pictures", &["png"]).set_parent(&window).set_file_name(format!("{name}.png"));
-                    if let Some(dir) = state.lock().unwrap().path.as_deref().and_then(|p| p.parent()) {
+                    if let Some(dir) = own_folder(&state) {
                         dlg = dlg.set_directory(dir);
                     }
                     dlg.save_file().map(|p| if p.extension().is_some() { p } else { p.with_extension("png") })
@@ -1364,7 +1408,7 @@ fn main() -> wry::Result<()> {
                     // a Word document whose pages are the pictures
                     let target = forced.or_else(|| {
                         let mut dlg = rfd::FileDialog::new().set_title("Export as a Word document (pages as pictures)").add_filter("Word documents", &["docx"]).set_parent(&window).set_file_name(format!("{name} (pictures).docx"));
-                        if let Some(dir) = state.lock().unwrap().path.as_deref().and_then(|p| p.parent()) {
+                        if let Some(dir) = own_folder(&state) {
                             dlg = dlg.set_directory(dir);
                         }
                         dlg.save_file().map(|p| if p.extension().map(|e| e.eq_ignore_ascii_case("docx")).unwrap_or(false) { p } else { with_ext(p, "docx") })
@@ -1387,7 +1431,7 @@ fn main() -> wry::Result<()> {
                 }
                 let parent = forced.or_else(|| {
                     let mut dlg = rfd::FileDialog::new().set_title("Choose where to put the folder of pictures").set_parent(&window);
-                    if let Some(dir) = state.lock().unwrap().path.as_deref().and_then(|p| p.parent()) {
+                    if let Some(dir) = own_folder(&state) {
                         dlg = dlg.set_directory(dir);
                     }
                     dlg.pick_folder()
@@ -1762,14 +1806,20 @@ fn stand_ins(s: &mut openpub_core::model::Shape, base: usize, count: usize) {
     }
 }
 
+/// The folder of the open publication, or for one not saved yet the one from File > Options.
+fn own_folder(state: &Mutex<State>) -> Option<PathBuf> {
+    let path = state.lock().unwrap().path.clone();
+    path.as_deref().and_then(|p| p.parent()).map(Path::to_path_buf).or_else(options::folder)
+}
+
 /// Asks where to export to, suggesting the document's name with the new extension.
 fn export_target(state: &Mutex<State>, window: &tao::window::Window, title: &str, kind: &str, ext: &str) -> Option<PathBuf> {
     let current = state.lock().unwrap().path.clone();
     let mut dlg = rfd::FileDialog::new().set_title(title).add_filter(kind, &[ext]).set_parent(window);
+    if let Some(dir) = own_folder(state) {
+        dlg = dlg.set_directory(dir);
+    }
     if let Some(p) = &current {
-        if let Some(dir) = p.parent() {
-            dlg = dlg.set_directory(dir);
-        }
         dlg = dlg.set_file_name(format!("{}.{ext}", p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())));
     }
     dlg.save_file().map(|p| if p.extension().map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false) { p } else { with_ext(p, ext) })
@@ -1971,9 +2021,11 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         Some("convertError") => UserEvent::ConvertError(msg["text"].as_str().unwrap_or("the publication couldn't be shown").chars().take(300).collect()),
         Some("addPicture") => UserEvent::AddPicture,
         Some("associate") => UserEvent::Associate,
+        Some("option") => UserEvent::Option(msg.clone()),
+        Some("optionFolder") => UserEvent::OptionFolder,
         // the answer to the first-run question
         Some("assocAnswer") => {
-            recent::set_assoc_asked();
+            let _ = options::set("assocAsked", &serde_json::Value::Bool(true));
             if msg["yes"] == true { UserEvent::Associate } else { return }
         }
         Some("openLink") => UserEvent::OpenLink(msg["url"].as_str().unwrap_or("").to_string()),

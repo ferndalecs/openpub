@@ -3,8 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-const MAX: usize = 15;
-
 /// The folders OpenPub can keep its own files in, best first: the person's profile
 /// (%LOCALAPPDATA%\OpenPub), then the temporary folder (%TEMP%\OpenPub) for an account whose
 /// profile can't be written to (a broken or redirected profile on a school PC).
@@ -74,7 +72,7 @@ pub fn add(path: &Path) {
     let mut paths = list();
     paths.retain(|p| !same(p, &path));
     paths.insert(0, path);
-    paths.truncate(MAX);
+    paths.truncate(crate::options::recent_max());
     write(&paths);
 }
 
@@ -88,25 +86,13 @@ pub fn contains(path: &Path) -> bool {
     list().iter().any(|p| same(p, path))
 }
 
-fn settings_file() -> Option<PathBuf> {
-    app_dir().map(|d| d.join("settings.json"))
-}
-
-/// Whether the person has already answered the "open .pub files with OpenPub?" question.
-pub fn assoc_asked() -> bool {
-    settings_file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .map(|v| v["assocAsked"] == true)
-        .unwrap_or(false)
-}
-
-pub fn set_assoc_asked() {
-    let Some(file) = settings_file() else { return };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
+/// Cuts the list to the length chosen under File > Options.
+pub fn trim() {
+    let mut paths = list();
+    if paths.len() > crate::options::recent_max() {
+        paths.truncate(crate::options::recent_max());
+        write(&paths);
     }
-    let _ = std::fs::write(file, "{\n  \"assocAsked\": true\n}\n");
 }
 
 /// The list for the page: name, folder and whether the file is still there.

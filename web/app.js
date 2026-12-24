@@ -4,7 +4,8 @@
   const $ = (id) => document.getElementById(id);
   const view = $('view'), pagesEl = $('pages'), thumbsEl = $('thumbs');
   const PX = 96 / 72; // css px per point
-  const CM = 72 / 2.54; // points per centimetre (sizes are shown in cm)
+  const CM = 72 / 2.54; // points per centimetre
+  let prefs = OpenPubOptions.from(); // File > Options (0.4.8); sizes are shown in prefs.unit
   const LIST_INDENT = 72 / 2.54; // hanging indent of bulleted/numbered paragraphs, as Publisher uses
 
   let doc = null;
@@ -532,7 +533,7 @@
   }
 
   // ---- rulers --------------------------------------------------------------------------------
-  // As in Publisher: centimetres from the top-left corner of the page being worked on, that page
+  // As in Publisher: centimetres (or the unit chosen) from the top-left corner of the page being worked on, that page
   // white on the ruler, the selected objects' extent shaded, and a mark where the pointer is.
   let rulerQueued = false, rulerPtr = null;
   function drawRulers() {
@@ -555,12 +556,12 @@
       else if (drag && drag.kind === 'size' && drag.n) u = aabb(Object.assign({}, sel.shape, drag.n));
       span = [pr.left + u.x * k(), pr.left + (u.x + u.w) * k(), pr.top + u.y * k(), pr.top + (u.y + u.h) * k()];
     }
-    const perCm = k() * 72 / 2.54;
+    const perCm = k() * OpenPubOptions.UNITS[prefs.unit].ruler[0];
     paintRuler(hc, true, pr.left - hr.left, pr.width, perCm, span && [span[0] - hr.left, span[1] - hr.left], rulerPtr ? rulerPtr.x - hr.left : null);
     paintRuler(vc, false, pr.top - vr.top, pr.height, perCm, span && [span[2] - vr.top, span[3] - vr.top], rulerPtr ? rulerPtr.y - vr.top : null);
   }
   /** One ruler: `o` where the page starts on it and `len` its length (screen px), `perCm` screen
-   * px per centimetre, `span` the selection's extent, `ptr` the pointer (or null). */
+   * px per centimetre (inch, 10 points), `span` the selection's extent, `ptr` the pointer (or null). */
   function paintRuler(c, horiz, o, len, perCm, span, ptr) {
     const dpr = window.devicePixelRatio || 1;
     const W = c.clientWidth, H = c.clientHeight;
@@ -581,8 +582,9 @@
     if (span) band(Math.min(span[0], span[1]), Math.max(span[0], span[1]), 'rgba(26,115,232,.2)');
     // numbers every 1, 2, 5... cm (whatever is far enough apart to read); millimetres, half and
     // quarter centimetres as the zoom allows
+    const [, worth, parts] = OpenPubOptions.UNITS[prefs.unit].ruler;
     const label = [1, 2, 5, 10, 20, 50].find((n) => n * perCm >= 30) || 100;
-    const minor = perCm / 10 >= 5 ? 10 : perCm / 4 >= 5 ? 4 : perCm / 2 >= 5 ? 2 : 1;
+    const minor = parts.find((n) => perCm / n >= 5) || 1;
     const first = Math.floor(-o / perCm) - 1, last = Math.ceil((along - o) / perCm) + 1;
     g.strokeStyle = '#8a857b';
     g.lineWidth = 1;
@@ -601,7 +603,7 @@
     g.textBaseline = 'middle';
     for (let cm = first; cm <= last; cm++) {
       if (cm % label) continue;
-      const p = o + cm * perCm, txt = String(Math.abs(cm));
+      const p = o + cm * perCm, txt = String(Math.abs(cm) * worth);
       if (horiz) {
         g.textAlign = 'left';
         g.fillText(txt, p + 3, H * 0.36);
@@ -722,7 +724,7 @@
     if (!doc) return;
     const L = layoutOf(current), same = [L.top, L.right, L.bottom].every((v) => Math.abs(v - L.left) < 0.5);
     for (const b of document.querySelectorAll('#marginpop [data-margin]')) b.setAttribute('aria-pressed', String(same && Math.abs(L.left - MARGINS[b.dataset.margin]) < 0.5));
-    for (const [id, key] of [['mgl', 'left'], ['mgt', 'top'], ['mgr', 'right'], ['mgb', 'bottom'], ['mggap', 'column_gap']]) $(id).value = fmtCm(L[key]);
+    for (const [id, key] of [['mgl', 'left'], ['mgt', 'top'], ['mgr', 'right'], ['mgb', 'bottom'], ['mggap', 'column_gap']]) $(id).value = fmtLen(L[key]);
     $('mgcols').value = String(L.columns);
     $('mgrows').value = String(L.rows);
   }
@@ -838,11 +840,12 @@
 
   // ---- recovery copies -----------------------------------------------------------------------------
   // While there are unsaved changes the publication is sent for a recovery copy (recovery.rs):
-  // 5 seconds after the first change, then at most every 30 seconds.
+  // 5 seconds after the first change, then at most every 30 seconds
+  // (or the time chosen under File > Options).
   let autosaveTimer = 0, lastAutosave = 0;
   function scheduleAutosave() {
     if (autosaveTimer || !doc) return;
-    const wait = lastAutosave ? Math.max(5000, 30000 - (Date.now() - lastAutosave)) : 5000;
+    const wait = lastAutosave ? Math.max(5000, prefs.recovery * 1000 - (Date.now() - lastAutosave)) : 5000;
     autosaveTimer = setTimeout(autosaveNow, wait);
   }
   function autosaveNow() {
@@ -867,7 +870,7 @@
   // A new publication not saved after 5 minutes of work: a reminder (once, or again after "later").
   let unsavedSince = 0, remindAfter = 5 * 60000;
   function checkUnsaved() {
-    const show = !!doc && !doc.path && dirty && unsavedSince && Date.now() - unsavedSince > remindAfter && $('file').hidden;
+    const show = prefs.remind && !!doc && !doc.path && dirty && unsavedSince && Date.now() - unsavedSince > remindAfter && $('file').hidden;
     $('savebar').hidden = !show;
   }
   setInterval(checkUnsaved, 20000);
@@ -1597,10 +1600,10 @@
   function updateSelGeom() {
     let g = '';
     if (sel && sel.shapes.length) {
-      const cm = (v) => (v / 72 * 2.54).toFixed(2);
+      const u = prefs.unit, cm = (v) => (u === 'cm' ? (v / CM).toFixed(2) : fmtLen(v));
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const s of sel.shapes) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
-      g = `${cm(x0)}, ${cm(y0)} cm  ·  ${cm(x1 - x0)} × ${cm(y1 - y0)} cm`;
+      g = `${cm(x0)}, ${cm(y0)} ${u}  ·  ${cm(x1 - x0)} × ${cm(y1 - y0)} ${u}`;
       if (sel.shapes.length === 1 && sel.shape.rotation) g += `  ·  ${Math.round(normDeg(sel.shape.rotation) * 10) / 10}°`;
     }
     $('selgeom').textContent = g;
@@ -2085,7 +2088,7 @@
       const box = selBoxes[0];
       if (box) placeBox(box, d.n.x, d.n.y, d.n.w, d.n.h, rot);
       if (d.kind === 'crop') placeGhost(box, d.n.w, d.n.h, d.vc);
-      updateSelInfo(`${fmtCm(d.n.w)} × ${fmtCm(d.n.h)} cm`);
+      updateSelInfo(`${fmtLen(d.n.w)} × ${fmtLen(d.n.h)} ${prefs.unit}`);
     } else if (d.kind === 'rot') {
       let a = Math.atan2(e.clientY - d.cy, e.clientX - d.cx) * 180 / Math.PI + 90;
       if (e.shiftKey) a = Math.round(a / 15) * 15;
@@ -2127,7 +2130,7 @@
       d.p = p;
       showGuides(d.sheetEl, gx, gy);
       placeBox(d.box, Math.min(p.x, d.p0.x), Math.min(p.y, d.p0.y), Math.abs(p.x - d.p0.x), Math.max(Math.abs(p.y - d.p0.y), 1 / k()), 0);
-      updateSelInfo(`${fmtCm(Math.abs(p.x - d.p0.x))} × ${fmtCm(Math.abs(p.y - d.p0.y))} cm`);
+      updateSelInfo(`${fmtLen(Math.abs(p.x - d.p0.x))} × ${fmtLen(Math.abs(p.y - d.p0.y))} ${prefs.unit}`);
     } else if (d.kind === 'band') {
       const p = sheetPoint(d.sheetEl, e.clientX, e.clientY);
       if (!d.box) {
@@ -2160,7 +2163,7 @@
       }
       const at = (d.pos + d.d) * k();
       d.guide.style.cssText = d.axis === 'col' ? `left:${at - 1}px;top:0;width:2px;height:100%` : `top:${at - 1}px;left:0;height:2px;width:100%`;
-      updateSelInfo((d.axis === 'col' ? 'Column ' : 'Row ') + fmtCm(d.size + d.d) + ' cm');
+      updateSelInfo((d.axis === 'col' ? 'Column ' : 'Row ') + fmtLen(d.size + d.d) + ' ' + prefs.unit);
     }
   });
 
@@ -2361,13 +2364,14 @@
 
   const SYMBOL = /^(symbol|wingdings|wingdings 2|wingdings 3|webdings)$/i;
   const DEFAULT_RUN = { font: 'Calibri', size: 11, bold: false, italic: false, underline: false, color: '#000000', script: 0 };
-  /** The look of new text: in the publication's font scheme, if it has one. */
-  const newRun = (more) => Object.assign({}, DEFAULT_RUN, doc && doc.font_scheme && doc.font_scheme.body ? { font: doc.font_scheme.body } : {}, more);
+  /** The look of new text: in the publication's font scheme, if it has one, and in the language
+   * chosen under File > Options (English isn't written down: it is what text without one is). */
+  const newRun = (more) => Object.assign({}, DEFAULT_RUN, prefs.lang !== 0x809 ? { lang: prefs.lang } : {}, doc && doc.font_scheme && doc.font_scheme.body ? { font: doc.font_scheme.body } : {}, more);
   const DEFAULT_PARA = { align: 'left', left: 0, right: 0, first: 0, before: 0, after: 0, spacing: 1 };
 
   function newTextBody(text) {
     const lines = text == null ? [''] : text.split('\n');
-    return { margins: [2.88, 2.88, 2.88, 2.88], valign: 'top', columns: 1, column_gap: 0, story: 0, paras: lines.map((l) => Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: l }, newRun({ size: 12 }))] })) };
+    return { margins: [2.88, 2.88, 2.88, 2.88], valign: 'top', columns: 1, column_gap: 0, story: 0, ...(prefs.hyphenate ? {} : { no_hyphen: true }), paras: lines.map((l) => Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({ text: l }, newRun({ size: 12 }))] })) };
   }
 
   function cleanRun(r) {
@@ -2635,7 +2639,7 @@
       t.after(hold);
     }
     flow.contentEditable = 'true';
-    flow.spellcheck = true;
+    flow.spellcheck = prefs.spelltype;
     const box = flow.closest('.op-text');
     if (box) box.classList.add('editing');
     flow.focus({ preventScroll: true });
@@ -2679,6 +2683,11 @@
   function onEditInput(e) {
     if (editing) editing.changed = true;
     if (editing && e && e.inputType === 'insertParagraph') oneDrop();
+    // (once the browser has finished with this key: a correction is an edit of its own)
+    if (editing && e && !e.isComposing && !editing.piece && ((e.inputType === 'insertText' && e.data && e.data.length === 1 && /[^\p{L}\p{N}]/u.test(e.data)) || e.inputType === 'insertParagraph')) {
+      const ed = editing, typed = e.inputType === 'insertText' ? e.data : '\n';
+      queueMicrotask(() => { if (editing === ed) autoCorrect(typed); });
+    }
     // (something new typed: what was undone can't be redone any more)
     if (redoStack.length) { redoStack.length = 0; updateButtons(); }
     setDirty(true);
@@ -3212,7 +3221,7 @@
     const end = insertParas(owner, m.sel.a, m.sel.b, add);
     rerender(m.page);
     resumeEdit({ page: m.page, i: m.i, n: m.n, sel: { a: end, b: end } });
-    if (got.styled && plain) showPasteChip(plain);
+    if (got.styled && plain && prefs.pastechip) showPasteChip(plain);
     return true;
   }
   // "Keep text only": shown by the cursor after a paste that brought a look with it
@@ -3504,6 +3513,54 @@
     ed.kind = 'piece';
     ed.gap = false;
     ed.moved = false;
+  }
+  /** Corrects what was just typed, as Publisher's AutoCorrect does (0.4.8; the rules are in
+   * options.js, each can be turned off under File > Options). A correction is a step of its own:
+   * Undo straight after it gives back what was typed. */
+  function autoCorrect(typed) {
+    const ed = editing, c = caretNow();
+    if (!c || c.a.p !== c.b.p || c.a.o !== c.b.o) return;
+    const enter = typed === '\n', p = enter ? c.a.p - 1 : c.a.p;
+    if (p < 0 || (enter && c.a.o)) return;
+    const div = paraDivs(ed.flow)[p];
+    if (!div) return;
+    const range = document.createRange();
+    range.selectNodeContents(div);
+    const end = enter ? null : fromOffset(ed.flow, c.a);
+    if (end) range.setEnd(end.node, end.offset);
+    const runs = readRuns(range.cloneContents(), DEFAULT_RUN);
+    // (a picture, a page number or a tab stop's mark counts as one, as the cursor counts them)
+    const text = runs.map((r) => (r.object || r.field ? '\uFFFC' : plainOf(r.text || ''))).join('');
+    if (!enter && (text.length !== c.a.o || !text.endsWith(typed))) return;
+    const last = runs.filter((r) => !r.object && !r.field && r.text).pop();
+    if (!last || OpenPubOptions.isCode(last.font) || SYMBOL.test(last.font || '')) return;
+    const tag = OpenPub.langTag(last.lang) || 'en-GB', before = enter ? text : text.slice(0, -1);
+    const put = (at, len, words, step) => {
+      const was = text.substr(at, len);
+      let i = 0, j = 0;
+      while (i < was.length && i < words.length && was[i] === words[i]) i++;
+      while (j < was.length - i && j < words.length - i && was[was.length - 1 - j] === words[words.length - 1 - j]) j++;
+      const a = fromOffset(ed.flow, { p, o: at + i }), b = fromOffset(ed.flow, { p, o: at + was.length - j });
+      if (!a || !b) return;
+      const kept = [ed.kind, ed.gap, ed.worded];
+      if (step) { stepEdit(); ed.sel0 = c; }
+      const s = window.getSelection();
+      s.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+      const fresh = words.slice(i, words.length - j);
+      ed.piece = true;
+      try { document.execCommand(fresh ? 'insertText' : 'delete', false, fresh); } finally { ed.piece = false; }
+      if (step) { ed.kind = 'piece'; ed.gap = false; ed.moved = false; } else [ed.kind, ed.gap, ed.worded] = kept;
+      const to = fromOffset(ed.flow, enter ? c.a : { p, o: c.a.o + words.length - was.length });
+      if (to) s.collapse(to.node, to.offset);
+    };
+    if (prefs.quotes && (typed === '"' || typed === "'")) {
+      const q = OpenPubOptions.quote(before, typed, tag);
+      // (an apostrophe isn't worth a step of its own)
+      if (q !== typed) put(before.length, 1, q, typed === '"');
+      return;
+    }
+    const fix = before.includes('\uFFFC') && /\uFFFC\S*$/.test(before) ? null : OpenPubOptions.correct(before, typed, prefs, tag, !tableOfOwner(ed.shape, ed.owner));
+    if (fix) put(fix.at, fix.len, fix.text, true);
   }
   /** Redraws the text being typed and carries on typing where the cursor was (or at `at`). */
   function refreshEdit(at) {
@@ -3922,7 +3979,7 @@
     pos.type = 'text';
     pos.inputMode = 'decimal';
     pos.autocomplete = 'off';
-    pos.value = t && t.pos != null ? fmtCm(t.pos) : '';
+    pos.value = t && t.pos != null ? fmtLen(t.pos) : '';
     const list = (choices, value, name) => {
       const s = document.createElement('select');
       for (const [v, words] of choices) s.appendChild(new Option(words, v));
@@ -3935,7 +3992,7 @@
     del.textContent = '\u00d7';
     del.title = 'Take this stop away';
     del.addEventListener('click', () => { const next = row.nextElementSibling || row.previousElementSibling; row.remove(); nameTabRows(); (next ? next.querySelector('input') : $('tabadd')).focus(); });
-    row.append(pos, 'cm', align, lead, del);
+    row.append(pos, prefs.unit, align, lead, del);
     row.opWas = t ? { shown: pos.value, pos: t.pos } : null;
     $('tabrows').appendChild(row);
     nameTabRows();
@@ -3944,7 +4001,7 @@
   function nameTabRows() {
     [...$('tabrows').children].forEach((row, i) => {
       const [pos, align, lead, del] = row.querySelectorAll('input, select, button');
-      pos.setAttribute('aria-label', `Stop ${i + 1}: how far from the left, in centimetres`);
+      pos.setAttribute('aria-label', `Stop ${i + 1}: how far from the left, in ${OpenPubOptions.UNITS[prefs.unit].name}`);
       align.setAttribute('aria-label', `Stop ${i + 1}: what happens there`);
       lead.setAttribute('aria-label', `Stop ${i + 1}: what fills the gap before it`);
       del.setAttribute('aria-label', `Take stop ${i + 1} away`);
@@ -3962,7 +4019,7 @@
     $('tabsay').textContent = '';
     for (const t of st.para.tabs || []) tabRow(t);
     if (!$('tabrows').children.length) tabRow(null);
-    $('tabd').textContent = 'Press Tab in the text to jump to the next stop. ' + (wide > 0 ? `The text here is ${fmtCm(wide)} cm wide.` : 'Stops are measured from the left of the text.');
+    $('tabd').textContent = 'Press Tab in the text to jump to the next stop. ' + (wide > 0 ? `The text here is ${fmtLen(wide, true)} ${prefs.unit} wide.` : 'Stops are measured from the left of the text.');
     $('tabedge').disabled = !(wide > 0);
     $('tabask').hidden = false;
     const first = $('tabrows').querySelector('input');
@@ -3977,9 +4034,9 @@
       for (const row of $('tabrows').children) {
         const [pos, align, lead] = row.querySelectorAll('input, select');
         if (!pos.value.trim()) continue;
-        const v = row.opWas && row.opWas.shown === pos.value ? row.opWas.pos : parseLen(pos.value, 'cm');
+        const v = row.opWas && row.opWas.shown === pos.value ? row.opWas.pos : parseLen(pos.value);
         if (!(v > 0 && v <= 1600)) {
-          $('tabsay').textContent = 'How far from the left is a number of centimetres, such as 5 or 12.5.';
+          $('tabsay').textContent = `How far from the left is a number of ${OpenPubOptions.UNITS[prefs.unit].name}, such as ${{ cm: '5 or 12.5', mm: '50 or 125', in: '2 or 4.5', pt: '144 or 350' }[prefs.unit]}.`;
           pos.focus();
           pos.select();
           return;
@@ -5798,8 +5855,8 @@
     let name = 'custom';
     for (const k in PAGE_SIZES) if (Math.abs(PAGE_SIZES[k][0] - a) < 1 && Math.abs(PAGE_SIZES[k][1] - b) < 1) name = k;
     if (active !== $('pgsize')) $('pgsize').value = name;
-    if (active !== $('pgw')) $('pgw').value = fmtCm(doc.width);
-    if (active !== $('pgh')) $('pgh').value = fmtCm(doc.height);
+    if (active !== $('pgw')) $('pgw').value = fmtLen(doc.width);
+    if (active !== $('pgh')) $('pgh').value = fmtLen(doc.height);
     $('pgport').classList.toggle('on', doc.height >= doc.width);
     $('pgland').classList.toggle('on', doc.width > doc.height);
     const bg = doc.pages[current] && doc.pages[current].background;
@@ -6158,7 +6215,7 @@
     const ta = document.createElement('textarea');
     ta.className = 'waedit';
     ta.setAttribute('aria-label', 'WordArt words');
-    ta.spellcheck = true;
+    ta.spellcheck = prefs.spelltype;
     ta.value = shape.wordart.text;
     // under the WordArt (above it near the bottom of the page), as wide as it
     const b = aabb(shape);
@@ -7497,7 +7554,7 @@
       const it = spell.items[e.i];
       if (!it) continue;
       const word = it.text.substr(e.at, e.len);
-      if (!e.twice && !OpenPubSpelling.worth(it.text, e.at, e.len)) continue;
+      if (e.twice ? !prefs.repeats : !OpenPubSpelling.worth(it.text, e.at, e.len, prefs)) continue;
       if (e.twice && !/\p{L}/u.test(word)) continue;
       found.push({ page: it.page, shape: it.shape, owner: it.owner, wa: it.wa, n: it.n, p: it.p, o: it.at + e.at, len: e.len, word, lang: it.lang, text: it.text, at: e.at, twice: !!e.twice, put: e.put || null });
     }
@@ -8248,14 +8305,15 @@
     return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, lang: run.lang || 0, caps: run.caps || 0, effect: run.effect || 0, tracking: run.tracking || 0, letters: run.letters || '', guide: run.guide || null, align: para.align, para };
   }
 
-  const fmtCm = (v) => String(Math.round((v / CM) * 100) / 100);
+  /** A length in points as a number in the unit chosen under File > Options (`rough`: only to read). */
+  const fmtLen = (v, rough) => OpenPubOptions.show(v, prefs.unit, rough);
   const fmtPt = (v) => String(Math.round(v * 100) / 100);
-  /** A length typed by the user ("2.5", "2,5 cm", "12pt", "1in", "20 mm") in points. */
+  /** A length typed by the user, in the unit chosen unless it says another ("2.5", "2,5 cm", "12pt", "1in", "20 mm") in points. */
   function parseLen(s, unit) {
     const m = String(s).trim().replace(',', '.').match(/^(-?\d*\.?\d+)\s*(cm|mm|pt|in|"|)$/i);
     if (!m) return null;
     const v = parseFloat(m[1]);
-    const u = (m[2] || unit || 'cm').toLowerCase();
+    const u = (m[2] || unit || prefs.unit).toLowerCase();
     return u === 'cm' ? v * CM : u === 'mm' ? v * CM / 10 : u === 'in' || u === '"' ? v * 72 : v;
   }
   const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
@@ -8351,15 +8409,15 @@
     }
     const one = single();
     if (one) {
-      setv('gx', fmtCm(one.x));
-      setv('gy', fmtCm(one.y));
-      setv('gw', fmtCm(one.w));
-      setv('gh', fmtCm(one.h));
+      setv('gx', fmtLen(one.x));
+      setv('gy', fmtLen(one.y));
+      setv('gw', fmtLen(one.w));
+      setv('gh', fmtLen(one.h));
       setv('grot', fmtPt(one.rotation || 0));
     } else if (sel) {
       const u = union(sel.shapes.map(aabb));
-      setv('gx', fmtCm(u.x));
-      setv('gy', fmtCm(u.y));
+      setv('gx', fmtLen(u.x));
+      setv('gy', fmtLen(u.y));
       setv('gw', '');
       setv('gh', '');
       setv('grot', fmtPt(sel.shape.rotation || 0));
@@ -8369,16 +8427,16 @@
     const tb = lv.find((s) => s.text);
     const body = tb && tb.text;
     const m = body ? body.margins : null;
-    setv('ml', m ? fmtCm(m[0]) : '');
-    setv('mt', m ? fmtCm(m[1]) : '');
-    setv('mr', m ? fmtCm(m[2]) : '');
-    setv('mb', m ? fmtCm(m[3]) : '');
+    setv('ml', m ? fmtLen(m[0]) : '');
+    setv('mt', m ? fmtLen(m[1]) : '');
+    setv('mr', m ? fmtLen(m[2]) : '');
+    setv('mb', m ? fmtLen(m[3]) : '');
     tog('vt', body && (body.valign || 'top') === 'top');
     tog('vm', body && body.valign === 'middle');
     tog('vb', body && body.valign === 'bottom');
     tog('turntext', !!(body && body.rotate));
     setv('ncols', body ? Math.max(1, body.columns || 1) : '');
-    setv('colgap', body ? fmtCm(body.column_gap || 0) : '');
+    setv('colgap', body ? fmtLen(body.column_gap || 0) : '');
 
     // table
     const rg = tableRange();
@@ -10479,6 +10537,7 @@
     $('file').hidden = false;
     $('filebody').scrollTop = 0;
     if (pane === 'help') findHelp('');
+    if (pane === 'options') { fillOptions(); readPrefs(); }
     if (cur) cur.focus();
   }
 
@@ -10628,7 +10687,7 @@
       sheet.appendChild(mini);
       card.appendChild(sheet);
       card.appendChild(mk('b', '', name));
-      card.appendChild(mk('span', '', what.replace(' \u00b7 ', '\n')));
+      card.appendChild(mk('span', '', OpenPubOptions.words(what, prefs.unit).replace(' \u00b7 ', '\n')));
       card.addEventListener('click', () => send({ cmd: 'new', width: w, height: h }));
       box.appendChild(card);
     }
@@ -10636,12 +10695,67 @@
 
   /** With nothing open: the Open page, or New for someone who hasn't opened anything yet. */
   async function startScreen() {
-    let pane = 'open';
-    try {
+    await prefsRead;
+    let pane = prefs.start === 'new' ? 'new' : 'open';
+    if (prefs.start === 'auto') try {
       const list = await (await fetch('recent.json?v=' + Date.now())).json();
       if (Array.isArray(list) && !list.length) pane = 'new';
     } catch (e) { /* the Open page */ }
     if (!doc) showFile(pane);
+  }
+
+  // ---- File > Options (0.4.8) ----------------------------------------------------------------
+  // What is chosen is kept at once by the program (options.rs) and used straight away; other
+  // OpenPub windows take it over when they are clicked.
+  /** Words on the screen that speak of centimetres, as they are in app.html. */
+  const cmWords = [];
+  {
+    const says = /\bcm\b|centimetres/, walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const el = n.nodeType === 3 ? n.parentElement : n;
+      if (!el || el.closest('#fp-help, #fp-options, script, style')) continue;
+      if (n.nodeType === 3) { if (says.test(n.nodeValue)) cmWords.push([n, null, n.nodeValue]); continue; }
+      for (const a of ['title', 'aria-label']) if (says.test(n.getAttribute(a) || '')) cmWords.push([n, a, n.getAttribute(a)]);
+    }
+  }
+  function applyPrefs(stored) {
+    const was = prefs;
+    prefs = OpenPubOptions.from(stored);
+    if (was.unit !== prefs.unit) {
+      for (const [n, a, text] of cmWords) if (a) n.setAttribute(a, OpenPubOptions.words(text, prefs.unit)); else n.nodeValue = OpenPubOptions.words(text, prefs.unit);
+      // (a folded group's button has its group's name)
+      for (const b of document.querySelectorAll('.gfold')) {
+        const g = b.parentElement, name = g.querySelector(':scope > .gl');
+        b.title = (g.getAttribute('aria-label') || (name || {}).textContent) + ': click for its buttons';
+        if (name) b.querySelector('.two').textContent = name.textContent;
+      }
+      $('newcards').textContent = '';
+      if (!$('fp-new').hidden) fillNew();
+      if (doc) { syncPageUi(); syncToolbar(); updateSelGeom(); drawRulers(); if (tabAskOpen()) answerTabs(false); }
+    }
+    if (editing) editing.flow.spellcheck = prefs.spelltype;
+    if (was.recovery !== prefs.recovery && autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = 0; scheduleAutosave(); }
+    if (!prefs.remind) $('savebar').hidden = true;
+    if (was.recent !== prefs.recent && !$('fp-open').hidden) fillRecent();
+    fillOptions();
+  }
+  const readPrefs = () => fetch('options.json?v=' + Date.now()).then((r) => r.json()).then(applyPrefs).catch(() => { /* the usual settings */ });
+  const prefsRead = readPrefs();
+  window.addEventListener('focus', readPrefs);
+  function fillOptions() {
+    for (const el of document.querySelectorAll('#fp-options [data-opt]')) {
+      const v = prefs[el.dataset.opt];
+      if (el.type === 'checkbox') el.checked = v; else if (el !== document.activeElement || el.value !== String(v)) el.value = String(v);
+    }
+    $('optfolder').textContent = prefs.folder || 'The one used last';
+    $('optfolderx').hidden = !prefs.folder;
+  }
+  for (const el of document.querySelectorAll('#fp-options [data-opt]')) {
+    el.addEventListener('change', () => {
+      const key = el.dataset.opt, usual = OpenPubOptions.USUAL[key];
+      const v = el.type === 'checkbox' ? el.checked : typeof usual === 'number' ? parseInt(el.value, 10) : el.value;
+      send({ cmd: 'option', key, value: v });
+    });
   }
 
   /** The first-run question: shown once, on the start screen, when .pub files open elsewhere. */
@@ -10994,13 +11108,13 @@
     // (an earlier check's list may be out of date)
     if (!$('checkpub').disabled) $('checklist').textContent = '';
     const row = (k, v) => { grid.appendChild(mk('dt', '', k)); grid.appendChild(mk('dd', '', v)); };
-    const cm = (v) => (Math.round(v / 72 * 2.54 * 10) / 10).toString();
+    const cm = (v) => (prefs.unit === 'cm' ? String(Math.round(v / CM * 10) / 10) : fmtLen(v, true));
     row('Name', (doc.name || 'Untitled') + (dirty ? '  (unsaved changes)' : ''));
     row('Location', doc.path || 'Not saved yet');
     const kind = /\.pub$/i.test(doc.path || '') ? 'Microsoft Publisher file. Saving makes an OpenPub (.opub) copy; the .pub file is never changed.' : 'OpenPub document';
     row('Type', kind);
     row('Pages', String(doc.pages.length));
-    row('Page size', `${cm(doc.width)} × ${cm(doc.height)} cm`);
+    row('Page size', `${cm(doc.width)} × ${cm(doc.height)} ${prefs.unit}`);
     let pics = 0;
     const count = (list) => { for (const sh of list) { if (sh.image != null) pics++; if (sh.children) count(sh.children); } };
     for (const pg of doc.pages) count(pg.shapes);
@@ -11938,7 +12052,7 @@
     const b = bookletPlan();
     const pages = doc.pages.length;
     const blanks = b.n - pages;
-    const paper = b.k < 1 ? 'A4 paper (landscape), with each page printed smaller' : `paper ${fmtCm(b.paper[0])} × ${fmtCm(b.paper[1])} cm`;
+    const paper = b.k < 1 ? 'A4 paper (landscape), with each page printed smaller' : `paper ${fmtLen(b.paper[0], true)} × ${fmtLen(b.paper[1], true)} ${prefs.unit}`;
     const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
     $('bookinfo').textContent = `${s(pages, 'page')} on ${s(b.n / 4, 'sheet')} of ${paper}${blanks ? `; ${s(blanks, 'blank page')} at the end (see below)` : ''}.`;
     $('pdfbookinfo').textContent = `The pages two to a side, ready to print on both sides and fold (see File > Print).${blanks ? ` ${s(blanks, 'blank page')} at the end.` : ''}`;
@@ -12084,7 +12198,7 @@
     const other = lay(doc.width <= doc.height);
     return other.cols * other.rows < same.cols * same.rows ? other : same;
   }
-  const cmOf = (v) => Math.round(v / MM / 10);
+  const cmOf = (v) => (prefs.unit === 'in' ? Math.round(v / 7.2) / 10 : Math.round(v / OpenPubOptions.UNITS[prefs.unit].pt));
   /** The sizes offered: the page's own if it is bigger than the paper, then 2 to 6 sheets across. */
   function posterSizes(paper) {
     const p = PAPERS[paper] || PAPERS.a4, out = [];
@@ -12105,12 +12219,12 @@
     for (const n of sizes) {
       const b = posterPlan(paper, n), o = document.createElement('option');
       o.value = String(n);
-      o.textContent = `${cmOf(b.w)} × ${cmOf(b.h)} cm: ${b.cols * b.rows} sheets${n === 'real' ? ' (real size)' : ''}`;
+      o.textContent = `${cmOf(b.w)} × ${cmOf(b.h)} ${prefs.unit}: ${b.cols * b.rows} sheets${n === 'real' ? ' (real size)' : ''}`;
       list.appendChild(o);
     }
     if (sizes.map(String).includes(was)) list.value = was;
     const c = posterChoice(), b = posterPlan(c.paper, c.across);
-    $('posterinfo').textContent = `${b.cols * b.rows} sheets of ${c.paper.toUpperCase()}, ${b.cols} across and ${b.rows} down${b.paper[0] > b.paper[1] ? ', landscape' : ''}. The finished poster is ${cmOf(b.w)} × ${cmOf(b.h)} cm.`;
+    $('posterinfo').textContent = `${b.cols * b.rows} sheets of ${c.paper.toUpperCase()}, ${b.cols} across and ${b.rows} down${b.paper[0] > b.paper[1] ? ', landscape' : ''}. The finished poster is ${cmOf(b.w)} × ${cmOf(b.h)} ${prefs.unit}.`;
     const map = $('postermap'), ks = Math.min(260 / doc.width, 260 / doc.height), z = ks / b.k;
     map.textContent = '';
     map.style.width = doc.width * ks + 'px';
@@ -12330,6 +12444,9 @@
   on('posterpdf', () => doPoster(true));
   on('pdfbook', () => { hideFile(); exportBookletPdf(); });
   on('assoc', () => send({ cmd: 'associate' }));
+  on('optfolderset', () => send({ cmd: 'optionFolder' }));
+  on('optfolderx', () => { send({ cmd: 'option', key: 'folder', value: null }); $('optfolderset').focus(); });
+  on('optreset', () => { send({ cmd: 'option', reset: true }); announce('The usual settings are back.'); });
   // File > Options: which OpenPub this is, and the licences (asked for only when wanted: long)
   fetch('about.json').then((r) => r.json()).then((a) => {
     $('about').textContent = `OpenPub ${a.version} opens Microsoft Publisher files and makes publications of its own. It is free software under the MIT licence: anyone may use it, copy it and change it.`;
@@ -12534,8 +12651,9 @@
   onChange('pgsize', (v) => { if (v !== 'custom' && doc) { const [a, b] = PAGE_SIZES[v]; const land = doc.width > doc.height; setPageSize(land ? b : a, land ? a : b); } });
   on('pgport', () => doc && doc.width > doc.height && setPageSize(doc.height, doc.width));
   on('pgland', () => doc && doc.height > doc.width && setPageSize(doc.height, doc.width));
-  onChange('pgw', () => { const v = num('pgw'); if (doc && v >= 1 && v <= 500) setPageSize(v * CM, doc.height); else syncPageUi(); });
-  onChange('pgh', () => { const v = num('pgh'); if (doc && v >= 1 && v <= 500) setPageSize(doc.width, v * CM); else syncPageUi(); });
+  const pageLen = (id) => { const v = parseLen($(id).value); return v !== null && v >= CM * 0.99 && v <= 500 * CM ? v : null; };
+  onChange('pgw', () => { const v = pageLen('pgw'); if (doc && v) setPageSize(v, doc.height); else syncPageUi(); });
+  onChange('pgh', () => { const v = pageLen('pgh'); if (doc && v) setPageSize(doc.width, v); else syncPageUi(); });
   $('pgbg').addEventListener('change', (e) => setPageBackground(e.target.value));
   on('pgbgnone', () => setPageBackground(null));
   on('pgbgall', () => setPageBackground(doc && doc.pages[current].background || null, true));
@@ -12661,7 +12779,8 @@
   for (const b of document.querySelectorAll('#marginpop [data-margin]')) b.addEventListener('click', () => { const m = MARGINS[b.dataset.margin]; closeMenus(); setLayout({ left: m, top: m, right: m, bottom: m }); });
   for (const [id, key] of [['mgl', 'left'], ['mgt', 'top'], ['mgr', 'right'], ['mgb', 'bottom'], ['mggap', 'column_gap'], ['mgcols', 'columns'], ['mgrows', 'rows']]) {
     onChange(id, (v) => {
-      const n = key === 'columns' || key === 'rows' ? Math.round(parseFloat(v)) : parseFloat(String(v).replace(',', '.')) * 72 / 2.54;
+      const n = key === 'columns' || key === 'rows' ? Math.round(parseFloat(v)) : parseLen(v);
+      if (n === null) { fillMargins(); return; }
       const change = { [key]: n };
       if (key === 'column_gap') change.row_gap = n;
       if (!setLayout(change)) showNotes(['The margins and columns have to leave room on the page.'], 5000);
@@ -12686,19 +12805,19 @@
   onChange('linecolor', (v) => setLine({ color: v }));
   onChange('linewidth', (v) => setLine({ width: parseFloat(v) }));
   onChange('dash', (v) => setLine({ dash: parseInt(v, 10) }));
-  for (const [id, key] of [['gx', 'x'], ['gy', 'y'], ['gw', 'w'], ['gh', 'h']]) onChange(id, (v) => setGeom(key, parseLen(v, 'cm')));
+  for (const [id, key] of [['gx', 'x'], ['gy', 'y'], ['gw', 'w'], ['gh', 'h']]) onChange(id, (v) => setGeom(key, parseLen(v)));
   onChange('grot', (v) => setRotation(parseFloat(String(v).replace(',', '.'))));
   on('rotl', () => rotateBy(-90));
   on('rotr', () => rotateBy(90));
   on('rot0', () => setRotation(0));
   // Text box
-  ['ml', 'mt', 'mr', 'mb'].forEach((id, i) => onChange(id, (v) => setMargin(i, parseLen(v, 'cm'))));
+  ['ml', 'mt', 'mr', 'mb'].forEach((id, i) => onChange(id, (v) => setMargin(i, parseLen(v))));
   on('vt', () => setVAlign('top'));
   on('vm', () => setVAlign('middle'));
   on('vb', () => setVAlign('bottom'));
   on('turntext', turnText);
   onChange('ncols', (v) => setColumns(parseFloat(v)));
-  onChange('colgap', (v) => setColumnGap(parseLen(v, 'cm')));
+  onChange('colgap', (v) => setColumnGap(parseLen(v)));
   // Table
   on('rowabove', () => insertRows(false));
   on('rowbelow', () => insertRows(true));
@@ -13051,6 +13170,7 @@
     clipAnswer,
     ownParts,
     spellAnswer,
+    options: applyPrefs,
     pagesGo,
     askUnsaved,
     note: (msg, ms) => showNotes([msg], ms || 6000),

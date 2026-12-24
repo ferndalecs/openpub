@@ -50,7 +50,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
   shortcuts - F1 or the ? button).
 * **Status bar**: page navigation, the selected object with its position and size (and how to
   type in it), rulers on or off, the two-page view (pages paired as in Publisher - 1, 2 and 3, 4 and 5... - a pair drawn as one spread with a line down the fold, a page with no partner on its own in the middle, 0.3.61) and a zoom slider (10% to 800%).
-* **Rulers** along the top and left of the pages, as in Publisher: centimetres from the corner of
+* **Rulers** along the top and left of the pages, as in Publisher: centimetres (or the unit chosen under File > Options) from the corner of
   the page being worked on, the selected objects' extent shaded and the pointer marked.
 * **Accessibility**: every control has a name for screen readers and a visible focus outline,
   text meets WCAG AA contrast, the page can be worked with the keyboard (Tab / Shift+Tab select
@@ -286,6 +286,15 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     words. Menus with ticks (`.pop.ticks`) keep one place for the tick, every drop-down list has the
     same arrow, Help has sections and a search (`findHelp` in `web/app.js`), and Export is in groups.
     Suite `tidytest`.
+  * **Options** (0.4.8, File > Options), those of Publisher's that matter here: what shows at the start,
+    the unit of measurement (cm, mm, inches, points), the language and hyphenation of new text, what
+    the spelling check skips, corrections while typing, how often a recovery copy is made, the reminder
+    to save, the list of recent files and the folder to open and save in. They are kept per Windows
+    account in `%LOCALAPPDATA%\OpenPub\settings.json` (`app/src/options.rs`; only what differs from the
+    usual is written) and used at once, by other open windows when they are next clicked.
+    `web/options.js` has the usual values, the units and the correction rules. A correction is a step of
+    its own for Undo; text in a monospaced font, web addresses and file names are never corrected.
+    Suites `optiontest` and `correcttest`; a test run has settings of its own, with corrections off.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double
