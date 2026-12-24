@@ -29,7 +29,9 @@ try:
     poster, page = pdfpages.open_pdf(args[0]), pdfpages.open_pdf(args[1])
     w, h = pdfpages.size(poster, 0)
     check('the poster is one sheet of A4 for each part', len(poster) == cols * rows and abs(w - 595.3) < 1.5 and abs(h - 841.9) < 1.5, (len(poster), w, h))
-    pw, ph = pdfpages.size(page, 0)
+    # (the publication's own size: the PDF's paper is a whole number of dots, up to 0.7 pt off)
+    pw, ph = 595.2756, 841.8898
+    check('the page is A4', all(abs(p - q) < 1 for p, q in zip(pdfpages.size(page, 0), (pw, ph))), pdfpages.size(page, 0))
     width = (cols * 180 + 10) * mm
     k = width / (pw / 72 * DPI)
     whole = np.full((round(ph / 72 * DPI * k), round(width)), 255, np.uint8)
@@ -52,7 +54,9 @@ try:
         ink = (edge < 100).mean()
         check(f'sheet {i + 1}: nothing in its white edge but the cut lines and its name', ink < 0.002, round(ink, 5))
     check('where two sheets overlap they show the same', worst < 4, round(worst, 2))
-    want = np.asarray(pdfpages.picture(page, 0, DPI * k, grey=True).resize((whole.shape[1], whole.shape[0])))
+    big = np.asarray(pdfpages.picture(page, 0, DPI * k, grey=True))[:whole.shape[0], :whole.shape[1]]
+    want = np.full(whole.shape, 255, np.uint8)
+    want[:big.shape[0], :big.shape[1]] = big
     b = lambda z: np.asarray(Image.fromarray(z).filter(ImageFilter.GaussianBlur(4))).astype(int)
     diff = np.abs(b(whole) - b(want))
     check('glued together they are the page, bigger', diff.mean() < 1.5 and (diff > 90).mean() < 0.002, (round(float(diff.mean()), 2), round(float((diff > 90).mean()), 5)))

@@ -11812,12 +11812,28 @@
       window.print();
     });
   }
+  /** Has the laid-out pages made into a PDF, of sheets this size in points. `box` holds the pages;
+      they are marked for a screen reader first (pdftags.js; not a poster's, which are pieces of
+      one page). The PDF takes its title and language from the page they are printed from. */
+  function sendPdf(width, height, path, box) {
+    try {
+      document.title = String(doc.name || '').replace(/\.(pub|opub)$/i, '') || 'OpenPub';
+      if (box) {
+        const n = new Map();
+        for (const e of box.querySelectorAll('.op-para [lang]')) if (e.lang !== 'x-none') n.set(e.lang, (n.get(e.lang) || 0) + e.textContent.length);
+        const main = [...n].sort((a, b) => b[1] - a[1])[0];
+        document.documentElement.lang = main ? main[0] : 'en-GB';
+        OpenPubTags.tag(box, described);
+      }
+    } catch (e) { console.error(e); /* (a PDF without them is better than none) */ }
+    send({ cmd: 'pdf', width, height, path });
+  }
   function exportPdf() {
     if (!doc || busy) return;
     // a PDF to send or hand in: pictures at 220 dpi for the size they are shown at, not the
     // camera's full size (a booklet of photos was 40 MB)
     busy = true;
-    preparePictures(PDF_DPI).then(preparePrint).then(() => send({ cmd: 'pdf', width: doc.width, height: doc.height, path: exportPdf.path }));
+    preparePictures(PDF_DPI).then(preparePrint).then(() => sendPdf(doc.width, doc.height, exportPdf.path, pagesEl));
   }
   const PDF_DPI = 220;
   const PRINT_DPI = 300;
@@ -11993,7 +12009,7 @@
   function exportBookletPdf() {
     if (!doc || busy) return;
     busy = true;
-    preparePictures(PDF_DPI).then(prepareBooklet).then((b) => send({ cmd: 'pdf', width: b.paper[0], height: b.paper[1], path: exportBookletPdf.path }));
+    preparePictures(PDF_DPI).then(prepareBooklet).then((b) => sendPdf(b.paper[0], b.paper[1], exportBookletPdf.path, document.querySelector('.bside').parentElement));
   }
 
   // ---- large posters (0.3.73) ----------------------------------------------------------------
@@ -12135,7 +12151,7 @@
     hideFile();
     busy = true;
     preparePictures((pdf ? PDF_DPI : PRINT_DPI) * Math.min(4, Math.max(1, b.k))).then(() => preparePoster(c)).then(() => {
-      if (pdf) { send({ cmd: 'pdf', width: b.paper[0], height: b.paper[1], path: doPoster.path }); return; }
+      if (pdf) { sendPdf(b.paper[0], b.paper[1], doPoster.path, null); return; }
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
       window.print();
     });
@@ -12225,7 +12241,7 @@
     hideFile();
     busy = true;
     preparePictures(pdf ? PDF_DPI : PRINT_DPI).then(() => prepareSheets(b, pages)).then(() => {
-      if (pdf) { send({ cmd: 'pdf', width: b.paper[0], height: b.paper[1], path: doSheets.path }); return; }
+      if (pdf) { sendPdf(b.paper[0], b.paper[1], doSheets.path, document.querySelector('.bside').parentElement); return; }
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
       window.print();
     });
@@ -13003,6 +13019,8 @@
     },
     printDone: (msg) => {
       if (printRestore) printRestore();
+      document.title = 'OpenPub';
+      document.documentElement.lang = 'en';
       if (msg) showNotes([msg], 6000);
     },
     /** Converting a folder to PDF (a hidden window): the publication just loaded, as a PDF. */

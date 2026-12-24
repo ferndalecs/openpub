@@ -563,6 +563,7 @@
   function renderPara(p, ctx) {
     const d = el('div', 'op-para');
     if (ctx.editable) d.dataset.p = paraKey(p);
+    if (p.style) d.opStyle = p.style; // (headings in a PDF: pdftags.js)
     const s = d.style;
     s.textAlign = p.align;
     // (the last line of a paragraph isn't stretched - unless it goes on in the next box)

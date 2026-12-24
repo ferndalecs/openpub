@@ -273,6 +273,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     Publisher web form are drawn as ordinary shapes (`tools/makeprobe37.vbs`); Publisher shows them on
     the screen but leaves them out of its own PDFs. Format 19, for a picture cut to the shape it
     fills. Suites `filltest` and `formtest`.
+  * **PDFs a screen reader can read** (0.4.6): exported PDFs are tagged. They carry the descriptions of
+    pictures, the words of WordArt, headings (text in a heading style), paragraphs, tables, links, the
+    language of each paragraph and the publication's name, in the order of the page rather than the
+    order things were made in (`web/pdftags.js`). `app/src/pdf.rs` asks the browser's own
+    `Page.printToPDF` for them, and falls back to WebView2's plain PDF where that isn't available. The
+    sheets of a large poster are not marked: they are pieces of one page. Suite `tagtest`, with
+    `tools/pdftags.py`, which prints what a PDF tells a screen reader.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

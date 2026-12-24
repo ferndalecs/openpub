@@ -41,6 +41,7 @@ const DESIGNS_JS: &str = include_str!("../../web/designs.js");
 const PARTS_JS: &str = include_str!("../../web/parts.js");
 const CAPTIONS_JS: &str = include_str!("../../web/captions.js");
 const LOOKS_JS: &str = include_str!("../../web/looks.js");
+const PDFTAGS_JS: &str = include_str!("../../web/pdftags.js");
 const SCHEMES_JS: &str = include_str!("../../web/schemes.js");
 const MERGE_JS: &str = include_str!("../../web/merge.js");
 const WORDFILE_JS: &str = include_str!("../../web/wordfile.js");
@@ -323,6 +324,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "parts.js" => respond(js, PARTS_JS.as_bytes().into(), false),
         "captions.js" => respond(js, CAPTIONS_JS.as_bytes().into(), false),
         "looks.js" => respond(js, LOOKS_JS.as_bytes().into(), false),
+        "pdftags.js" => respond(js, PDFTAGS_JS.as_bytes().into(), false),
         "schemes.js" => respond(js, SCHEMES_JS.as_bytes().into(), false),
         "merge.js" => respond(js, MERGE_JS.as_bytes().into(), false),
         "wordfile.js" => respond(js, WORDFILE_JS.as_bytes().into(), false),
