@@ -1559,6 +1559,15 @@
     if (s.kind === 'text') return 'Text box';
     return 'Shape';
   }
+  /** The picture that stands for an object in the Objects list. */
+  function kindIcon(s) {
+    if (s.kind === 'table') return 'i-table';
+    if (s.kind === 'group') return 'i-group';
+    if (s.wordart) return 'i-wa';
+    if (s.placeholder && s.image == null) return 'i-frame';
+    if (s.kind === 'picture' || s.image != null || s.merge_picture) return 'i-pic';
+    return s.kind === 'line' ? 'i-line' : s.kind === 'text' ? 'i-text' : 'i-shapes';
+  }
   function updateSelInfo(text) {
     let t = text || '';
     if (!t && sel) {
@@ -7797,7 +7806,11 @@
     list.forEach((s, i) => {
       const li = mk('li', (rows[i][4] ? 'on' : '') + (s.hidden ? ' away' : ''));
       li.dataset.seq = s.seq;
-      const name = mk('button', 'nm', rows[i][1]);
+      // (its kind as a picture, to leave room for its words; the kind is still read out)
+      const name = mk('button', 'nm'), kind = kindName(s), full = rows[i][1];
+      name.innerHTML = `<svg class="i"><use href="#${kindIcon(s)}"/></svg>`;
+      if (full.startsWith(kind + ': ')) name.append(mk('span', 'sr', kind + ': '), mk('span', 'w', full.slice(kind.length + 2)));
+      else name.append(mk('span', 'w', full));
       name.dataset.do = 'name';
       name.title = s.hidden ? rows[i][1] + ' (hidden: click the eye to show it)' : rows[i][1];
       if (rows[i][4]) name.setAttribute('aria-current', 'true');
@@ -8504,7 +8517,9 @@
       const shown = gs.filter((g) => g.offsetParent);
       const wraps = () => shown.some((g) => g.offsetTop > shown[0].offsetTop + 4);
       for (let i = shown.length - 1; i >= 0 && wraps(); i--) shown[i].classList.add('compact');
-      const rank = (g) => (g.dataset.fold ? +g.dataset.fold : 1000 + shown.length - shown.indexOf(g));
+      // (a group of one button is folded last of all: that would only put a click in the way)
+      const one = (g) => g.querySelectorAll(':scope > .gb button, :scope > .gb input, :scope > .gb select').length - g.querySelectorAll(':scope > .gb .pop :is(button, input, select)').length < 2;
+      const rank = (g) => (one(g) ? 5000 : 0) + (g.dataset.fold ? +g.dataset.fold : 1000 + shown.length - shown.indexOf(g));
       const order = [...shown].sort((a, b) => rank(a) - rank(b));
       let n = 0;
       for (; n < order.length && wraps(); n++) foldGroup(order[n]);
@@ -8527,8 +8542,11 @@
       b.setAttribute('aria-haspopup', 'true');
       b.setAttribute('aria-expanded', 'false');
       b.title = (g.getAttribute('aria-label') || name) + ': click for its buttons';
-      b.innerHTML = '<span class="two"></span><span class="caret">▾</span>';
-      b.firstChild.textContent = name;
+      // (its picture: the one named for the group, or else that of its first button)
+      const own = g.querySelector(':scope > .gb svg.i use');
+      const icon = g.dataset.icon ? '#i-' + g.dataset.icon : own ? own.getAttribute('href') : '';
+      b.innerHTML = (icon ? `<svg class="i"><use href="${icon}"/></svg>` : '') + '<span class="two"></span><span class="caret">▾</span>';
+      b.querySelector('.two').textContent = name;
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         const open = !g.classList.contains('open');
@@ -10460,8 +10478,33 @@
     if (pane === 'print' && !$('sheetsbox').hidden) sheetsInfo(true);
     $('file').hidden = false;
     $('filebody').scrollTop = 0;
+    if (pane === 'help') findHelp('');
     if (cur) cur.focus();
   }
+
+  /** Help > Search: only the tips and shortcuts with all of those words (or their beginnings),
+   * under their headings. An accent makes no difference. */
+  function findHelp(q) {
+    const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (q === '') $('helpfind').value = '';
+    const words = plain(q).split(/\s+/).filter(Boolean);
+    let found = 0;
+    for (const h of document.querySelectorAll('#fp-help h2')) {
+      let n = 0;
+      for (const el of h.nextElementSibling.querySelectorAll(h.nextElementSibling.matches('table') ? 'tr' : ':scope > div')) {
+        const text = ' ' + plain(el.textContent + ' ' + h.textContent).replace(/[^a-z0-9+]+/g, ' ');
+        el.hidden = !words.every((w) => text.includes(' ' + w.replace(/[^a-z0-9+]+/g, '')));
+        if (!el.hidden) n++;
+      }
+      h.hidden = h.nextElementSibling.hidden = !n;
+      found += n;
+    }
+    $('helpnone').textContent = !words.length ? '' : found ? '' : 'Nothing about that. Try one other word, such as "picture" or "print".';
+  }
+  $('helpfind').addEventListener('input', () => findHelp($('helpfind').value));
+  $('helpfind').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('helpfind').value) { e.preventDefault(); e.stopPropagation(); findHelp(''); }
+  });
 
   function hideFile() {
     if (!doc || !fileOpen()) return; // with nothing open it is the start screen
@@ -10784,7 +10827,7 @@
   function fillTemplates() {
     const box = $('tplcards');
     if (box.children.length) return;
-    const k = 118 / (420 * MM), later = [];
+    const later = [];
     for (const [group, ids] of DESIGN_GROUPS) {
       box.appendChild(mk('h3', '', group));
       const cards = mk('div', 'cards');
@@ -10793,8 +10836,8 @@
         const t = TEMPLATES[id];
         const card = mk('button', 'card'), sheet = mk('div', 'sheetbox'), mini = mk('div', 'mini tpl');
         card.dataset.design = id;
-        // (small sizes a little bigger than life, so that the picture can be made out)
-        const z = Math.max(k, 84 / Math.max(t.w, t.h));
+        // (each as large as its place allows: a small picture of a poster says little)
+        const z = 118 / Math.max(t.w, t.h);
         mini.style.width = Math.round(t.w * z) + 'px';
         mini.style.height = Math.round(t.h * z) + 'px';
         for (const f of t.folds || []) { const ln = mk('i', 'fold'); ln.style.left = f + '%'; mini.appendChild(ln); }

@@ -60,7 +60,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
 * **Open** `.pub` (Publisher 2003 and later) and `.opub` files: File > Open, Ctrl+O, drag and
   drop, or a path on the command line.
 * **Edit** (ribbon with Home / Insert / Page / Shape / Table / Picture tabs; Home has
-  Publisher's Objects group - Draw Text Box, Picture, Table, Shapes - and in a narrow window the
+  Publisher's Objects group - Draw text box, Picture, Table, Shapes - and in a narrow window the
   groups on the right shrink to their icons rather than wrapping onto a second row; if that
   isn't enough - Shape Format, or a 1024x768 school screen - the least used groups fold into one
   button each that opens the group below it, as in Office - and open again when the window is
@@ -280,6 +280,12 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     `Page.printToPDF` for them, and falls back to WebView2's plain PDF where that isn't available. The
     sheets of a large poster are not marked: they are pieces of one page. Suite `tagtest`, with
     `tools/pdftags.py`, which prints what a PDF tells a screen reader.
+  * **A tidier window** (0.4.7): every small button of the ribbon has a picture, shown alone when the
+    window is narrow; a folded group shows one too (`data-icon` on the group, or that of its first
+    button), and a group of one button is folded last of all. No two buttons of a tab have the same
+    words. Menus with ticks (`.pop.ticks`) keep one place for the tick, every drop-down list has the
+    same arrow, Help has sections and a search (`findHelp` in `web/app.js`), and Export is in groups.
+    Suite `tidytest`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

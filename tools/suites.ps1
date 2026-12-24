@@ -86,6 +86,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'filltest', 150),
   @('samples\probe\probe-forms.pub', 'formtest', 60),
   @('samples\Worksheet_8.pub', 'tagtest', 90),
+  @('samples\Worksheet_8.pub', 'tidytest', 90),
   @('samples\probe\probe-finer.pub', 'finetest', 60),
   @('samples\probe\probe-cells.pub', 'celltest', 90),
   @('samples\probe\guide-a4.pub', 'losttest', 90),

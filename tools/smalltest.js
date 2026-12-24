@@ -103,8 +103,9 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
       await wait(200);
       check('a button in a folded group works (Rotate right), and the group closes', Math.round((s.rotation || 0) - a0) % 90 === 0 && (s.rotation || 0) !== a0 && !ro.classList.contains('open'), [a0, s.rot, ro.className]);
     } else check('Rotate is folded at this size', false, ro && ro.className);
-    // a menu inside a folded group (Wrap text, or Link) opens and stays put
-    const menus = [['Wrap text', 'wrapbtn', 'wrappop'], ['Link', 'linkbtn', 'linkpop']];
+    // a menu inside a folded group (Effects, or Texture in Fill) opens and stays put
+    // (Wrap text and Link were used here until 0.4.7: groups of one button now fold last of all)
+    const menus = [['Gradient and shadow', 'fxbtn', 'fxpop'], ['Fill', 'texbtn', 'texpop']];
     const menuGroup = () => menus.map(([n, b, m]) => [groups('shape').find((g) => label(g) === n), b, m]).find(([g]) => g && g.classList.contains('folded'));
     let mg = menuGroup();
     // (since 0.3.49 the wider Align group folds first and leaves room for these at 1024 pixels:
@@ -118,6 +119,7 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
       mg = menuGroup();
     }
     check('a group with a menu folds when the tab is narrow enough', !!mg);
+    check('...while Wrap text and Link, one button each, stay as they are', ['Wrap text', 'Link'].every((n) => !groups('shape').find((g) => label(g) === n).classList.contains('folded')));
     if (mg) {
       const [lk, b, m] = mg;
       click(lk.querySelector(':scope > .gfold'));
