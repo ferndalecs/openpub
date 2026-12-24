@@ -128,6 +128,15 @@
     <symbol id="i-fliph" viewBox="0 0 16 16"><path d="M8 1.5v13" stroke-dasharray="1.6 1.2"/><path d="M6 4v8L1.5 12z"/><path d="M10 4v8l4.5 0z" opacity=".55"/></symbol>
     <symbol id="i-flipv" viewBox="0 0 16 16"><path d="M1.5 8h13" stroke-dasharray="1.6 1.2"/><path d="M4 6h8L12 1.5z"/><path d="M4 10h8l0 4.5z" opacity=".55"/></symbol>
     <symbol id="i-spell" viewBox="0 0 16 16"><path d="M1.2 8.6L3.6 2h.8l2.4 6.6M2 6.4h4M9 2v6.4M9 5.8c.3-1 1-1.5 1.9-1.5 1.2 0 2 .9 2 2.1s-.8 2.1-2 2.1c-.9 0-1.6-.5-1.9-1.5"/><path d="M5.5 12l2.2 2.3 5-4.3"/></symbol>
+    <symbol id="i-clear" viewBox="0 0 16 16"><path d="M1.5 11 5 2h1l3.5 9M2.8 8h5.4"/><path d="M8.6 13.4l3.2-3.8 2.8 2.2-2.4 2.7H9.6z" fill="#fff"/></symbol>
+    <symbol id="i-cols" viewBox="0 0 16 16"><path d="M1.5 3.5h5.5M1.5 6.5h5.5M1.5 9.5h5.5M1.5 12.5h5.5M9.5 3.5h5M9.5 6.5h5M9.5 9.5h5M9.5 12.5h5"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c-4 3.6-4 9 0 12.6M8 1.7c4 3.6 4 9 0 12.6"/></symbol>
+    <symbol id="i-checked" viewBox="0 0 16 16"><path d="M12.5 7V1.5h-10v13H7M5 4.5h5M5 7.5h3"/><path d="M8.5 11.8l2.2 2.4 4-5"/></symbol>
+    <symbol id="i-spread" viewBox="0 0 16 16"><path d="M8 2.5v11M1.5 2.5h13v11h-13zM3.5 5h2.6M3.5 7.5h2.6M9.9 5h2.6M9.9 7.5h2.6"/></symbol>
+    <symbol id="i-zoom1" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.8"/><path d="M10.4 10.4l4 4M5.6 5.6l1.4-1v4.6"/></symbol>
+    <symbol id="i-zoompage" viewBox="0 0 16 16"><path d="M9 1.5H2.5v13H7"/><circle cx="10" cy="8.6" r="3.3"/><path d="M12.4 11l2.4 2.6"/></symbol>
+    <symbol id="i-zoomwide" viewBox="0 0 16 16"><path d="M1.5 2.5v11M14.5 2.5v11M3.5 8h9M5.8 5.6 3.5 8l2.3 2.4M10.2 5.6 12.5 8l-2.3 2.4"/></symbol>
+    <symbol id="i-zoomsel" viewBox="0 0 16 16"><path d="M1.5 5V1.5H5M11 1.5h3.5V5M14.5 11v3.5H11M5 14.5H1.5V11"/><rect x="4.8" y="4.8" width="6.4" height="6.4" fill="currentColor"/></symbol>
     <symbol id="i-find" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l4 4"/></symbol>
     <symbol id="i-save" viewBox="0 0 16 16"><path d="M2.5 2.5h8.6l2.4 2.4v8.6h-11z"/><path d="M5 2.5v3.6h5.2V2.5M4.6 13.5V9.2h6.8v4.3"/></symbol>
   </defs>
@@ -142,8 +151,10 @@
     </span>
     <button role="tab" id="t-home" aria-controls="p-home" aria-selected="true">Home</button>
     <button role="tab" id="t-insert" aria-controls="p-insert" aria-selected="false" tabindex="-1">Insert</button>
-    <button role="tab" id="t-page" aria-controls="p-page" aria-selected="false" tabindex="-1">Page</button>
+    <button role="tab" id="t-page" aria-controls="p-page" aria-selected="false" tabindex="-1">Page Design</button>
     <button role="tab" id="t-mail" aria-controls="p-mail" aria-selected="false" tabindex="-1">Mailings</button>
+    <button role="tab" id="t-review" aria-controls="p-review" aria-selected="false" tabindex="-1">Review</button>
+    <button role="tab" id="t-view" aria-controls="p-view" aria-selected="false" tabindex="-1">View</button>
     <button role="tab" id="t-shape" class="ctx" aria-controls="p-shape" aria-selected="false" tabindex="-1" hidden>Shape Format</button>
     <button role="tab" id="t-textbox" class="ctx" aria-controls="p-textbox" aria-selected="false" tabindex="-1" hidden>Text Box</button>
     <button role="tab" id="t-table" class="ctx" aria-controls="p-table" aria-selected="false" tabindex="-1" hidden>Table</button>
@@ -158,12 +169,16 @@
     <div class="panel" role="tabpanel" id="p-home" aria-labelledby="t-home">
       <div class="grp" role="group" aria-label="Clipboard">
         <div class="gb">
-          <button id="paste" class="big" title="Paste (Ctrl+V)"><svg class="i"><use href="#i-paste"/></svg>Paste</button>
+          <span class="split tall"><button id="paste" class="big" title="Paste (Ctrl+V)"><svg class="i"><use href="#i-paste"/></svg>Paste</button><div class="menu"><button id="pastemenu" class="drop" title="Ways to paste" aria-label="Ways to paste" aria-haspopup="true" aria-expanded="false" aria-controls="pastepop">▾</button>
+            <div class="pop" id="pastepop" hidden>
+              <button id="pasteall" title="Paste, with the look it was copied with (Ctrl+V)">Paste</button>
+              <button id="pasteplain" title="Only the words: they look like the text around them">Paste text only</button>
+            </div></div></span>
           <div class="col">
             <button id="cut" class="ib" title="Cut (Ctrl+X)"><svg class="i"><use href="#i-cut"/></svg>Cut</button>
             <button id="copy" class="ib" title="Copy (Ctrl+C)"><svg class="i"><use href="#i-copy"/></svg>Copy</button>
           </div>
-          <button id="painter" class="big tog" aria-pressed="false" aria-label="Format painter" title="Format painter: copy the look of this text (or object), then select other text or click another object to give it the same look"><svg class="i"><use href="#i-brush"/></svg><span class="two">Format<br>painter</span></button>
+          <button id="painter" class="big tog" aria-pressed="false" aria-label="Format painter" title="Format painter: copy the look of this text (or object), then select other text or click another object to give it the same look. Double-click to use it several times; Esc puts it down"><svg class="i"><use href="#i-brush"/></svg><span class="two">Format<br>painter</span></button>
         </div>
         <div class="gl">Clipboard</div>
       </div>
@@ -183,6 +198,7 @@
                 <button data-case="toggle" title="Swap capitals and small letters">tOGGLE cASE</button>
               </div>
             </div>
+            <button id="clearfmt" title="Clear formatting: plain black text again. The font and the size stay (Ctrl+Space)" aria-label="Clear formatting"><svg class="i"><use href="#i-clear"/></svg></button>
           </div>
           <div class="r">
             <button id="bold" class="tog" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
@@ -210,6 +226,7 @@
                   <button data-track="1.125" title="Loose" aria-label="Letter spacing: loose"><span style="letter-spacing:1.2px">Abc</span></button>
                   <button data-track="1.25" title="Very loose" aria-label="Letter spacing: very loose"><span style="letter-spacing:2.6px">Abc</span></button>
                 </div>
+                <label class="popfield" title="100 is usual; less is tighter, more is looser">Exactly <input id="trackpct" type="text" inputmode="decimal" aria-label="Letter spacing in per cent"> %</label>
                 <h3 id="tfshapesq">Letter shapes</h3>
                 <div id="tfshapes"></div>
                 <button id="wordguide" class="sep" title="Small text above a word, to show how it is said or what it means">Small text above a word…</button>
@@ -273,9 +290,11 @@
                 <hr>
                 <label class="popfield">Space before <input id="spbefore" type="text" inputmode="decimal" aria-label="Space before in points"> pt</label>
                 <label class="popfield">Space after <input id="spafter" type="text" inputmode="decimal" aria-label="Space after in points"> pt</label>
+                <label class="popfield" title="How far the first line of a paragraph starts in. A minus number lets the first line stand out to the left of the others.">First line in by <input id="spfirst" type="text" inputmode="decimal" aria-label="First line in by, in centimetres"> cm</label>
                 <button id="tabstops" class="sep" title="Where the Tab key takes the text to, and dots to lead the eye there">Tab stops…</button>
               </div>
             </div>
+            <button id="marks" class="tog" aria-pressed="false" title="Show where paragraphs end, spaces and tabs (Ctrl+Shift+8). They are never printed" aria-label="Show paragraph marks">¶</button>
           </div>
           <div class="r">
             <button id="al" class="tog" title="Align left (Ctrl+L)" aria-label="Align left"><svg class="i"><use href="#i-al"/></svg></button>
@@ -290,6 +309,14 @@
                 <button data-drop="4" title="The first letter four lines tall">4 lines tall</button>
                 <button data-drop="3" data-up="2" title="The first letter three lines tall, standing up from the first line">Standing up from the line</button>
                 <label class="popfield">Letters <input id="dropn" type="number" min="1" max="15" value="1" aria-label="How many letters are large"></label>
+              </div>
+            </div>
+            <div class="menu"><button id="colbtn" class="ib" title="Columns: put the text of the box in two columns or more" aria-label="Columns" aria-haspopup="true" aria-expanded="false" aria-controls="colpop"><svg class="i"><use href="#i-cols"/></svg> ▾</button>
+              <div class="pop ticks" id="colpop" hidden>
+                <button data-cols="1" role="menuitemradio" aria-checked="false" title="The text goes right across the box">One column</button>
+                <button data-cols="2" role="menuitemradio" aria-checked="false" title="Two columns side by side">Two columns</button>
+                <button data-cols="3" role="menuitemradio" aria-checked="false" title="Three columns side by side">Three columns</button>
+                <label class="popfield">Another number <input id="colother" type="number" min="1" max="9" aria-label="Number of columns, up to 9"></label>
               </div>
             </div>
           </div>
@@ -332,14 +359,45 @@
       <div class="grp" role="group" aria-label="Arrange">
         <div class="gb col">
           <div class="r">
-            <button id="front" class="ib" title="Bring to front: in front of everything on the page (Ctrl+Shift+])"><svg class="i"><use href="#i-front"/></svg>Bring to front</button>
-            <button id="fwd" class="ib" title="Bring forward: in front of the next object it overlaps (Ctrl+])"><svg class="i"><use href="#i-fwd"/></svg>Forward</button>
+            <span class="split"><button id="fwd" class="ib" title="Bring forward: in front of the next object it overlaps (Ctrl+])"><svg class="i"><use href="#i-fwd"/></svg>Forward</button><div class="menu"><button id="fwdmenu" class="drop" title="Forward, or to the very front" aria-label="Forward or to the front" aria-haspopup="true" aria-expanded="false" aria-controls="fwdpop">▾</button>
+              <div class="pop" id="fwdpop" hidden>
+                <button id="fwd1" title="In front of the next object it overlaps (Ctrl+])">Bring forward</button>
+                <button id="front" title="In front of everything on the page (Ctrl+Shift+])">Bring to front</button>
+              </div></div></span>
             <button id="group" class="ib" title="Group (Ctrl+G)"><svg class="i"><use href="#i-group"/></svg>Group</button>
+            <div class="menu"><button id="h-wrap" class="ib" title="How the text in text boxes flows around this object" aria-haspopup="true" aria-expanded="false" aria-controls="wrappop"><svg class="i"><use href="#i-wrap"/></svg>Wrap text ▾</button></div>
+            <div class="menu"><button id="h-align" class="ib" title="Line objects up, or space them out evenly" aria-haspopup="true" aria-expanded="false" aria-controls="alignpop"><svg class="i"><use href="#i-alnl"/></svg>Align ▾</button>
+              <div class="pop ticks" id="alignpop" hidden>
+                <button data-align="left" title="Line up the left edges">Left edges</button>
+                <button data-align="center" title="Centre them across, one above the other">Centres, across</button>
+                <button data-align="right" title="Line up the right edges">Right edges</button>
+                <button data-align="top" title="Line up the top edges">Top edges</button>
+                <button data-align="middle" title="Centre them down, side by side">Middles, down</button>
+                <button data-align="bottom" title="Line up the bottom edges">Bottom edges</button>
+                <hr>
+                <button data-dist="h" title="The same gap between each, from left to right">Space evenly across</button>
+                <button data-dist="v" title="The same gap between each, from top to bottom">Space evenly down</button>
+                <hr>
+                <button data-alnto="auto" role="menuitemradio" aria-checked="true" title="One object on its own lines up with the page">Line up with each other</button>
+                <button data-alnto="page" role="menuitemradio" aria-checked="false" title="With the edges and the middle of the page">Line up with the page</button>
+                <button data-alnto="margins" role="menuitemradio" aria-checked="false" title="With the margins of the page">Line up with the margins</button>
+              </div></div>
           </div>
           <div class="r">
-            <button id="back" class="ib" title="Send to back: behind everything on the page (Ctrl+Shift+[)"><svg class="i"><use href="#i-back"/></svg>Send to back</button>
-            <button id="bwd" class="ib" title="Send backward: behind the next object it overlaps (Ctrl+[)"><svg class="i"><use href="#i-bwd"/></svg>Backward</button>
+            <span class="split"><button id="bwd" class="ib" title="Send backward: behind the next object it overlaps (Ctrl+[)"><svg class="i"><use href="#i-bwd"/></svg>Backward</button><div class="menu"><button id="bwdmenu" class="drop" title="Backward, or to the very back" aria-label="Backward or to the back" aria-haspopup="true" aria-expanded="false" aria-controls="bwdpop">▾</button>
+              <div class="pop" id="bwdpop" hidden>
+                <button id="bwd1" title="Behind the next object it overlaps (Ctrl+[)">Send backward</button>
+                <button id="back" title="Behind everything on the page (Ctrl+Shift+[)">Send to back</button>
+              </div></div></span>
             <button id="ungroup" class="ib" title="Ungroup (Ctrl+Shift+G)"><svg class="i"><use href="#i-ungroup"/></svg>Ungroup</button>
+            <div class="menu"><button id="h-rot" class="ib" title="Turn or flip the object" aria-haspopup="true" aria-expanded="false" aria-controls="rotpop"><svg class="i"><use href="#i-rotr"/></svg>Rotate ▾</button>
+              <div class="pop" id="rotpop" hidden>
+                <button data-rot="90" title="A quarter turn to the right">Rotate right 90°</button>
+                <button data-rot="-90" title="A quarter turn to the left">Rotate left 90°</button>
+                <button data-flip="h" title="As in a mirror, left to right">Flip horizontal</button>
+                <button data-flip="v" title="Upside down, as in water">Flip vertical</button>
+                <button data-rot="0" class="sep" title="The right way up again">No rotation</button>
+              </div></div>
             <button id="objbtn" class="ib tog" aria-pressed="false" title="Objects list: everything on the page, to select, hide or lock (Alt+F10)"><svg class="i"><use href="#i-list"/></svg>Objects list</button>
           </div>
         </div>
@@ -621,6 +679,63 @@
         <div class="gl">Finish</div>
       </div>
     </div>
+
+    <!-- Review -->
+    <div class="panel" role="tabpanel" id="p-review" aria-labelledby="t-review" hidden>
+      <div class="grp" role="group" aria-label="Proofing">
+        <div class="gb"><button id="rv-spell" class="big" title="Check the spelling of the whole publication (F7)"><svg class="i"><use href="#i-spell"/></svg>Spelling</button>
+          <div class="col"><label class="tick" title="A red line under words that may be misspelt. The same setting is under File &gt; Options"><input id="rv-under" type="checkbox"> Underline mistakes as I type</label></div></div>
+        <div class="gl">Proofing</div>
+      </div>
+      <div class="grp" role="group" aria-label="Language">
+        <div class="gb"><div class="menu"><button id="rv-lang" class="big" title="The language of the selected text, so that its spelling is checked in that language. Click in some text first" aria-haspopup="true" aria-expanded="false" aria-controls="langpop" disabled><svg class="i"><use href="#i-lang"/></svg><span>Language ▾</span></button>
+          <div class="pop ticks" id="langpop" hidden><div id="langlist" role="group" aria-label="Language of the selected text"></div><button id="langnew" class="sep" title="Opens File &gt; Options">Language of new text…</button></div></div></div>
+        <div class="gl">Language</div>
+      </div>
+      <div class="grp" role="group" aria-label="Check">
+        <div class="gb"><button id="rv-check" class="big" title="Look for things to fix before printing or sharing: text that doesn't fit, objects off the page, blurry pictures, words left from a design"><svg class="i"><use href="#i-checked"/></svg><span class="two">Check the<br>publication</span></button></div>
+        <div class="gl">Check</div>
+      </div>
+    </div>
+
+    <!-- View -->
+    <div class="panel" role="tabpanel" id="p-view" aria-labelledby="t-view" hidden>
+      <div class="grp" role="group" aria-label="Views">
+        <div class="gb">
+          <button id="vnormal" class="big tog" aria-pressed="true" title="The pages, to work on"><svg class="i"><use href="#i-page"/></svg>Normal</button>
+          <button id="vmaster" class="big tog" aria-pressed="false" title="Edit the master page: what is on it shows on every page that uses it"><svg class="i"><use href="#i-master"/></svg><span class="two">Master<br>page</span></button>
+        </div>
+        <div class="gl">Views</div>
+      </div>
+      <div class="grp" role="group" aria-label="Layout">
+        <div class="gb">
+          <button id="vsingle" class="big tog" aria-pressed="true" title="One page above the other"><svg class="i"><use href="#i-doc"/></svg><span class="two">Single<br>page</span></button>
+          <button id="vtwo" class="big tog" aria-pressed="false" title="Facing pages side by side, as in a booklet: page 1 on its own, then 2 and 3"><svg class="i"><use href="#i-spread"/></svg><span class="two">Two-page<br>spread</span></button>
+        </div>
+        <div class="gl">Layout</div>
+      </div>
+      <div class="grp" role="group" aria-label="Show" data-fold="1" data-icon="eye">
+        <div class="gb">
+          <div class="col"><label class="tick" title="A dashed line round every object, also when it isn't selected. Never printed"><input id="sh-bounds" type="checkbox"> Boundaries</label><label class="tick" title="The margins and your guides. Never printed"><input id="sh-guides" type="checkbox" checked> Guides</label></div>
+          <div class="col"><label class="tick" title="Rulers along the top and the left"><input id="sh-rulers" type="checkbox" checked> Rulers</label><label class="tick" title="Shade the words that fill themselves in: page numbers, dates, names from a list. Never printed"><input id="sh-fields" type="checkbox"> Fields</label></div>
+          <div class="col"><label class="tick" title="The small pictures of the pages at the left"><input id="sh-pages" type="checkbox" checked> Page list</label><label class="tick" title="What is parked beside the page"><input id="sh-scratch" type="checkbox" checked> Scratch area</label></div>
+          <div class="col"><label class="tick" title="Everything on the page, to select, hide or lock (Alt+F10)"><input id="sh-objects" type="checkbox"> Objects list</label><label class="tick" title="Where paragraphs end, spaces and tabs (Ctrl+Shift+8). Never printed"><input id="sh-marks" type="checkbox"> Paragraph marks</label></div>
+        </div>
+        <div class="gl">Show</div>
+      </div>
+      <div class="grp" role="group" aria-label="Zoom" data-icon="zoom1">
+        <div class="gb">
+          <button id="vz100" class="big" title="The size it will be on paper, more or less. F9 goes there and back"><svg class="i"><use href="#i-zoom1"/></svg>100%</button>
+          <button id="vzpage" class="big" title="All of the page at once"><svg class="i"><use href="#i-zoompage"/></svg><span class="two">Whole<br>page</span></button>
+          <div class="col">
+            <div class="r"><button id="vzwidth" class="ib" title="As wide as the window (Ctrl+0)"><svg class="i"><use href="#i-zoomwide"/></svg>Page width</button><select id="vzoom" title="Zoom" aria-label="Zoom to"></select></div>
+            <div class="r"><button id="vzsel" class="ib" title="What is selected, as large as the window has room for"><svg class="i"><use href="#i-zoomsel"/></svg>Selected objects</button></div>
+          </div>
+        </div>
+        <div class="gl">Zoom</div>
+      </div>
+    </div>
+
 
     <!-- Shape Format (contextual) -->
     <div class="panel" role="tabpanel" id="p-shape" aria-labelledby="t-shape" hidden>
@@ -1074,6 +1189,26 @@
       </div>
     </div>
   </div>
+  <!-- Mini Toolbar (0.4.9): by the words just selected with the mouse -->
+  <div id="minibar" class="ribbon" role="toolbar" aria-label="Quick formatting of the selected words" hidden>
+    <div class="r">
+      <input id="m-font" class="picker" tabindex="-1" title="Font - click for the list, or type a name" aria-label="Font of the selected words" placeholder="Font" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false">
+      <input id="m-size" class="picker" type="text" inputmode="decimal" tabindex="-1" title="Font size in points - click for the list, or type a size" aria-label="Font size of the selected words" autocomplete="off" role="combobox" aria-expanded="false">
+      <button id="m-grow" tabindex="-1" title="Larger text (Ctrl+Shift+&gt;)" aria-label="Larger text"><svg class="i"><use href="#i-grow"/></svg></button>
+      <button id="m-shrink" tabindex="-1" title="Smaller text (Ctrl+Shift+&lt;)" aria-label="Smaller text"><svg class="i"><use href="#i-shrink"/></svg></button>
+      <button id="m-painter" tabindex="-1" title="Format painter: copy this look, then select other text to give it the same" aria-label="Format painter"><svg class="i"><use href="#i-brush"/></svg></button>
+    </div>
+    <div class="r">
+      <button id="m-bold" class="tog" tabindex="-1" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+      <button id="m-italic" class="tog" tabindex="-1" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+      <button id="m-underline" class="tog" tabindex="-1" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
+      <label class="swatch" title="Text colour">A<input id="m-color" type="color" tabindex="-1" value="#000000" aria-label="Colour of the selected words"></label>
+      <div class="menu"><button id="m-hilite" tabindex="-1" title="Highlight the selected words (Ctrl+Alt+H)" aria-label="Highlight" aria-haspopup="true" aria-expanded="false" aria-controls="hilitepop"><span class="hl">ab</span></button></div>
+      <button id="m-bul" class="tog" tabindex="-1" title="Bullets" aria-label="Bullets"><svg class="i"><use href="#i-bul"/></svg></button>
+      <button id="m-num" class="tog" tabindex="-1" title="Numbering" aria-label="Numbering"><svg class="i"><use href="#i-num"/></svg></button>
+      <div class="menu"><button id="m-style" tabindex="-1" title="Text styles: Title, Heading, Body..." aria-label="Styles" aria-haspopup="true" aria-expanded="false" aria-controls="stylepop"><svg class="i"><use href="#i-styles"/></svg></button></div>
+    </div>
+  </div>
 </header>
 <div id="masterbar" hidden role="status">
   <svg class="i"><use href="#i-master"/></svg>
@@ -1133,20 +1268,14 @@
   <span id="selgeom"></span>
   <span class="grow"></span>
   <label class="toggle" id="langbox" hidden title="The language of the selected text. Words in Welsh, French, Spanish or German are then not underlined as misspelt English, and Word checks them in their own language.">
-    <select id="textlang" aria-label="Language of the selected text, for spelling" title="The language of the selected text (for spelling)">
-      <option value="2057">English (UK)</option>
-      <option value="1106">Cymraeg (Welsh)</option>
-      <option value="1036">Français (French)</option>
-      <option value="3082">Español (Spanish)</option>
-      <option value="1031">Deutsch (German)</option>
-    </select>
+    <select id="textlang" aria-label="Language of the selected text, for spelling" title="The language of the selected text (for spelling)"></select>
   </label>
   <label class="toggle" title="Show rulers (centimetres) along the top and left of the pages"><input id="rulers" type="checkbox" checked> Rulers</label>
   <label class="toggle" title="Show the margins and your guides on the pages (they are never printed). Drag a guide out of a ruler; drag it off the page to remove it."><input id="guides" type="checkbox" checked> Guides</label>
   <label class="toggle" title="Show facing pages side by side"><input id="spread" type="checkbox"> Two pages</label>
   <span class="sep"></span>
   <select id="zoom" title="Zoom" aria-label="Zoom">
-    <option value="fit-width">Fit width</option>
+    <option value="fit-width">Page width</option>
     <option value="fit-page">Whole page</option>
     <option value="0.5">50%</option>
     <option value="0.75">75%</option>
@@ -1328,13 +1457,13 @@
       </div>
       <h2>Words and typing</h2>
       <div class="howto">
-        <div><h3>Change the font, size or colour</h3><p>Select the words (or click the box's edge for all of it), then use the <b>Home</b> tab. The font and size boxes open lists; the colour box opens a palette. With only the cursor in the text, the look goes on the word it is in, or on what you type next.</p></div>
+        <div><h3>Change the font, size or colour</h3><p>Select the words (or click the box's edge for all of it), then use the <b>Home</b> tab. The font and size boxes open lists; the colour box opens a palette. With only the cursor in the text, the look goes on the word it is in, or on what you type next. Words you select with the mouse get a small toolbar beside them with the same things (the Mini Toolbar; <b>File</b> &gt; <b>Options</b> turns it off).</p></div>
         <div><h3>Welsh letters (ŵ, ŷ, â...) and symbols</h3><p><b>Insert</b> &gt; <b>Symbol</b> while typing. Or press <kbd>Ctrl+Shift+6</kbd>, then the letter: <kbd>w</kbd> gives ŵ. <kbd>Ctrl+'</kbd> then a letter gives é.</p></div>
-        <div><h3>Check the spelling</h3><p><b>Home</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language in the bar at the bottom.</p></div>
+        <div><h3>Check the spelling</h3><p><b>Home</b> or <b>Review</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language with <b>Review</b> &gt; <b>Language</b>.</p></div>
         <div><h3>Stop OpenPub changing what I type</h3><p>OpenPub corrects small slips as you type, such as "teh", and makes quotation marks curly. Press <kbd>Ctrl+Z</kbd> straight away to get back what you typed. To turn a correction off, use <b>File</b> &gt; <b>Options</b> &gt; <b>Correct as you type</b>.</p></div>
         <div><h3>Capitals and small letters</h3><p>Select the words, then <b>Home</b> &gt; <b>Aa</b> and choose capitals, small letters or a capital for each word. Or press <kbd>Shift+F3</kbd> again and again to go through them.</p></div>
-        <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. <kbd>Esc</kbd> puts it down.</p></div>
-        <div><h3>Text effects and letter spacing</h3><p>Select some words, then <b>Home</b> &gt; the outlined <b>A</b> (Text effects): small capitals, a shadow, an outline, or letters closer together or further apart. If the font has extra shapes - joined letters, other numbers, letters with flourishes - they are shown there too. Try Gabriola.</p></div>
+        <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. To give the same look to several places, double-click <b>Format painter</b>: it then stays until you press <kbd>Esc</kbd>.</p></div>
+        <div><h3>Text effects and letter spacing</h3><p>Select some words, then <b>Home</b> &gt; the outlined <b>A</b> (Text effects): small capitals, a shadow, an outline, or letters closer together or further apart. If the font has extra shapes - joined letters, other numbers, letters with flourishes - they are shown there too. Try Gabriola. <b>Clear formatting</b>, beside <b>Aa</b>, takes the effects off again.</p></div>
         <div><h3>Small text above a word</h3><p>To show how a word is said, or what it means in Welsh or English: click in the word, <b>Home</b> &gt; <b>Text effects</b> &gt; <b>Small text above a word…</b> and type it. Do the same again to change it or take it away.</p></div>
         <div><h3>Dots leading to a page number or a price</h3><p>Type the words, press <kbd>Tab</kbd>, then the number. Select the lines, open <b>line spacing</b> on Home, choose <b>Tab stops…</b> and then <b>Dots to the right edge</b>.</p></div>
         <div><h3>A large first letter (drop cap)</h3><p>Click in the paragraph, then <b>Home</b> &gt; <b>Drop cap</b> (in the Paragraph group) and choose how tall.</p></div>
@@ -1344,9 +1473,9 @@
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again. <b>Continued...</b> adds “Continued on page 3” to the boxes, with the right page number.</p></div>
         <div><h3>Keep long words whole</h3><p>OpenPub splits a long word with a hyphen at the end of a line, as Publisher does. To stop that, select the box, then <b>Text Box</b> &gt; <b>Text fit</b> and untick <b>Hyphenate this text</b>. In linked boxes it counts for the whole story.</p></div>
-        <div><h3>Typing in Welsh, French, Spanish or German</h3><p>Select the text (or its box) and choose the language in the <b>Language</b> list at the bottom of the window. OpenPub then stops underlining those words as misspelt English, and Word checks them in the right language.</p></div>
+        <div><h3>Typing in Welsh, Polish, French or another language</h3><p>Select the text (or its box) and choose <b>Review</b> &gt; <b>Language</b>, or use the list at the bottom of the window. There are 11 languages. OpenPub then stops underlining those words as misspelt English, and Word checks them in the right language.</p></div>
         <div><h3>The date</h3><p><b>Insert</b> &gt; <b>Date &amp; time</b>. With <b>Update automatically</b> ticked it is always today's date when you open or print the publication; without it, the date stays as it is.</p></div>
-        <div><h3>Paste from Word or a web page</h3><p><kbd>Ctrl+V</kbd> keeps bold, italic, sizes, colours, highlighting, links and bullet lists. If you only wanted the words, click <b>Keep text only</b> on the small bar that appears (or press <kbd>Ctrl+Alt+V</kbd>).</p></div>
+        <div><h3>Paste from Word or a web page</h3><p><kbd>Ctrl+V</kbd> keeps bold, italic, sizes, colours, highlighting, links and bullet lists. If you only wanted the words, click <b>Keep text only</b> on the small bar that appears (or press <kbd>Ctrl+Alt+V</kbd>, or choose <b>Home</b> &gt; the arrow by <b>Paste</b> &gt; <b>Paste text only</b>).</p></div>
         <div><h3>Use the text of a Word document</h3><p><b>Insert</b> &gt; <b>Word file</b>, then choose the document. The text goes where the cursor is, into the selected text box, or into a new one, with its fonts, colours, headings and lists. If there is more than fits, OpenPub offers to add pages. Pictures don't come with it: copy them in Word and paste them on the page.</p></div>
       </div>
       <h2>Pictures and shapes</h2>
@@ -1367,8 +1496,9 @@
         <div><h3>Move something to another page</h3><p>Drag it there. If you can't see the page, hold what you are dragging at the bottom or top edge and the pages scroll, or let go of it on a page in the list on the left.</p></div>
         <div><h3>Put something aside for later</h3><p>Drag it to the grey beside the page and leave it there, or right-click it and choose <b>Put beside the page</b>. It stays beside every page and is saved with the publication, but it isn't printed. Drag it onto a page when you want it. Something that is only partly off the page still belongs to the page: the part on the page prints.</p></div>
         <div><h3>Copy something by dragging</h3><p>Hold <kbd>Ctrl</kbd> and drag it: a copy stays where you let go. Changed your mind in the middle of a drag? Press <kbd>Esc</kbd>.</p></div>
-        <div><h3>Line things up</h3><p>Drag objects: pink lines show when they line up with the page edges, the middle of the page or each other. Hold <kbd>Alt</kbd> to place freely. <b>Shape Format</b> &gt; <b>Align</b> lines up several at once.</p></div>
-        <div><h3>In front and behind</h3><p>Select an object, then <b>Home</b> &gt; <b>Forward</b> or <b>Backward</b> to move it past the next object it overlaps, or <b>Bring to front</b> / <b>Send to back</b> to go all the way.</p></div>
+        <div><h3>See the page your way</h3><p>The <b>View</b> tab shows or hides the rulers, the guides, the edges of boxes (<b>Boundaries</b>), the page list, the Objects list and the grey beside the pages, and has the zooms. <kbd>F9</kbd> goes to the real size and back. <b>Paragraph marks</b> (or <kbd>Ctrl+Shift+8</kbd>) shows where Enter, the space bar and Tab were pressed; the marks are never printed.</p></div>
+        <div><h3>Line things up</h3><p>Drag objects: pink lines show when they line up with the page edges, the middle of the page or each other. Hold <kbd>Alt</kbd> to place freely. <b>Home</b> &gt; <b>Align</b> lines up several at once.</p></div>
+        <div><h3>In front and behind</h3><p>Select an object, then <b>Home</b> &gt; <b>Forward</b> or <b>Backward</b> to move it past the next object it overlaps, or the small arrow beside them for <b>Bring to front</b> and <b>Send to back</b>, to go all the way.</p></div>
         <div><h3>Space things out evenly</h3><p>Select three or more objects (hold <kbd>Shift</kbd> and click each), then <b>Shape Format</b> &gt; <b>Space evenly</b>. <b>Line up with</b> chooses each other, the page or the margins.</p></div>
       </div>
       <h2>Tables and calendars</h2>
@@ -1379,15 +1509,15 @@
       </div>
       <h2>Pages, headers and page numbers</h2>
       <div class="howto">
-        <div><h3>Pages</h3><p>The <b>Page</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page.</p></div>
+        <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. Things on the master page appear on every page.</p></div>
         <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
         <div><h3>Start the page numbers again</h3><p>For a cover or contents page with its own numbers (i, ii, iii): go to the page where the numbers should change, <b>Insert</b> &gt; <b>Page number</b> &gt; <b>Start a new section on this page</b>. Then untick <b>Carry on from the page before</b> or choose another style. Right-clicking a page in the list on the left does it too.</p></div>
-        <div><h3>A front page without the header</h3><p><b>Page</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
-        <div><h3>Margins, columns and guides</h3><p><b>Page</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>
+        <div><h3>A front page without the header</h3><p><b>Page Design</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
+        <div><h3>Margins, columns and guides</h3><p><b>Page Design</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page Design</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed.</p></div>
       </div>
       <h2>Ready-made looks and parts</h2>
       <div class="howto">
-        <div><h3>Change all the colours or fonts together</h3><p><b>Page</b> &gt; <b>Colours</b>: choose a set of colours and the whole publication changes to match. <b>Your own colours</b> takes four, such as your school's. <b>Page</b> &gt; <b>Fonts</b>: one font for headings and one for the rest. Black, white, greys and pictures stay as they are, and Undo puts everything back.</p></div>
+        <div><h3>Change all the colours or fonts together</h3><p><b>Page Design</b> &gt; <b>Colours</b>: choose a set of colours and the whole publication changes to match. <b>Your own colours</b> takes four, such as your school's. <b>Page Design</b> &gt; <b>Fonts</b>: one font for headings and one for the rest. Black, white, greys and pictures stay as they are, and Undo puts everything back.</p></div>
         <div><h3>Headings, calendars, borders and coupons, ready made</h3><p><b>Insert</b> &gt; <b>Page parts</b>, <b>Calendar</b>, <b>Borders</b> or <b>Adverts</b>: choose a colour, then click a picture to put that part on the page. Click the words to change them. For a calendar, choose the month, the year, the first day of the week, and English or Welsh first; it comes as a table, so you can type in its days.</p></div>
         <div><h3>Keep a logo or an address to use again</h3><p>Select it, right-click and choose <b>Save as a page part</b>. It is then at the top of <b>Insert</b> &gt; <b>Page parts</b> in every publication. The <b>✎</b> under it there renames it, and the <b>×</b> deletes it from the list.</p></div>
       </div>
@@ -1425,6 +1555,7 @@
         <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box</th><td><kbd>F2</kbd> or <kbd>Enter</kbd> (or just type)</td></tr>
         <tr><th>Bigger / smaller text</th><td><kbd>Ctrl+Shift+&gt;</kbd> / <kbd>Ctrl+Shift+&lt;</kbd></td><th>Stop typing, or put a tool down</th><td><kbd>Esc</kbd></td></tr>
         <tr><th>Zoom in / out</th><td><kbd>Ctrl++</kbd> / <kbd>Ctrl+-</kbd> (or <kbd>Ctrl</kbd>+wheel)</td><th>Next / previous page</th><td><kbd>Page Down</kbd> / <kbd>Page Up</kbd></td></tr>
+        <tr><th>Real size, and back</th><td><kbd>F9</kbd></td><th>Paragraph marks, spaces and tabs</th><td><kbd>Ctrl+Shift+8</kbd></td></tr>
         <tr><th>Fit the page width</th><td><kbd>Ctrl+0</kbd></td><th>Open a link on an object</th><td><kbd>Ctrl</kbd>+click</td></tr>
         <tr><th>This help</th><td><kbd>F1</kbd></td><th>Keep proportions, 15° steps</th><td>hold <kbd>Shift</kbd> while resizing or turning</td></tr>
         <tr><th>Select the next / previous object on the page</th><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td><th>Leave the page (to the buttons)</th><td><kbd>Esc</kbd>, then <kbd>Tab</kbd></td></tr>
@@ -1443,9 +1574,10 @@
       <div class="optlist">
         <label class="optrow"><span><b>When OpenPub starts, show</b></span><select data-opt="start"><option value="auto">Recent publications, if there are any</option><option value="open">Always recent publications</option><option value="new">Always the ready-made designs</option></select></label>
         <label class="optrow"><span><b>Measure in</b><small>For the rulers, sizes, margins and tab stops. You can still type another, such as 20 mm.</small></span><select data-opt="unit"><option value="cm">Centimetres</option><option value="mm">Millimetres</option><option value="in">Inches</option><option value="pt">Points</option></select></label>
-        <label class="optrow"><span><b>Language of new text</b><small>For the spelling check, and for screen readers.</small></span><select data-opt="lang"><option value="2057">English (UK)</option><option value="1106">Cymraeg (Welsh)</option><option value="1036">Français (French)</option><option value="3082">Español (Spanish)</option><option value="1031">Deutsch (German)</option></select></label>
+        <label class="optrow"><span><b>Language of new text</b><small>For the spelling check, and for screen readers.</small></span><select data-opt="lang"></select></label>
         <label class="optrow"><span><b>Hyphenate new text boxes</b><small>Long words may be split at the end of a line. For one box, use Text Box &gt; Text fit.</small></span><input type="checkbox" data-opt="hyphenate"></label>
         <label class="optrow"><span><b>Offer &ldquo;Keep text only&rdquo; after pasting</b></span><input type="checkbox" data-opt="pastechip"></label>
+        <label class="optrow"><span><b>Show the Mini Toolbar on selected words</b><small>Bold, colour, size and more, next to words you select with the mouse.</small></span><input type="checkbox" data-opt="minibar"></label>
       </div>
       <h2>Spelling</h2>
       <div class="optlist">

@@ -7,7 +7,7 @@
     start: 'auto', unit: 'cm', recent: 15, lang: 0x809,
     spelltype: true, ignorecaps: false, ignorenumbers: true, repeats: true,
     quotes: true, dashes: true, sentences: true, twocaps: true, typos: true,
-    hyphenate: true, pastechip: true, folder: '', recovery: 30, remind: true,
+    hyphenate: true, pastechip: true, minibar: true, folder: '', recovery: 30, remind: true,
   };
   /** The usual settings with what the person has changed. */
   function from(stored) {

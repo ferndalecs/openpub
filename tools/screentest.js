@@ -156,7 +156,7 @@ function beside(pop, btn) {
       };
       // the zoom list in the status bar
       await tryList($('zoom'), 'status bar');
-      for (const tab of ['home', 'insert', 'page', 'textbox', 'shape', 'table', 'picture']) {
+      for (const tab of ['home', 'insert', 'page', 'mail', 'review', 'view', 'textbox', 'shape', 'table', 'picture']) {
         if (kinds[tab]) {
           const f = find(kinds[tab]);
           if (!f) continue;
@@ -170,7 +170,7 @@ function beside(pop, btn) {
         // Windows' drop-down lists that are in view
         for (const sel of [...panel.querySelectorAll('select')].filter(shown)) await tryList(sel, tab);
         // OpenPub's own menus
-        for (const [b, m] of [['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['h-addtable', 'tblpop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['linkbtn', 'linkpop']]) {
+        for (const [b, m] of [['pastemenu', 'pastepop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['h-addtable', 'tblpop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['addtable', 'tblpop'], ['addsym', 'sympop'], ['wrapbtn', 'wrappop'], ['linkbtn', 'linkpop']]) {
           const btn = $(b), pop = $(m);
           if (!btn || !panel.contains(btn) || !shown(btn) || btn.disabled) continue;
           await click(btn);

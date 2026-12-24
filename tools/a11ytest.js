@@ -144,7 +144,7 @@ async function keyboard() {
     // keyboard use first, so :focus-visible styles apply
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     audit('home tab');
-    for (const t of ['t-insert', 't-page']) { document.getElementById(t).click(); await wait(200); audit(t); }
+    for (const t of ['t-insert', 't-page', 't-review', 't-view']) { document.getElementById(t).click(); await wait(200); audit(t); }
     const page = T.doc().pages[0];
     for (const kind of ['text', 'shape', 'picture', 'table']) {
       const s = page.shapes.find((x) => x.kind === kind);

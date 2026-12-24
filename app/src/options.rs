@@ -15,7 +15,7 @@ const RECENT: usize = 15;
 /// Starts test mode. The corrections made while typing are off in it until a test asks for them:
 /// tests type words and look for exactly those.
 pub fn testing() {
-    let off = ["quotes", "dashes", "sentences", "twocaps", "typos"];
+    let off = ["quotes", "dashes", "sentences", "twocaps", "typos", "minibar"];
     let _ = TEST.set(Mutex::new(off.iter().map(|k| (k.to_string(), Value::Bool(false))).collect()));
 }
 
@@ -27,7 +27,7 @@ fn file() -> Option<PathBuf> {
 fn valid(key: &str, v: &Value) -> bool {
     let one_of = |list: &[u64]| v.as_u64().is_some_and(|n| list.contains(&n));
     match key {
-        "spelltype" | "ignorecaps" | "ignorenumbers" | "repeats" | "quotes" | "dashes" | "sentences" | "twocaps" | "typos" | "hyphenate" | "pastechip" | "remind" | "assocAsked" => v.is_boolean(),
+        "spelltype" | "ignorecaps" | "ignorenumbers" | "repeats" | "quotes" | "dashes" | "sentences" | "twocaps" | "typos" | "hyphenate" | "pastechip" | "minibar" | "remind" | "assocAsked" => v.is_boolean(),
         "start" => matches!(v.as_str(), Some("auto" | "open" | "new")),
         "unit" => matches!(v.as_str(), Some("cm" | "mm" | "in" | "pt")),
         "lang" => v.as_u64().is_some_and(|n| (1..=65535).contains(&n)),

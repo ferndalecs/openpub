@@ -129,6 +129,8 @@
     for (const e of [...s.el.children]) if (e.opUnder) e.remove();
     if (!isPark(s.index)) for (const o of doc.pages[s.index].shapes) if (hangsOver(o)) underlay(s, o);
     s.rendered = scale;
+    wrap.style.setProperty('--hair', 1 / scale + 'px');
+    if (VIEW_OWN.marks) queueMarks(s);
     if (sel && sel.page === s.index) showSel();
   }
 
@@ -295,7 +297,7 @@
       const all = n ? doc.pages[p].shapes : doc.pages[p].shapes.concat(doc.pages[row[0]].shapes.filter((x) => !x.from_master && hangsOver(x)));
       for (const x of all) if (!x.hidden) need = Math.max(need, 16 - (r.left - base.left) - aabb(x).x * k());
     });
-    leaveRoom(masterMode ? 0 : Math.ceil(need), 0);
+    leaveRoom(masterMode || document.body.classList.contains('noscratch') ? 0 : Math.ceil(need), 0);
   }
   /** Room for things beside the pages: `left` px more than the pages take at that side, and at
    * the right (what lies there already makes its own). What is in view stays where it is. */
@@ -493,13 +495,98 @@
     if (best !== current) setCurrent(best, true);
   }
 
-  function relayout(keepPage) {
+  /** What to keep in the middle of the window when the zoom changes: what is selected, as in
+   * Publisher, or else the part of the page that is there now. */
+  function zoomAnchor() {
+    if (!doc) return null;
+    if (sel && !isPark(sel.page) && sel.shapes.length) {
+      // (not something left selected on a page that was scrolled past long ago)
+      const u = union(sel.shapes.map(aabb)), q = sheets[sel.page] && sheets[sel.page].el.getBoundingClientRect(), w = view.getBoundingClientRect();
+      const seen = q && q.left + (u.x + u.w) * k() > w.left && q.left + u.x * k() < w.right && q.top + (u.y + u.h) * k() > w.top && q.top + u.y * k() < w.bottom;
+      if (seen || (sheets[current] && rowOf(current).includes(sel.page))) return { page: sel.page, x: u.x + u.w / 2, y: u.y + u.h / 2 };
+    }
+    const s = sheets[current];
+    if (!s) return null;
+    const r = s.el.getBoundingClientRect(), v = view.getBoundingClientRect();
+    return { page: current, x: (v.left + view.clientWidth / 2 - r.left) / k(), y: Math.max(0, Math.min(doc.height, (v.top + view.clientHeight / 2 - r.top) / k())) };
+  }
+  function centreOn(at) {
+    const s = sheets[at.page];
+    if (!s) return;
+    const r = s.el.getBoundingClientRect(), v = view.getBoundingClientRect();
+    view.scrollTop += r.top + at.y * k() - (v.top + view.clientHeight / 2);
+    view.scrollLeft += r.left + at.x * k() - (v.left + view.clientWidth / 2);
+    // (the page stays the current one, also when its neighbour has more room in the window)
+    droppedAt = view.scrollTop;
+    if (!isPark(at.page)) setCurrent(at.page, true);
+  }
+  function relayout(keepPage, at) {
     const page = current;
     build();
-    if (keepPage) goTo(page);
+    // (a page that is seen whole is shown from its top)
+    if (at && sheets[at.page] && doc.height * k() + 26 > view.clientHeight) centreOn(at);
+    else if (keepPage) goTo(page);
+    // (a zoom that fits the page to the window shows all of its width, whatever lies beside it)
+    if (String(zoomMode).startsWith('fit') && sheets[current]) {
+      const row = rowOf(current), v = view.getBoundingClientRect();
+      const l = sheets[row[0]].el.getBoundingClientRect().left, r = sheets[row[row.length - 1]].el.getBoundingClientRect().right;
+      view.scrollLeft += (l + r) / 2 - (v.left + view.clientWidth / 2);
+    }
     $('zoom').value = zoomMode;
     updateZoomUi();
     drawRulers();
+  }
+
+  /** Does what draws all the pages again, and takes the typing up where it was. (It used to end
+   * without a word, with the box still selected: the next Backspace then deleted the box.) */
+  function keepTyping(fn) {
+    const stay = (go) => { const at = [view.scrollLeft, view.scrollTop]; go(); view.scrollLeft = at[0]; view.scrollTop = at[1]; };
+    if (waEdit) {
+      // (the box WordArt is typed in is on the page, and goes with it)
+      const { page, shape, ta } = waEdit, a = ta.selectionStart, b = ta.selectionEnd;
+      endWordArt();
+      fn();
+      stay(() => { editWordArt(page, shape); if (waEdit) waEdit.ta.setSelectionRange(a, b); });
+      return;
+    }
+    const ed = editing;
+    let t = null, story = null;
+    if (ed) {
+      captureSelection();
+      if (textSel && textSel.owner === ed.owner) t = textSel;
+      if (t && ed.owner._range) {
+        // (a linked box: its last words may be in the next box once the pages are laid out again)
+        const r = ed.owner._range[0], g = (q) => (q.p === 0 ? { p: r.p, o: r.o + q.o } : { p: r.p + q.p, o: q.o });
+        story = { a: g(t.a), b: g(t.b) };
+      }
+      commitEdit();
+    }
+    fn();
+    if (!ed) {
+      // (a list or the slider has the keyboard: what takes the typing up after it needs the page)
+      if (typingAway && sheets[typingAway.page]) renderSheet(sheets[typingAway.page]);
+      return;
+    }
+    if (!t) return;
+    if (story) { stay(() => resumeStory(t, story)); return; }
+    if (sheets[t.page]) renderSheet(sheets[t.page]);
+    textSel = typingAway = t;
+    stay(resumeTyping);
+  }
+  /** Takes the typing up in the linked box that has a place of the story now (`at`: from a to b). */
+  function resumeStory(t, at) {
+    if (!sel || sel.shape !== t.shape) return;
+    for (const f of chainOf(t.shape) || []) {
+      if (!sheets[f.page]) continue;
+      renderSheet(sheets[f.page]);
+      const flow = chainFlow(f.page, f.shape), r = flow && flow.opOwner._range;
+      if (!r || (r[1] && (at.b.p > r[1].p || (at.b.p === r[1].p && at.b.o > r[1].o)))) continue;
+      const here = (q) => (q.p < r[0].p || (q.p === r[0].p && q.o < r[0].o) ? { p: 0, o: 0 } : { p: q.p - r[0].p, o: q.p === r[0].p ? q.o - r[0].o : q.o });
+      if (f.shape !== t.shape) select(f.page, f.shape);
+      startEdit(f.page, f.shape, flow, null, { a: here(at.a), b: here(at.b) });
+      return;
+    }
+    select(0, null); // (its place is in no box: nothing is left selected for Backspace to delete)
   }
 
   // The slider runs from 10% to 800% on a logarithmic scale (the middle is about 90%).
@@ -509,10 +596,134 @@
   function updateZoomUi() {
     $('zoompct').textContent = Math.round(scale * 100) + '%';
     if (document.activeElement !== $('zoomslider')) $('zoomslider').value = scaleToSlider(scale);
+    syncView();
   }
 
-  function setZoom(mode) {
-    commitEdit();
+  // ---- the View tab (0.4.9) ------------------------------------------------------------------
+  // The same switches as on the bottom bar, the Page Design tab and the Home tab, in Publisher's
+  // place for them, and a few of its own. It keeps nothing itself: syncView shows how things are.
+  const VIEW_OWN = { bounds: false, fields: false, marks: false };
+  function syncView() {
+    const press = (id, on) => { $(id).setAttribute('aria-pressed', String(!!on)); $(id).classList.toggle('on', !!on); };
+    const tick = (id, on) => { $(id).checked = !!on; };
+    const body = document.body.classList;
+    press('vnormal', !masterMode); press('vmaster', masterMode);
+    press('vsingle', !spreadOn()); press('vtwo', spreadOn());
+    tick('sh-bounds', VIEW_OWN.bounds); tick('sh-fields', VIEW_OWN.fields); tick('sh-marks', VIEW_OWN.marks);
+    tick('sh-guides', $('guides').checked); tick('sh-rulers', $('rulers').checked);
+    tick('sh-pages', !body.contains('nopages')); tick('sh-scratch', !body.contains('noscratch'));
+    tick('sh-objects', !$('objpane').hidden);
+    press('marks', VIEW_OWN.marks);
+    if (dropList.sel !== $('vzoom')) { $('vzoom').innerHTML = $('zoom').innerHTML; $('vzoom').value = zoomMode; }
+  }
+  const remember = (key, on) => { try { localStorage.setItem('openpub.' + key, on ? '1' : '0'); } catch (e) { /* not remembered */ } };
+  function setSpread(on) {
+    if (!doc || on === spreadOn()) { syncView(); return; }
+    $('spread').checked = on;
+    $('spread').dispatchEvent(new Event('change'));
+  }
+  /** Boundaries, Fields: drawn by the style sheet (and only on the screen). */
+  function setShown(what, on) {
+    VIEW_OWN[what] = !!on;
+    if (what !== 'marks') { document.body.classList.toggle(what, !!on); remember(what, on); } else for (const s of sheets.concat(PARKS.map((i) => sheets[i]))) queueMarks(s);
+    syncView();
+  }
+  function setPageList(on) {
+    document.body.classList.toggle('nopages', !on);
+    remember('pagelist', on);
+    // (the page area changes size: a zoom that fits the window is worked out again)
+    if (doc && String(zoomMode).startsWith('fit')) keepTyping(() => relayout(true)); else syncView();
+    drawRulers();
+  }
+  /** The grey beside the pages, with what is parked there. Never remembered: a pupil who hid it
+   * would look for a picture that seems to have gone. */
+  function setScratch(on) {
+    if (!on && sel && isPark(sel.page)) { commitEdit(); select(0, null); }
+    document.body.classList.toggle('noscratch', !on);
+    if (on && doc) redrawParks(); // (drawn while it was hidden, nothing in it could be measured)
+    placeParks();
+    syncView();
+  }
+  /** What is selected, as large as the window has room for. */
+  function zoomToSel() {
+    if (!sel || !doc) return;
+    keepTyping(() => {
+      const page = sel.page, u = union(sel.shapes.map(aabb));
+      const z = Math.min((view.clientWidth - 60) / (Math.max(6, u.w) * PX), (view.clientHeight - 60) / (Math.max(6, u.h) * PX));
+      zoomTo(Math.round(Math.max(0.25, Math.min(4, z)) * 100) / 100);
+      centreOn({ page, x: u.x + u.w / 2, y: u.y + u.h / 2 });
+    });
+  }
+  /** F9, as in Publisher: the real size, and back to the zoom there was. */
+  let zoomBefore = null;
+  function flipZoom() {
+    if (zoomMode === '1' && zoomBefore) { const z = zoomBefore; zoomBefore = null; setZoom(z); } else if (zoomMode !== '1') { zoomBefore = zoomMode; setZoom(1); }
+  }
+
+  // Where paragraphs end, spaces and tabs (Home > the paragraph sign, Ctrl+Shift+8): drawn over
+  // the text, never in it, from where the letters are now.
+  const marksDue = new Set();
+  function queueMarks(s) {
+    if (!s || marksDue.has(s)) return;
+    marksDue.add(s);
+    requestAnimationFrame(() => { marksDue.delete(s); drawMarks(s); });
+  }
+  /** While something is dragged its marks would stay behind: drawn again when it is let go. */
+  function dropMarks(i) { const m = sheets[i] && sheets[i].el.querySelector(':scope > .marks'); if (m) m.remove(); }
+  function drawMarks(s) {
+    const old = [...s.el.children].find((e) => e.classList.contains('marks'));
+    if (old) old.remove();
+    if (!VIEW_OWN.marks || !s.rendered || !s.el.isConnected) return;
+    const base = s.el.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg', r = document.createRange();
+    let dots = '', arrows = '';
+    const ends = [];
+    const n1 = (v) => Math.round(v * 10) / 10;
+    for (const flow of s.clip.querySelectorAll('.op-flow')) {
+      // (words that don't fit their box are cut off there: so are their marks)
+      const room = (flow.closest('.op-text, td') || flow).getBoundingClientRect(), typing = editing && editing.flow === flow;
+      const inside = (x, y) => typing || (x >= room.left - 2 && x <= room.right + 12 && y >= room.top - 2 && y <= room.bottom + 2);
+      for (const para of flow.querySelectorAll('.op-para')) {
+        let last = null;
+        const walk = document.createTreeWalker(para, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+          if (t.nodeType === 1) {
+            // (a tab is an empty box standing on the line)
+            if (!t.classList.contains('op-tab') || t.closest('.op-bullet, .op-obj')) continue;
+            const q = t.getBoundingClientRect(), high = (parseFloat(getComputedStyle(t).fontSize) || 14) * scale, y = q.bottom - 0.3 * high;
+            if (q.width > 5 && inside(q.left, y)) arrows += `M${n1(q.left - base.left + 1)} ${n1(y - base.top)}H${n1(q.right - base.left - 1)}m-3 -2.5l3 2.5l-3 2.5`;
+            last = { right: q.right, top: q.bottom - 0.8 * high, height: high };
+            continue;
+          }
+          const el = t.parentElement, text = t.nodeValue;
+          if (!text || el.closest('.op-bullet, .op-obj, .op-tab')) continue;
+          for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
+            r.setStart(t, i); r.setEnd(t, i + 1);
+            const q = r.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
+            if (q.width > 0.5 && inside(x, y)) dots += `M${n1(x - base.left)} ${n1(y - base.top)}h.01`;
+          }
+          let e = text.length;
+          while (e > 0 && /[\u200b\u2060\u00ad]/.test(text[e - 1])) e--;
+          if (e) { r.setStart(t, e - 1); r.setEnd(t, e); const l = r.getClientRects(); if (l.length) last = l[l.length - 1]; }
+        }
+        if (!last) { const e = para.querySelector('.op-empty, br') || para, q = e.getBoundingClientRect(); last = { right: q.left, top: q.top, height: q.height || 14 * scale }; }
+        // (a paragraph that goes on in the next linked box has its end there)
+        if (!para.classList.contains('op-goeson') && inside(last.right, last.top + last.height / 2)) ends.push([last.right - base.left + 1, last.top - base.top + last.height / 2, Math.max(8, Math.min(40, last.height * 0.6))]);
+      }
+    }
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'marks');
+    svg.setAttribute('aria-hidden', 'true');
+    const add = (tag, o, words) => { const e = document.createElementNS(NS, tag); for (const k2 in o) e.setAttribute(k2, o[k2]); if (words) e.textContent = words; svg.appendChild(e); };
+    if (dots) add('path', { d: dots, stroke: '#3b6fb5', 'stroke-width': Math.max(1.6, 1.8 * scale), 'stroke-linecap': 'round', fill: 'none' });
+    if (arrows) add('path', { d: arrows, stroke: '#3b6fb5', 'stroke-width': 1, fill: 'none' });
+    for (const [x, y, size] of ends) add('text', { x: n1(x), y: n1(y + size * 0.35), 'font-size': n1(size), fill: '#3b6fb5', 'font-family': 'Segoe UI, sans-serif' }, '\u00b6');
+    s.el.appendChild(svg);
+  }
+
+  function setZoom(mode) { keepTyping(() => zoomTo(mode)); }
+  function zoomTo(mode) {
+    hideMini();
+    const at = zoomAnchor();
     zoomMode = String(mode);
     const selEl = $('zoom');
     if (![...selEl.options].some((o) => o.value === zoomMode)) {
@@ -523,7 +734,7 @@
       o.dataset.custom = '1';
       selEl.appendChild(o);
     }
-    relayout(true);
+    relayout(true, at);
   }
 
   const STEPS = [0.25, 0.33, 0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
@@ -679,7 +890,7 @@
   }
 
   // ---- margins and column guides (0.3.79) --------------------------------------------------
-  // Page > Margins, with Publisher's choices. The margins of a Publisher file are read with it.
+  // Page Design > Margins, with Publisher's choices. The margins of a Publisher file are read with it.
   const LAYOUT = { left: 36, top: 36, right: 36, bottom: 36, columns: 1, rows: 1, column_gap: 5.67, row_gap: 5.67 };
   /** The margins, columns and rows of page `i`, made to fit the page. */
   function layoutOf(i) {
@@ -798,6 +1009,7 @@
     $('guides').checked = on;
     try { localStorage.setItem('openpub.guides', on ? '1' : '0'); } catch (e) { /* not remembered */ }
     for (const s of sheets) if (s && s.rendered) drawGuides(s);
+    syncView();
   }
   {
     let on = true;
@@ -822,7 +1034,7 @@
     $('rulers').checked = on;
     try { localStorage.setItem('openpub.rulers', on ? '1' : '0'); } catch (e) { /* not remembered */ }
     // (the page area changes size: a zoom that fits the window is worked out again)
-    if (doc && String(zoomMode).startsWith('fit')) relayout(true);
+    if (doc && String(zoomMode).startsWith('fit')) keepTyping(() => relayout(true)); else syncView();
     drawRulers();
   }
   {
@@ -1098,7 +1310,7 @@
     updateButtons();
     drawObjects();
   }
-  /** Page > Master pages: `pages` use master page `id` (0: none). */
+  /** Page Design > Master pages: `pages` use master page `id` (0: none). */
   function applyMaster(pages, id) {
     if (!doc || busy) return false;
     commitEdit();
@@ -1111,7 +1323,7 @@
     afterMasters(pages);
     return true;
   }
-  /** Page > Master pages > New: a blank master page for the current page, opened to work on. */
+  /** Page Design > Master pages > New: a blank master page for the current page, opened to work on. */
   function newMaster() {
     if (!doc || busy) return false;
     commitEdit();
@@ -1227,10 +1439,12 @@
     // (a page number hidden on the first page shows while the master page is edited)
     if (was !== masterMode && doc && doc.hide_first_number) redraw(0);
     document.body.classList.toggle('master-mode', masterMode);
+    if (was && !masterMode && doc) redrawParks();
     $('masterbar').hidden = !masterMode;
     $('mastermode').setAttribute('aria-pressed', String(masterMode));
     if (masterMode) updateMasterBar();
     if (was !== masterMode && doc) for (const s of sheets) if (s && s.rendered) drawGuides(s);
+    syncView();
     updateButtons();
     updateSelInfo();
   }
@@ -1239,7 +1453,7 @@
     const peers = masterPeers(current);
     if (!(masterOf(current) > 0)) {
       setMasterMode(false);
-      showNotes([`Page ${current + 1} doesn't use a master page (Page > Master pages).`], 5000);
+      showNotes([`Page ${current + 1} doesn't use a master page (Page Design > Master pages).`], 5000);
       return;
     }
     $('mfirst').checked = firstIsDifferent();
@@ -1925,6 +2139,7 @@
     if (!d.scroll0) d.scroll0 = [view.scrollLeft, view.scrollTop];
     if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
     if (lockedSel(d.told)) { d.told = true; return; }
+    if (!d.moved) dropMarks(d.page);
     d.moved = true;
     d.last = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
     document.body.classList.toggle('copying', e.ctrlKey || e.metaKey);
@@ -1996,6 +2211,7 @@
     commitEdit();
     const from = sel.page, origs = selOrdered();
     if (isPark(to)) {
+      if (document.body.classList.contains('noscratch')) setScratch(true); // (it must not seem to vanish)
       // (clear of the page: what is half on it would be cut off by it)
       const u = union(origs.map(aabb)), x = clearOfPage({ x: u.x + on[0], y: u.y + on[1], w: u.w, h: u.h });
       on = [on[0] + x, on[1]];
@@ -2094,6 +2310,7 @@
       if (e.shiftKey) a = Math.round(a / 15) * 15;
       a = normDeg(a);
       d.a = a;
+      if (!d.moved && sel) dropMarks(sel.page);
       d.moved = true;
       previewRotate(d.el, d.shape, a);
       const sh = d.shape;
@@ -2659,6 +2876,7 @@
     editing.sel0 = caretNow();
     flow.addEventListener('beforeinput', onEditBefore);
     flow.addEventListener('mousedown', onEditMouse);
+    flow.addEventListener('mouseup', onEditUp);
     flow.addEventListener('blur', onEditBlur);
     flow.addEventListener('keydown', onEditKey);
     flow.addEventListener('paste', onEditPaste);
@@ -2680,9 +2898,23 @@
   function onEditMouse() {
     if (editing) editing.moved = true;
   }
+  /** Three clicks select a paragraph up to the start of the next one. When that is an empty last
+   * line it looks just like Ctrl+A, which means that line too: so the selection ends with the words. */
+  function onEditUp(e) {
+    if (!editing || e.detail < 3) return;
+    const c = caretNow(), ds = paraDivs(editing.flow);
+    if (!c || c.b.p <= c.a.p || c.b.o !== 0 || c.b.p !== ds.length - 1 || plainOf(ds[c.b.p].textContent)) return;
+    const a = fromOffset(editing.flow, c.a), b = fromOffset(editing.flow, { p: c.b.p - 1, o: 1e9 });
+    if (a && b) window.getSelection().setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+  }
   function onEditInput(e) {
     if (editing) editing.changed = true;
-    if (editing && e && e.inputType === 'insertParagraph') oneDrop();
+    if (editing && e && e.inputType === 'insertParagraph') {
+      oneDrop();
+      const ps = [...editing.flow.querySelectorAll('.op-goeson')]; // (Enter copies the class: only the last goes on)
+      ps.slice(0, -1).forEach((p) => p.classList.remove('op-goeson'));
+    }
+    if (VIEW_OWN.marks) { for (const s of sheets) if (s && s.visible) queueMarks(s); if (editing) queueMarks(sheets[editing.page]); }
     // (once the browser has finished with this key: a correction is an edit of its own)
     if (editing && e && !e.isComposing && !editing.piece && ((e.inputType === 'insertText' && e.data && e.data.length === 1 && /[^\p{L}\p{N}]/u.test(e.data)) || e.inputType === 'insertParagraph')) {
       const ed = editing, typed = e.inputType === 'insertText' ? e.data : '\n';
@@ -2723,6 +2955,8 @@
   function onEditCopy(e) {
     const s = window.getSelection();
     if (!s.rangeCount || !e.clipboardData) return;
+    // (nothing selected: what was copied before stays, and Cut takes nothing away)
+    if (s.isCollapsed) { e.stopPropagation(); return; }
     e.preventDefault();
     e.clipboardData.setData('text/plain', plainOf(String(s)));
     // with its look: for OpenPub itself (this window or another) and, as HTML, for Word
@@ -2730,12 +2964,17 @@
       const cut = copiedParas();
       if (cut) {
         e.clipboardData.setData('text/html', OpenPubPaste.toHtml(cut.map((p) => Object.assign({}, p, { runs: p.runs.map((r) => (r.field ? Object.assign({}, r, { field: undefined, text: OpenPub.fieldText(r, OpenPub.pageText(doc, doc.pages[editing.page].number)) || r.text }) : r)) }))));
-        e.clipboardData.setData(TEXT_CLIP, JSON.stringify({ v: 1, pub: pubMark, paras: cut }));
+        const own = JSON.stringify({ v: 1, pub: pubMark, paras: cut });
+        e.clipboardData.setData(TEXT_CLIP, own);
+        textClip = { plain: plainOf(String(s)), own };
       }
     } catch (err) { /* the plain text is copied all the same */ }
-    if (e.type === 'cut') document.execCommand('delete');
+    if (e.type === 'cut') deletePiece();
   }
   const TEXT_CLIP = 'application/x-openpub-text';
+  /** The words last copied here, exactly: the Paste button can't read OpenPub's own kind of
+   * clipboard data, only Ctrl+V can. */
+  let textClip = null;
   const styleOf = (p) => { const o = Object.assign({}, p); delete o.runs; return o; };
   /** A paragraph's runs split at a character offset (as the editor counts): [before, after]. */
   function splitRuns(runs, o) {
@@ -2990,9 +3229,10 @@
       const table = !ctrl && tableOfOwner(editing.shape, editing.owner);
       if (table) nextCell(table, e.shiftKey ? -1 : 1);
       else if (!e.shiftKey || ctrl) typeTab();
-    } else if (ctrl && !e.altKey && (key === 'z' || key === 'y') && !editing.owner._commit && !masterMode) {
+    } else if (ctrl && !e.altKey && (key === 'z' || key === 'y') && ((!editing.owner._commit && !masterMode) || (!editing.changed && key === 'z' && !e.shiftKey))) {
       // Undo and Redo take the typing back and bring it on a piece at a time, and carry on typing
-      // (in linked boxes and on the master page the browser's own undo of the typing is used)
+      // (in linked boxes and on the master page the browser's own undo of the typing is used, while
+      // there is any: after a zoom the words typed before it are a step of OpenPub's)
       e.preventDefault();
       const redo = key === 'y' || e.shiftKey;
       restore(redo ? redoStack : undoStack, redo ? undoStack : redoStack);
@@ -3050,14 +3290,18 @@
       commitEdit();
       printAll();
     } else if (ctrl && (key === 'c' || key === 'x')) {
-      extClipTime = Date.now(); // copied text: a paste outside the text makes a text box from it
+      if (!window.getSelection().isCollapsed) extClipTime = Date.now(); // copied text: a paste outside the text makes a text box from it
     }
   }
   function onEditPaste(e) {
     e.preventDefault();
+    pasteTyped(e.clipboardData || window.clipboardData);
+  }
+  /** Puts what is on the clipboard (`cd`: getData) where the typing is. */
+  function pasteTyped(cd, plainOnly) {
     hidePasteChip();
-    const cd = e.clipboardData || window.clipboardData;
     const plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    if (plainOnly) { if (plain) insertPiece(plain); return; }
     // with its look where the clipboard has one (text copied in OpenPub, Word, a web page)
     let got = null;
     try { got = pastedLook(cd); } catch (err) { got = null; }
@@ -3228,6 +3472,7 @@
   const pasteChip = { plain: null, timer: 0 };
   function showPasteChip(plain) {
     const c = $('pastechip');
+    hideMini();
     pasteChip.plain = plain;
     c.hidden = false;
     const s = window.getSelection();
@@ -3503,13 +3748,16 @@
     ed.sel0 = caretNow();
   }
   /** Puts text in at the cursor as a piece of its own (something pasted, a symbol). */
-  function insertPiece(text) {
+  function insertPiece(text) { pieceOf(() => document.execCommand('insertText', false, text)); }
+  /** Takes the selected words out, as a step of its own (what was typed just before stays). */
+  function deletePiece() { pieceOf(() => document.execCommand('delete')); }
+  function pieceOf(change) {
     const ed = editing;
     if (!ed) return;
     if (ed.changed) stepEdit();
     if (!ed.changed) ed.sel0 = caretNow();
     ed.piece = true;
-    try { document.execCommand('insertText', false, text); } finally { ed.piece = false; }
+    try { change(); } finally { ed.piece = false; }
     ed.kind = 'piece';
     ed.gap = false;
     ed.moved = false;
@@ -3613,9 +3861,12 @@
   function commitEdit() {
     if (!editing) return;
     const ed = editing;
+    // (formatting ends the typing and takes it up again: the Mini Toolbar only goes if it doesn't)
+    if (!mini.el.hidden) setTimeout(() => { if (!editing && !miniBusy()) hideMini(); }, 0);
     editing = null;
     ed.flow.removeEventListener('beforeinput', onEditBefore);
     ed.flow.removeEventListener('mousedown', onEditMouse);
+    ed.flow.removeEventListener('mouseup', onEditUp);
     ed.flow.removeEventListener('blur', onEditBlur);
     ed.flow.removeEventListener('keydown', onEditKey);
     ed.flow.removeEventListener('paste', onEditPaste);
@@ -3751,7 +4002,10 @@
     if (textSel && (ranged || paraFn || word)) {
       const ps = textSel.owner.paras;
       touched.push(textSel.owner);
-      const last = Math.min(textSel.b.p, ps.length - 1);
+      // (a whole paragraph selected, as three clicks do it, ends at the start of the next one:
+      // that one isn't meant - but an empty last line is, or Ctrl+A would leave it as it was)
+      const end = Math.min(textSel.b.p, ps.length - 1);
+      const last = end - (textSel.b.p > textSel.a.p && textSel.b.o === 0 && (end < ps.length - 1 || !!paraText(ps[end])) ? 1 : 0);
       for (let p = textSel.a.p; p <= last; p++) {
         if (paraFn) paraFn(ps[p], p, ps, p === textSel.a.p);
         if (runKeys.length) applyRuns(ps[p], whole || p !== textSel.a.p ? 0 : textSel.a.o, whole || p !== textSel.b.p ? 1e9 : textSel.b.o, apply);
@@ -3826,6 +4080,7 @@
       b.setAttribute('aria-pressed', String(b.dataset.tfx.startsWith('caps') ? st.caps === n : st.effect === n));
     }
     const track = st.tracking && st.tracking !== 1 ? st.tracking : 0;
+    if (document.activeElement !== $('trackpct')) $('trackpct').value = String(Math.round((track || 1) * 1000) / 10);
     for (const b of document.querySelectorAll('#textfxpop [data-track]')) b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.track - track) < 0.01));
     const box = $('tfshapes'), font = doc.fonts && doc.fonts[st.font], feat = (font && font.feat) || [], on = OpenPub.lettersOf(st.letters);
     box.textContent = '';
@@ -4723,7 +4978,7 @@
     if (!doc || (at != null && !Object.prototype.hasOwnProperty.call(NUMBER_PLACES, at))) return false;
     commitEdit();
     const page = masterPage();
-    if (page < 0) { showNotes(['No page uses a master page, so there is nowhere to put the page number. Choose one in Page > Master pages first.'], 7000); return false; }
+    if (page < 0) { showNotes(['No page uses a master page, so there is nowhere to put the page number. Choose one in Page Design > Master pages first.'], 7000); return false; }
     const peers = masterPeers(page), pg = doc.pages[page];
     pushUndo(null);
     masterBase = null;
@@ -5047,7 +5302,7 @@
   // Copies a look: the text's (font, size, bold, italic, underline, strikethrough, raised or
   // lowered, colour) and, from a selected object, its fill, outline and shadow. Then selecting
   // text (or clicking a word) gives it the text's look; clicking an object gives it all of it.
-  const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'script', 'color'];
+  const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'script', 'color', 'caps', 'effect', 'tracking', 'highlight', 'letters'];
   /** The look of the text at the cursor and (with one object selected, not typing) the object's:
    * { text, look }, or null when there's nothing to copy. */
   function captureLook() {
@@ -5107,15 +5362,19 @@
     syncToolbar();
     return true;
   }
-  function armPainter() {
+  /** `keep` (a double-click on the button, as in Office): it stays in the hand until Esc. */
+  function armPainter(keep) {
     if (!doc) return;
-    if (tool && tool.kind === 'paint') { cancelTool(); return; }
+    keep = keep === true;
+    if (tool && tool.kind === 'paint') { cancelTool(); if (!keep) return; }
     const got = captureLook();
     if (!got) { showNotes(['Click in some text or select an object first: the painter copies its look.'], 5000); return; }
-    const { text, look } = got;
     closeMenus();
     cancelTool();
-    tool = { kind: 'paint', text, look, down: false };
+    holdPainter(got, keep);
+  }
+  function holdPainter({ text, look }, keep) {
+    tool = { kind: 'paint', text, look, down: false, keep };
     document.body.classList.add('painting');
     $('painter').classList.add('on');
     $('painter').setAttribute('aria-pressed', 'true');
@@ -5133,6 +5392,7 @@
     applyLook(shape, t);
     rerender(page);
     select(page, shape);
+    if (t.keep) holdPainter(t, true);
   }
   /** The painter on text being typed: the selected text (or the word at the cursor) takes the look. */
   function paintSelection() {
@@ -5141,9 +5401,10 @@
     if (!s.rangeCount || !editing.flow.contains(s.anchorNode)) return false;
     if (s.isCollapsed) wordAtCaret(s);
     if (s.isCollapsed) return false;
-    const look = tool.text;
+    const t = tool;
     cancelTool();
-    format(Object.assign({}, look));
+    format(Object.assign({}, t.text));
+    if (t.keep) holdPainter(t, true);
     return true;
   }
   /** Selects the word around a collapsed selection (letters, digits, apostrophes and hyphens). */
@@ -5733,7 +5994,9 @@
   // language Windows isn't set up to check here are not underlined as misspelt English
   // (render.js spellChecked); Publisher's rule that only English is hyphenated follows the same
   // mark; and Word checks an exported document's words in their own language.
-  const TEXT_LANGS = [[0x809, 'English (UK)'], [0x452, 'Cymraeg (Welsh)'], [0x40c, 'Fran\u00e7ais (French)'], [0xc0a, 'Espa\u00f1ol (Spanish)'], [0x407, 'Deutsch (German)']];
+  const TEXT_LANGS = [[0x809, 'English (UK)'], [0x452, 'Cymraeg (Welsh)'], [0x40c, 'Fran\u00e7ais (French)'], [0xc0a, 'Espa\u00f1ol (Spanish)'], [0x407, 'Deutsch (German)'],
+    [0x415, 'Polski (Polish)'], [0x418, 'Rom\u00e2n\u0103 (Romanian)'], [0x422, '\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430 (Ukrainian)'], [0x816, 'Portugu\u00eas (Portuguese)'], [0x410, 'Italiano (Italian)'], [0x83c, 'Gaeilge (Irish)']];
+  for (const list of [$('textlang'), document.querySelector('#fp-options [data-opt=lang]')]) for (const [n, name] of TEXT_LANGS) list.appendChild(new Option(name, String(n)));
   function setTextLang(lcid) {
     lcid = Math.round(+lcid) || 0;
     if (lcid <= 0 || lcid > 65535) return;
@@ -5743,6 +6006,7 @@
   function syncTextLang(st, shown) {
     const box = $('langbox'), list = $('textlang');
     box.hidden = !shown || !st;
+    $('rv-lang').disabled = box.hidden || busy;
     if (box.hidden) return;
     // English (UK) for text that has no language stored; one that isn't in the list is added
     const cur = st.lang || 0x809;
@@ -5764,6 +6028,7 @@
   function setAlignTo(v) {
     alignTo = ['page', 'margins'].includes(v) ? v : 'auto';
     if ($('alnto')) $('alnto').value = alignTo;
+    for (const b of document.querySelectorAll('#alignpop [data-alnto]')) b.setAttribute('aria-checked', String(b.dataset.alnto === alignTo));
   }
   /** The box to line up with, when it isn't the objects themselves. */
   function alignBox() {
@@ -5862,10 +6127,10 @@
     const bg = doc.pages[current] && doc.pages[current].background;
     $('pgbg').value = isHex(bg) ? bg : '#ffffff';
   }
-  function setPageBackground(color, all) {
+  function setPageBackground(color, all, fill) {
     if (!doc) return;
     commitEdit();
-    const set = (pg) => { delete pg.background_fill; if (color) pg.background = color; else delete pg.background; };
+    const set = (pg) => { delete pg.background_fill; if (color) pg.background = color; else delete pg.background; if (fill) pg.background_fill = clone(fill); };
     if (all) {
       pushUndo();
       doc.pages.forEach((pg, i) => { set(pg); redraw(i); });
@@ -6058,7 +6323,7 @@
     return [...names].sort((a, b) => a.localeCompare(b));
   }
   function pickKind(input) {
-    return input.id === 'size' ? 'size' : 'font';
+    return /^(m-)?size$/.test(input.id) ? 'size' : 'font';
   }
   function openPick(input, filter) {
     pick.input = input;
@@ -6098,6 +6363,14 @@
     pickEl.style.top = r.bottom + 2 + 'px';
     pickEl.style.minWidth = Math.max(r.width, pickKind(input) === 'size' ? 64 : 230) + 'px';
     pickEl.hidden = false;
+    // (low down, by the Mini Toolbar: over its box when there is more room there)
+    pickEl.style.maxHeight = '';
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    if (pickEl.offsetHeight > below) {
+      const up = above > below;
+      pickEl.style.maxHeight = Math.max(90, up ? Math.min(420, above) : below) + 'px';
+      if (up) pickEl.style.top = Math.max(4, r.top - 2 - pickEl.offsetHeight) + 'px';
+    }
     input.setAttribute('aria-expanded', 'true');
     const cur = String(input.value).trim().toLowerCase();
     const i = pick.rows.findIndex((d) => d.dataset.v.toLowerCase() === cur);
@@ -6121,7 +6394,7 @@
     const v = String(value).trim();
     if (!v) return;
     pick.applied = v;
-    if (input.id === 'size') {
+    if (pickKind(input) === 'size') {
       const n = parseFloat(v.replace(',', '.'));
       if (n >= 1 && n <= 999) format({ size: Math.round(n * 2) / 2 });
       else syncToolbar();
@@ -6170,7 +6443,7 @@
         e.preventDefault();
         if (pickEl.hidden || pick.input !== input) openPick(input, '');
         else markPick(Math.max(0, Math.min(pick.rows.length - 1, pick.at + (e.key === 'ArrowDown' ? 1 : -1))));
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' || (e.key === 'Tab' && $('minibar').contains(input))) {
         e.preventDefault();
         const d = !pickEl.hidden && pick.input === input && pick.rows[pick.at];
         if (d && (pickKind(input) === 'font' || d.dataset.v === String(input.value).trim())) choosePick(d.dataset.v);
@@ -6192,7 +6465,7 @@
       const v = String(input.value).trim();
       if (!v || v === pick.start || v === pick.applied) return;
       const st = currentStyle();
-      const now = input.id === 'size' ? st && String(st.size) : input.id === 'wafont' ? sel && sel.shape && sel.shape.wordart && sel.shape.wordart.font : st && st.font;
+      const now = pickKind(input) === 'size' ? st && String(st.size) : input.id === 'wafont' ? sel && sel.shape && sel.shape.wordart && sel.shape.wordart.font : st && st.font;
       if (now != null && String(now).toLowerCase() === v.toLowerCase()) return;
       pickLeft = true;
       try { applyPick(input, v); } finally { pickLeft = false; }
@@ -6792,7 +7065,7 @@
       add(ctxItem('Send to back', 'Ctrl+Shift+[', () => reorder(false)));
       // (the Wrap text list opens under its button on the Shape Format tab, after this click)
       add(ctxItem('Wrap text…', '', () => { openRibbonMenu('shape', 'wrapbtn'); }));
-      if (one) add(ctxItem('Format painter', '', armPainter));
+      if (one) add(ctxItem('Format painter', '', () => armPainter()));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
       if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
       add(ctxItem('Link…', 'Ctrl+K', linkCommand));
@@ -6834,7 +7107,8 @@
     m.hidden = false;
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(x, window.innerWidth - r.width - 6) + 'px';
-    m.style.top = Math.min(y, window.innerHeight - r.height - 6) + 'px';
+    m.style.top = Math.max(6, Math.min(y, window.innerHeight - r.height - 6)) + 'px';
+    m.scrollTop = 0;
     const first = m.querySelector('button:not(:disabled)');
     if (first) first.focus({ preventScroll: true });
   }
@@ -6883,7 +7157,7 @@
     '#e57373', '#ffb74d', '#fff176', '#81c784', '#4db6ac', '#4fc3f7', '#64b5f6', '#7986cb', '#ba68c8', '#f06292',
     '#ffcdd2', '#ffe0b2', '#fff9c4', '#c8e6c9', '#b2dfdb', '#b3e5fc', '#bbdefb', '#c5cae9', '#e1bee7', '#f8bbd0',
   ];
-  const COLOUR_INPUTS = ['color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor'];
+  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor'];
   const recentColours = [];
   let swatchFor = null;
   /** The colours the publication uses most (up to 10). */
@@ -6950,9 +7224,10 @@
     more.addEventListener('click', (e) => {
       e.stopPropagation(); // a menu the box is in stays open while Windows' picker is up
       hideSwatches();
-      input.opNative = true;
-      try { input.showPicker(); } catch (_) { input.click(); }
+      mini.native = input.id === 'm-color'; // (Windows' picker goes when its box goes)
+      try { input.showPicker(); } catch (_) { input.opNative = true; input.click(); }
     });
+    more.addEventListener('mousedown', (e) => e.preventDefault()); // (the typing goes on, as with the colours above)
     p.appendChild(more);
     p.hidden = false;
     const r = input.closest('label') ? input.closest('label').getBoundingClientRect() : input.getBoundingClientRect();
@@ -7894,7 +8169,7 @@
     objSig = '';
     fillObjects();
     // (the page area changes size: a zoom that fits the window is worked out again)
-    if (doc && String(zoomMode).startsWith('fit')) relayout(true);
+    if (doc && String(zoomMode).startsWith('fit')) keepTyping(() => relayout(true)); else syncView();
     drawRulers();
   }
   /** Changes one object from the list (`fn`), as an undo step of its own. */
@@ -8326,11 +8601,13 @@
     const st = currentStyle();
     const active = document.activeElement;
     const setv = (id, v) => { const e = $(id); if (e && e !== active) e.value = v; };
-    const tog = (id, on) => $(id).classList.toggle('on', !!on);
+    const tog = (id, on) => { for (const e of [$(id), $('m-' + id)]) if (e) { e.classList.toggle('on', !!on); e.setAttribute('aria-pressed', String(!!on)); } };
     if (st) {
       setv('font', st.font);
       setv('size', st.size);
-      $('color').value = isHex(st.color) ? st.color : '#000000';
+      setv('m-font', st.font);
+      setv('m-size', st.size);
+      $('color').value = $('m-color').value = isHex(st.color) ? st.color : '#000000';
     }
     tog('bold', st && st.bold);
     tog('italic', st && st.italic);
@@ -8349,6 +8626,8 @@
     setv('spexact', st && st.para.spacing_exact ? fmtPt(st.para.spacing) : '');
     setv('spbefore', st ? fmtPt(st.para.before || 0) : '');
     setv('spafter', st ? fmtPt(st.para.after || 0) : '');
+    setv('spfirst', st ? fmtLen(st.para.bullet ? 0 : st.para.first || 0) : '');
+    $('spfirst').disabled = !!(st && st.para.bullet);
 
     // shape format
     const lv = sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : [];
@@ -8436,6 +8715,8 @@
     tog('vb', body && body.valign === 'bottom');
     tog('turntext', !!(body && body.rotate));
     setv('ncols', body ? Math.max(1, body.columns || 1) : '');
+    setv('colother', body ? Math.max(1, body.columns || 1) : '');
+    for (const b of document.querySelectorAll('#colpop [data-cols]')) b.setAttribute('aria-checked', String(!!body && +b.dataset.cols === Math.max(1, body.columns || 1)));
     setv('colgap', body ? fmtLen(body.column_gap || 0) : '');
 
     // table
@@ -8483,18 +8764,18 @@
     const has = !!doc && !busy;
     const s = !!sel && !busy;
     const n = sel ? sel.shapes.length : 0;
-    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'findbtn', 'spellbtn', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
+    en(['save', 'addtext', 'h-addtext', 'h-addpic', 'h-addtable', 'h-shapes', 'addpic', 'addtable', 'addrect', 'addellipse', 'addline', 'addframe', 'addpage', 'inspage', 'duppage', 'selall', 'mastermode', 'paste', 'pastemenu', 'findbtn', 'spellbtn', 'rv-spell', 'rv-check', 'rv-under', 'marks', 'vnormal', 'vmaster', 'vsingle', 'vtwo', 'vz100', 'vzpage', 'vzwidth', 'vzoom', 'sh-bounds', 'sh-guides', 'sh-rulers', 'sh-fields', 'sh-pages', 'sh-scratch', 'sh-objects', 'sh-marks', 'shapesbtn', 'partsbtn', 'calbtn', 'borderbtn', 'advbtn', 'pgsize', 'pgport', 'pgland', 'pgw', 'pgh', 'pgbg', 'pgbgnone', 'pgbgall', 'pgborder', 'colschbtn', 'fontschbtn'], has);
     en(['delpage'], has && doc.pages.length > 1);
     en(['pageup'], has && current > 0);
     en(['pagedown'], has && current < doc.pages.length - 1);
-    en(['front', 'back', 'fwd', 'bwd', 'dup', 'del', 'cut', 'copy'], s);
+    en(['front', 'back', 'fwd', 'bwd', 'fwd1', 'bwd1', 'fwdmenu', 'bwdmenu', 'dup', 'del', 'cut', 'copy', 'h-align', 'h-rot', 'vzsel'], s);
     en(['group'], s && n > 1);
     en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
     const text = s || !!textSel;
-    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
+    en(['font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline', 'strike', 'super', 'sub', 'color', 'casebtn', 'clearfmt', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
     const lv = sel ? leaves(sel.shapes).filter((x) => x.kind !== 'table') : [];
     en(['fill', 'nofill', 'texbtn', 'transp', 'graddir', 'fill2', 'pattern'], s && lv.some((x) => x.kind !== 'line'));
-    en(['linkbtn', 'wrapbtn'], s);
+    en(['linkbtn', 'wrapbtn', 'h-wrap'], s);
     // (not for a table: Publisher draws no shadow, soft edges or reflection on one)
     en(['shadowbtn', 'shadowcolor', 'fxbtn', 'p-fxbtn'], s && lv.length > 0);
     en(['addwa'], has);
@@ -8504,7 +8785,7 @@
     en(['bordersize'], s && sel.shapes.some((x) => x.border_art));
     en(['gx', 'gy', 'grot', 'rotl', 'rotr', 'rot0'], s);
     en(['gw', 'gh'], s && n === 1);
-    en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap'], s && lv.some((x) => x.text));
+    en(['ml', 'mt', 'mr', 'mb', 'vt', 'vm', 'vb', 'turntext', 'ncols', 'colgap', 'colbtn'], s && lv.some((x) => x.text));
     en(['fitbox', 'fittext'], s && !busy && fitTargets().length > 0);
     en(['fitbtn'], s && !busy && hyphenTargets().length > 0);
     {
@@ -8539,7 +8820,7 @@
 
   // ---- ribbon tabs -------------------------------------------------------------------------
 
-  const TABS = ['home', 'insert', 'page', 'mail', 'shape', 'textbox', 'table', 'picture'];
+  const TABS = ['home', 'insert', 'page', 'mail', 'review', 'view', 'shape', 'textbox', 'table', 'picture'];
   let activeTab = 'home';
   function showTab(name) {
     if ($('t-' + name).hidden) name = 'home';
@@ -10264,7 +10545,10 @@
     e.preventDefault();
     clearTimeout(pasteTimer);
     pasteTimer = 0;
-    const cd = e.clipboardData || window.clipboardData;
+    pasteOnPage(e.clipboardData || window.clipboardData);
+  });
+  /** Pastes on the page (not in text) what is on the clipboard: { getData, files }. */
+  function pasteOnPage(cd) {
     const text = cd.getData('text/plain');
     // a picture (a screenshot, a picture copied from a web page): when there's no text with it
     const pic = !text.trim() && doc && !(clip && clip.time > extClipTime) && [...(cd.files || [])].find((f) => /^image\//.test(f.type));
@@ -10275,23 +10559,78 @@
       if (pic) pastePicture(pic);
       else handlePaste(text || (look && look.plain) || '', look && look.styled ? look : null);
     });
-  });
+  }
   window.addEventListener('blur', () => { extClipTime = Date.now(); });
-  function pasteButton() {
-    const fallback = () => handlePaste('');
+  /** The clipboard as a paste event gives it, for the Paste button. (Test runs have one of their
+   * own: they must not see, or change, what the person at the computer has copied.) */
+  let testClip = null;
+  async function readClipboard() {
+    if (window.OPENPUB_OUT != null) return testClip || { getData: () => '', files: [] };
+    const got = {}, files = [];
+    for (const item of await navigator.clipboard.read()) {
+      for (const t of item.types) {
+        if (/^image\//.test(t)) files.push(await item.getType(t));
+        else if (t === 'text/plain' || t === 'text/html') got[t] = await (await item.getType(t)).text();
+      }
+    }
+    const flat = (t) => String(t || '').replace(/\r\n?/g, '\n');
+    if (textClip && flat(got['text/plain']) === flat(textClip.plain)) got[TEXT_CLIP] = textClip.own;
+    return { getData: (t) => got[t] || '', files };
+  }
+  /** The Paste button: as Ctrl+V does it. `plainOnly`: just the words, looking like those around. */
+  async function pasteButton(plainOnly) {
+    if (!doc || busy) return;
+    plainOnly = plainOnly === true;
+    if (!editing) resumeTyping();
+    const typing = editing;
+    const read = async () => {
+      try { return await readClipboard(); } catch (_) { return null; }
+    };
+    const cant = () => showNotes(['OpenPub could not read what was copied. Press Ctrl+V to paste it.'], 6000);
+    if (typing) {
+      const cd = await read();
+      if (!cd) { cant(); return; }
+      // (the typing may have ended while Windows was answering)
+      if (editing === typing) pasteTyped(cd, plainOnly);
+      return;
+    }
+    if (plainOnly) {
+      const cd = await read();
+      if (cd && !editing) pasteText(cd.getData('text/plain'), null); else if (!cd) cant();
+      return;
+    }
     // objects copied in an OpenPub window come first (the program can tell: askClip)
-    askClip('', () => {
+    askClip('', async () => {
       // shapes copied here since the clipboard last changed elsewhere: no need to read it
       if (clip && clip.time > extClipTime) { pasteClip(); return; }
-      try {
-        if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(handlePaste, fallback);
-        else fallback();
-      } catch (_) {
-        fallback();
-      }
+      const cd = await read();
+      if (editing || !doc) return;
+      if (cd && (cd.getData('text/plain').trim() || cd.getData('text/html') || cd.files.length)) pasteOnPage(cd);
+      else if (clip) pasteClip();
+      else if (!cd) cant();
     });
   }
+  /** Copy and Cut while typing: the selected words, as Ctrl+C and Ctrl+X do it (0.4.9: the buttons
+   * took the whole text box). */
+  function copyWords(cut) {
+    const c = caretNow();
+    if (!c || (c.a.p === c.b.p && c.a.o === c.b.o)) { showNotes([`Select the words to ${cut ? 'cut' : 'copy'} first.`], 4000); return; }
+    extClipTime = Date.now();
+    if (window.OPENPUB_OUT != null) {
+      // (a test must not change what the person at the computer has on the clipboard)
+      const dt = new DataTransfer();
+      editing.flow.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+      const had = Object.fromEntries([...dt.types].map((t) => [t, dt.getData(t)]));
+      testClip = { getData: (t) => had[t] || '', files: [] };
+    } else if (!document.execCommand('copy')) {
+      showNotes([`OpenPub could not copy the words. Press Ctrl+${cut ? 'X' : 'C'}.`], 6000);
+      return;
+    }
+    if (cut) deletePiece();
+  }
   function copyButton(cut) {
+    if (!editing) resumeTyping();
+    if (editing) { copyWords(cut); return; }
     if (!copySel(cut)) return;
     // (a test must not change what the person at the computer has on the clipboard)
     if (window.OPENPUB_OUT != null) return;
@@ -10515,6 +10854,7 @@
 
   function showFile(pane) {
     commitEdit();
+    hideMini();
     closeMenus();
     if (!fileOpen()) fileReturn = document.activeElement;
     for (const b of document.querySelectorAll('#filenav .needs-doc')) b.disabled = !doc;
@@ -10734,6 +11074,8 @@
       if (doc) { syncPageUi(); syncToolbar(); updateSelGeom(); drawRulers(); if (tabAskOpen()) answerTabs(false); }
     }
     if (editing) editing.flow.spellcheck = prefs.spelltype;
+    $('rv-under').checked = prefs.spelltype;
+    if (!prefs.minibar) hideMini();
     if (was.recovery !== prefs.recovery && autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = 0; scheduleAutosave(); }
     if (!prefs.remind) $('savebar').hidden = true;
     if (was.recent !== prefs.recent && !$('fp-open').hidden) fillRecent();
@@ -12622,7 +12964,7 @@
   onChange('dtauto', () => { dateUpdates = $('dtauto').checked; });
   on('mdate', () => insertDate(DATE_FORMATS[0], true));
   on('pnoff', () => { closeMenus(); setPageNumber(null); });
-  $('stylebtn').addEventListener('click', fillStyles, true);
+  for (const id of ['stylebtn', 'm-style']) $(id).addEventListener('click', fillStyles, true);
   on('styleupdate', () => { closeMenus(); updateStyle(); });
   on('styledel', () => { closeMenus(); deleteStyle($('styledel').dataset.style); });
   $('stylerename').addEventListener('click', (e) => { e.stopPropagation(); showStyleRename($('stylerenbox').hidden); });
@@ -12656,7 +12998,8 @@
   onChange('pgh', () => { const v = pageLen('pgh'); if (doc && v) setPageSize(doc.width, v); else syncPageUi(); });
   $('pgbg').addEventListener('change', (e) => setPageBackground(e.target.value));
   on('pgbgnone', () => setPageBackground(null));
-  on('pgbgall', () => setPageBackground(doc && doc.pages[current].background || null, true));
+  // (a gradient or a picture behind the page goes with it)
+  on('pgbgall', () => { const pg = doc && doc.pages[current]; if (pg) setPageBackground(pg.background || null, true, pg.background_fill && clone(pg.background_fill)); });
   on('pgborder', addPageBorder);
   buildShapeGallery();
   on('findnext', () => findNext());
@@ -12712,6 +13055,30 @@
   onChange('spexact', (v) => { const x = parseLen(v, 'pt'); if (x > 0) setSpacing(x, true); });
   onChange('spbefore', (v) => setParaSpace('before', parseLen(v, 'pt')));
   onChange('spafter', (v) => setParaSpace('after', parseLen(v, 'pt')));
+  // (a list's own first line stands out by its bullet: left as it is)
+  onChange('spfirst', (v) => {
+    const x = parseLen(v);
+    if (x == null || Math.abs(x) > 20 * CM) { syncToolbar(); return; }
+    format({ para: (p) => { if (p.bullet) return; p.first = x; if (x < 0) p.left = Math.max(p.left || 0, -x); } });
+  });
+  onChange('trackpct', (v) => {
+    const n = parseFloat(String(v).replace(',', '.'));
+    if (n >= 10 && n <= 600) format({ tracking: Math.abs(n - 100) < 0.05 ? 0 : n / 100 }); else fillTextFx();
+  });
+  on('clearfmt', clearLook);
+  on('pasteall', () => { closeMenus(); pasteButton(); });
+  on('pasteplain', () => { closeMenus(); pasteButton(true); });
+  /** Columns from the Home tab: the typing goes on where it was. */
+  const homeColumns = (n) => keepTyping(() => setColumns(n));
+  for (const b of document.querySelectorAll('#colpop [data-cols]')) b.addEventListener('click', () => { closeMenus(); homeColumns(+b.dataset.cols); });
+  onChange('colother', (v) => { const n = parseInt(v, 10); closeMenus(); if (n >= 1 && n <= 9) homeColumns(n); else syncToolbar(); });
+  on('fwd1', () => { closeMenus(); stepStack(true); });
+  on('bwd1', () => { closeMenus(); stepStack(false); });
+  for (const b of document.querySelectorAll('#alignpop [data-align]')) b.addEventListener('click', () => { closeMenus(); alignSel(b.dataset.align); });
+  for (const b of document.querySelectorAll('#alignpop [data-dist]')) b.addEventListener('click', () => { closeMenus(); distributeSel(b.dataset.dist); });
+  for (const b of document.querySelectorAll('#alignpop [data-alnto]')) b.addEventListener('click', () => { closeMenus(); setAlignTo(b.dataset.alnto); });
+  for (const b of document.querySelectorAll('#rotpop [data-rot]')) b.addEventListener('click', () => { closeMenus(); if (+b.dataset.rot) rotateBy(+b.dataset.rot); else setRotation(0); });
+  for (const b of document.querySelectorAll('#rotpop [data-flip]')) b.addEventListener('click', () => { closeMenus(); flipSel(b.dataset.flip); });
   on('front', () => reorder(true));
   on('fwd', () => stepStack(true));
   on('bwd', () => stepStack(false));
@@ -12859,20 +13226,58 @@
     clearTimeout(sliderTimer);
     sliderTimer = setTimeout(sliderZoom, 90);
   });
-  $('zoomslider').addEventListener('change', () => { clearTimeout(sliderTimer); sliderZoom(); $('zoomslider').blur(); });
+  $('zoomslider').addEventListener('change', () => { clearTimeout(sliderTimer); sliderZoom(); $('zoomslider').blur(); if (!resumeTyping()) view.focus({ preventScroll: true }); });
   $('zoompct').addEventListener('dblclick', () => setZoom(1));
   // Two pages side by side are only useful when the whole spread is on screen: "Fit width" turns
   // into "Whole page" while the two-page view is on (and back again after)
   let spreadZoomed = false;
-  $('spread').addEventListener('change', () => {
-    commitEdit();
+  $('spread').addEventListener('change', () => keepTyping(() => {
     if (spreadOn() && zoomMode === 'fit-width') { zoomMode = 'fit-page'; spreadZoomed = true; }
     else if (!spreadOn() && spreadZoomed && zoomMode === 'fit-page') zoomMode = 'fit-width';
     if (!spreadOn()) spreadZoomed = false;
     relayout(true);
-  });
+  }));
+  // View
+  on('vnormal', () => setMasterMode(false));
+  on('vmaster', () => setMasterMode(true));
+  on('vsingle', () => setSpread(false));
+  on('vtwo', () => setSpread(true));
+  on('vz100', () => setZoom(1));
+  on('vzpage', () => setZoom('fit-page'));
+  on('vzwidth', () => setZoom('fit-width'));
+  on('vzsel', zoomToSel);
+  $('vzoom').addEventListener('change', (e) => setZoom(e.target.value));
+  const onTick = (id, fn) => $(id).addEventListener('change', (e) => fn(e.target.checked));
+  onTick('sh-bounds', (v) => setShown('bounds', v));
+  onTick('sh-fields', (v) => setShown('fields', v));
+  onTick('sh-marks', (v) => setShown('marks', v));
+  onTick('sh-guides', setGuidesShown);
+  onTick('sh-rulers', setRulers);
+  onTick('sh-pages', setPageList);
+  onTick('sh-scratch', setScratch);
+  onTick('sh-objects', showObjects);
+  on('marks', () => setShown('marks', !VIEW_OWN.marks));
+  for (const what of ['bounds', 'fields']) { let v = null; try { v = localStorage.getItem('openpub.' + what); } catch (e) { /* off */ } if (v === '1') setShown(what, true); }
+  { let v = null; try { v = localStorage.getItem('openpub.pagelist'); } catch (e) { /* shown */ } if (v === '0') setPageList(false); }
+  // Review
+  on('rv-spell', showSpelling);
+  on('rv-check', () => { showFile('info'); showCheck(); });
+  onTick('rv-under', (v) => send({ cmd: 'option', key: 'spelltype', value: v }));
+  $('rv-lang').addEventListener('click', () => {
+    const st = currentStyle(), cur = (st && st.lang) || 0x809, box = $('langlist');
+    box.textContent = '';
+    for (const [n, name] of TEXT_LANGS) {
+      const b = mk('button', '', name);
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(n === cur || (n === 0xc0a && cur === 0x40a)));
+      b.title = 'The selected text is in this language';
+      b.addEventListener('click', () => { closeMenus(); setTextLang(n); });
+      box.appendChild(b);
+    }
+  }, true);
+  on('langnew', () => { closeMenus(); showFile('options'); });
 
-  $('color').addEventListener('change', (e) => { resumeTyping(); format({ color: e.target.value }); });
+  for (const id of ['color', 'm-color']) $(id).addEventListener('change', (e) => { resumeTyping(); format({ color: e.target.value }); });
   for (const b of document.querySelectorAll('#hilitepop [data-hl]')) b.addEventListener('click', () => { closeMenus(); setHighlight(b.dataset.hl || null); });
   on('addlink', linkCommand);
   for (const b of document.querySelectorAll('#textfxpop [data-tfx]')) b.addEventListener('click', () => { closeMenus(); textEffect(b.dataset.tfx); });
@@ -12911,7 +13316,10 @@
   $('bar').addEventListener('keydown', (e) => {
     const t = e.target;
     if (e.key !== 'Enter' || t.tagName !== 'INPUT' || !t.closest('.ribbon')) return;
-    if (t.id === 'tblrows' || t.id === 'tblcols') { e.preventDefault(); $('tblinsert').click(); return; }
+    // (the typing is taken up again at once: the key itself must not get there too - it made a new
+    // paragraph at the cursor)
+    if (t.type !== 'checkbox') e.preventDefault();
+    if (t.id === 'tblrows' || t.id === 'tblcols') { $('tblinsert').click(); return; }
     if (t.closest('.pop')) t.blur();
     else view.focus({ preventScroll: true });
     if (!t.classList.contains('picker')) resumeTyping();
@@ -12935,14 +13343,16 @@
 
   // drop-down menus
   for (const b of document.querySelectorAll('#wrappop [data-wrap]')) b.addEventListener('click', () => setWrap(b.dataset.wrap));
-  on('painter', armPainter);
+  on('painter', () => armPainter());
+  $('painter').addEventListener('dblclick', () => armPainter(true));
   on('checkpub', showCheck);
   on('printcheck', () => { showFile('info'); showCheck(); });
   // (the symbols list shows the recently used ones as of now)
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop']]) {
+  for (const [btn, menu] of [['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
+    ['pastemenu', 'pastepop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
       const m = $(menu), home = $(btn).parentNode;
@@ -12958,11 +13368,18 @@
    * on the right (a wide menu under a button near the edge) is moved left to fit, and a tall
    * one that scrolls ends at the bottom of the window (0.3.99: low down in a folded group). */
   function keepMenuInWindow(m) {
+    m.style.top = m.style.bottom = m.style.maxHeight = m.style.overflowY = '';
+    if ($('minibar').contains(m)) {
+      // (under its button, or over it where there is more room)
+      const b = m.parentNode.getBoundingClientRect(), below = window.innerHeight - b.bottom - 9, above = b.top - 9, h = m.offsetHeight, up = h > below && above > below;
+      if (up) { m.style.top = 'auto'; m.style.bottom = 'calc(100% + 3px)'; }
+      if (h > (up ? above : below)) { m.style.maxHeight = Math.max(100, up ? above : below) + 'px'; m.style.overflowY = 'auto'; }
+    }
     if (m.classList.contains('right')) return;
     m.style.left = '';
     const over = m.getBoundingClientRect().right - (window.innerWidth - 6);
     if (over > 0) m.style.left = -Math.min(over, Math.max(0, m.getBoundingClientRect().left - 6)) + 'px';
-    if (!m.classList.contains('parts') && !m.classList.contains('tall')) return;
+    if ($('minibar').contains(m) || (!m.classList.contains('parts') && !m.classList.contains('tall'))) return;
     m.style.maxHeight = '';
     const r = m.getBoundingClientRect(), room = window.innerHeight - 6 - r.top;
     if (r.height > room) m.style.maxHeight = Math.max(160, room) + 'px';
@@ -12994,14 +13411,114 @@
     g.querySelector(':scope > .gfold').focus();
   }, true);
 
+  // ---- Mini Toolbar (0.4.9) ------------------------------------------------------------------
+  // As in Publisher and Word: words selected with the mouse get a small toolbar beside them, with
+  // what is wanted most. It never takes the keyboard, and goes away as soon as anything else is
+  // done. (File > Options turns it off.)
+  const mini = { el: $('minibar'), timer: 0, from: false, scroll: 0, far: 0, native: false };
+  /** Something of the toolbar's own is open or being typed in. */
+  function miniBusy() {
+    const el = mini.el;
+    return el.contains(document.activeElement) || !!el.querySelector('.pop:not([hidden])') || (!pickEl.hidden && el.contains(pick.input)) || (!!swatchFor && el.contains(swatchFor));
+  }
+  function hideMini() {
+    clearTimeout(mini.timer);
+    mini.native = false;
+    if (mini.el.hidden) return;
+    if (swatchFor && mini.el.contains(swatchFor)) hideSwatches();
+    if (mini.el.querySelector('.pop:not([hidden])')) closeMenus();
+    if (pick.input && mini.el.contains(pick.input)) closePick();
+    mini.el.hidden = true;
+  }
+  /** Shows it for the selected words, with the pointer at x, y (`menu`: Windows' menu opens there,
+   * so it goes above the pointer). */
+  function offerMini(x, y, menu) {
+    const s = window.getSelection();
+    if (!prefs.minibar || !editing || busy || drag || tool || fileOpen() || !s.rangeCount || !editing.flow.contains(s.anchorNode)) return;
+    if (!menu && (s.isCollapsed || !plainOf(String(s)).trim())) return;
+    syncToolbar();
+    const el = mini.el, v = view.getBoundingClientRect();
+    el.hidden = false;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    let top = y - 12 - h;
+    if (!menu) {
+      const rects = [...s.getRangeAt(0).getClientRects()].filter((q) => q.width > 0.5 && q.bottom > v.top && q.top < v.bottom);
+      const a = rects.length ? Math.min(...rects.map((q) => q.top)) : y, b = rects.length ? Math.max(...rects.map((q) => q.bottom)) : y;
+      const line = rects.find((q) => y >= q.top - 2 && y <= q.bottom + 2);
+      // over the words; under them when there is no room; else over the line the pointer is on
+      if (a - h - 10 >= v.top && y - a < 170) top = a - h - 10;
+      else if (b + 14 + h <= v.bottom && b - y < 170) top = b + 14;
+      else top = (line ? line.top : y) - h - 10;
+    }
+    el.style.left = Math.round(Math.max(v.left + 4, Math.min(x - 24, v.right - w - 20))) + 'px';
+    el.style.top = Math.round(Math.max(v.top + 4, Math.min(top, v.bottom - h - 4))) + 'px';
+    mini.scroll = view.scrollTop;
+    mini.far = Math.max(150, awayFromMini(x, y) + 70);
+  }
+  function awayFromMini(x, y) {
+    const r = mini.el.getBoundingClientRect();
+    return Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+  }
+  document.addEventListener('pointerdown', (e) => {
+    clearTimeout(mini.timer);
+    mini.from = mini.native = false;
+    const t = e.target;
+    if (!t.closest || t.closest('#minibar') || (miniBusy() && t.closest('.pickpop, #swatchpop, #listpop'))) return;
+    hideMini();
+    mini.from = e.button === 0 && e.pointerType !== 'touch' && !!t.closest('.sheet');
+  }, true);
+  document.addEventListener('pointerup', (e) => {
+    if (!mini.from) return;
+    mini.from = false;
+    const x = e.clientX, y = e.clientY;
+    // (a moment later: the second and third click of a double or triple click come first)
+    mini.timer = setTimeout(() => offerMini(x, y), 230);
+  });
+  document.addEventListener('contextmenu', (e) => {
+    if (e.button === 2 && editing && editing.flow.contains(e.target)) offerMini(e.clientX, e.clientY, true);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (mini.el.hidden || e.buttons || mini.native || miniBusy()) return;
+    if (awayFromMini(e.clientX, e.clientY) > mini.far) hideMini();
+  }, { passive: true });
+  window.addEventListener('keydown', (e) => {
+    if (['Shift', 'Control', 'Alt', 'AltGraph'].includes(e.key)) return;
+    clearTimeout(mini.timer);
+    // (typing goes on in the words, unless a box of its own has the keyboard; Esc closes its menu first)
+    if (!mini.el.hidden && !mini.el.contains(document.activeElement) && !(e.key === 'Escape' && miniBusy())) hideMini();
+  }, true);
+  // (the wheel over a list of its own turns that list)
+  window.addEventListener('wheel', (e) => { if (!(e.target.closest && e.target.closest('#minibar, .pickpop'))) hideMini(); }, { passive: true, capture: true });
+  view.addEventListener('scroll', () => { if (!mini.el.hidden && Math.abs(view.scrollTop - mini.scroll) > 3) hideMini(); });
+  window.addEventListener('resize', hideMini);
+  // (its buttons, and the space between them, must not take the keyboard from the words)
+  mini.el.addEventListener('mousedown', (e) => { if (!e.target.closest('input:not([type=color])')) e.preventDefault(); });
+  on('m-grow', () => stepSize(1));
+  on('m-shrink', () => stepSize(-1));
+  on('m-bold', () => format({ bold: 'toggle' }));
+  on('m-italic', () => format({ italic: 'toggle' }));
+  on('m-underline', () => format({ underline: 'toggle' }));
+  on('m-bul', () => toggleBullets());
+  on('m-num', () => toggleNumbering());
+  // (it stays where it is: a double click has to find the button a second time)
+  on('m-painter', () => armPainter());
+  $('m-painter').addEventListener('dblclick', () => armPainter(true));
+
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     if (!doc || busy || (zoomMode !== 'fit-width' && zoomMode !== 'fit-page')) return;
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { commitEdit(); relayout(true); }, 120);
+    resizeTimer = setTimeout(() => keepTyping(() => relayout(true)), 120);
   });
 
   for (const [id, answer] of [['asksave', 'save'], ['askdont', 'dont'], ['askcancel', 'cancel']]) on(id, () => answerUnsaved(answer));
+  // (Ctrl+Shift+8 as in Word, Ctrl+Shift+Y as in Publisher; before the text being typed has them)
+  window.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || !doc || fileOpen() || (e.code !== 'Digit8' && e.key.toLowerCase() !== 'y') || document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    setShown('marks', !VIEW_OWN.marks);
+  }, true);
   window.addEventListener('keydown', (e) => {
     if (drag && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelDrag(); }
   }, true);
@@ -13034,6 +13551,7 @@
     }
     if (ctrl && key === 's') { e.preventDefault(); save(e.shiftKey); return; }
     if (ctrl && key === 'p') { e.preventDefault(); printAll(); return; }
+    if (e.key === 'F9' && doc && !busy) { e.preventDefault(); flipZoom(); return; }
     if (ctrl && (e.key === '+' || e.key === '=')) { e.preventDefault(); stepZoom(1); return; }
     if (ctrl && e.key === '-') { e.preventDefault(); stepZoom(-1); return; }
     if (ctrl && e.key === '0') { e.preventDefault(); setZoom('fit-width'); return; }
@@ -13233,7 +13751,7 @@
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
       swapPictures, undescribed, setTexture, setTableLook, altOpen: altCommand, askFill, exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
-      forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton,
+      forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton, prefsNow: () => prefs, offerMini, hideMini, miniBusy, syncView, setShown, shown: VIEW_OWN, setSpread, setPageList, setScratch, zoomToSel, flipZoom, drawMarks, setTestClip: (o) => { testClip = o && { getData: (t) => o[t] || '', files: o.files || [] }; }, testClip: () => testClip, zoomAnchor, setZoom, setPageBackground,
       insertDate, fillDates, setNumberStyle,
       posterPlan, posterSizes, posterInfo, preparePoster, doPoster,
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
@@ -13241,7 +13759,7 @@
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
-      setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBackground, addPageBorder,
+      setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, addPageBorder,
       findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
       quiet: (v) => { quiet = !!v; }, toLocal, gridHit, rowEdges,

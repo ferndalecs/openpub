@@ -2661,6 +2661,12 @@ fn rpr_spaced(r: &Run, hide: bool, add: i64) -> String {
         0x40c => "fr-FR",
         0xc0a | 0x40a => "es-ES",
         0x407 => "de-DE",
+        0x415 => "pl-PL",
+        0x418 => "ro-RO",
+        0x422 => "uk-UA",
+        0x816 => "pt-PT",
+        0x410 => "it-IT",
+        0x83c => "ga-IE",
         _ => "",
     };
     if !lang.is_empty() {
@@ -3634,6 +3640,15 @@ mod tests {
 
     /// 0.4.3: letter shapes are Word's own settings, last in the run's look; words under the same
     /// small text are one phonetic guide of Word's.
+    #[test]
+    fn every_language_of_the_list_is_told_to_word() {
+        // (web/app.js TEXT_LANGS)
+        for (n, tag) in [(0x452, "cy-GB"), (0x409, "en-US"), (0x40a, "es-ES"), (0x415, "pl-PL"), (0x418, "ro-RO"), (0x422, "uk-UA"), (0x816, "pt-PT"), (0x410, "it-IT"), (0x83c, "ga-IE")] {
+            let r = Run { text: "a".into(), font: "Calibri".into(), size: 11.0, lang: n, ..Default::default() };
+            assert!(rpr_raised(&r, false, 4).contains(&format!("<w:lang w:val=\"{tag}\"/>")), "{tag}");
+        }
+    }
+
     #[test]
     fn letters_and_small_text() {
         let r = |text: &str, bold: bool| Run { text: text.into(), font: "Calibri".into(), size: 20.0, bold, ..Default::default() };

@@ -1744,6 +1744,8 @@ fn make_webview(
         .with_navigation_handler(move |url| own_page(&url) && !nav_ready.load(Ordering::SeqCst))
         // browser keys (F5 reload, Ctrl+F browser find, Ctrl+P browser print...) are the program's own
         .with_browser_accelerator_keys(false)
+        // (the Paste button reads the clipboard; Ctrl+V needs no leave for it)
+        .with_clipboard(true)
         .with_focused(!quiet)
         .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
         .with_download_started_handler(|_url, _path| false)

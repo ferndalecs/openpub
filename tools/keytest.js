@@ -25,7 +25,7 @@ const has = (list, all) => all.every((x) => list.includes(x));
     await wait(1200);
     // ---- the letters themselves: on every tab, each its own, none the start of another
     const bad = [], sizes = {};
-    for (const p of ['home', 'insert', 'page', 'shape', 'textbox', 'table', 'picture']) {
+    for (const p of ['home', 'insert', 'page', 'mail', 'review', 'view', 'shape', 'textbox', 'table', 'picture']) {
       const els = K.controls($('p-' + p)), c = [...K.letters(els, K.FIXED).values()];
       sizes[p] = c.length;
       if (c.length !== els.length) bad.push(p + ': ' + (els.length - c.length) + ' without letters');

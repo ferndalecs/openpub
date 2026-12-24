@@ -36,7 +36,7 @@ const menu = async (btn, pop) => {
 };
 suite([
   ['every control', async () => {
-    for (const t of ['home', 'insert', 'page', 'mail']) await sweep(t, 'nothing selected');
+    for (const t of ['home', 'insert', 'page', 'mail', 'review', 'view']) await sweep(t, 'nothing selected');
     T.addText(); await wait(100); await type('Some words'); T.commitEdit(); const tb = shapes()[0]; T.select(page(), tb);
     for (const t of ['home', 'shape', 'textbox']) await sweep(t, 'a text box');
     T.addTable(2, 2); await wait(120); await sweep('table', 'a table'); T.commitEdit();
@@ -47,7 +47,7 @@ suite([
   }],
   ['menus', async () => {
     T.select(page(), shapes()[0]);
-    for (const [b, p] of [['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['stylebtn', 'stylepop'], ['h-addtable', 'tblpop'], ['h-shapes', 'shapepop'], ['shapesbtn', 'shapepop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['addsym', 'sympop'], ['dtbtn', 'dtpop'], ['pnbtn', 'pnpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['mastersbtn', 'masterpop'], ['linkbtn', 'linkpop'], ['wrapbtn', 'wrappop'], ['fitbtn', 'fitpop']]) {
+    for (const [b, p] of [['pastemenu', 'pastepop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['dropbtn', 'droppop'], ['stylebtn', 'stylepop'], ['h-addtable', 'tblpop'], ['h-shapes', 'shapepop'], ['shapesbtn', 'shapepop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['addsym', 'sympop'], ['dtbtn', 'dtpop'], ['pnbtn', 'pnpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['marginbtn', 'marginpop'], ['guidebtn', 'guidepop'], ['mastersbtn', 'masterpop'], ['linkbtn', 'linkpop'], ['wrapbtn', 'wrappop'], ['fitbtn', 'fitpop']]) {
       if (!$(p)) { check(`menu ${p}`, false, 'no such menu'); continue; }
       await menu(b, p);
       if (!S().sel) T.select(page(), shapes()[0]);

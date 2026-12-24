@@ -168,7 +168,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     style, and carries on from the page before or starts at a number. They become Word's own
     sections in the Word exports.
   * **Master pages** (0.3.79): every page says which master page it uses, or none, as in
-    Publisher. Page > *Master pages* chooses one for the page, makes a new one, uses one for
+    Publisher. Page Design > *Master pages* chooses one for the page, makes a new one, uses one for
     every page, or gives page 1 a master page of its own (*Different first page*: another
     header and footer, or none). The masters of a Publisher file and its *Ignore master page*
     are read (`tools/makeprobe15.vbs`). Not yet: separate left and right masters.
@@ -205,8 +205,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     hides them and the margins (and switches snapping to guides off). They are kept in the
     publication and never printed or exported.
   * **Page guides, margins and columns** (0.3.79): a guide belongs to the page it is put on; one
-    put on the master page is on every page that uses it, as in Publisher. Page > *Margins* has
-    Wide, Moderate, Narrow, None or any size, and column and row guides; Page > *Guides* adds
+    put on the master page is on every page that uses it, as in Publisher. Page Design > *Margins* has
+    Wide, Moderate, Narrow, None or any size, and column and row guides; Page Design > *Guides* adds
     and clears guides without the rulers. All are read from Publisher files.
   * **Drop caps, continued notices and turned text** (0.3.79): Home > *Drop cap* makes the first
     letter (or letters) of a paragraph two to four lines tall, or standing up from the line;
@@ -295,6 +295,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     `web/options.js` has the usual values, the units and the correction rules. A correction is a step of
     its own for Undo; text in a monospaced font, web addresses and file names are never corrected.
     Suites `optiontest` and `correcttest`; a test run has settings of its own, with corrections off.
+  * **Mini Toolbar** (0.4.9): words selected with the mouse get a small toolbar beside them with the font,
+    size, bold, italic, underline, colour, highlighting, bullets, numbering, styles and the format
+    painter. It never takes the keyboard, and goes as soon as anything else is done
+    (`offerMini` in `web/app.js`; off in File > Options). Suite `minitest`.
+  * **Review and View tabs, and a fuller Home tab** (0.4.9), as in Publisher. *Review*: spelling, the
+    language of the text (11 of them) and Check the publication. *View*: master page, two-page spread,
+    boundaries, guides, rulers, fields, page list, scratch area, paragraph marks and the zooms (F9 for
+    the real size and back). *Home*: paste text only, clear formatting, columns, first-line indent,
+    exact letter spacing, and menus for order, alignment and turning. Cut, Copy and Paste on the
+    ribbon work on the words while typing. Suites `hometest` and `viewtest`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double
@@ -347,8 +357,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     *Page parts* in every publication. They are kept in `%APPDATA%\OpenPub\Page parts`. Staff who may write to the
     school's template folder can share one with everybody: it goes in `Page parts` in that folder.
     The pencil beside a part in the menu renames it (0.3.95), the × deletes it.
-  * **Colour and font schemes** (0.3.83), as in Publisher: Page > *Colours* gives the whole publication
-    one of 16 sets of colours, or four of your own (a school's colours), and Page > *Fonts* a pair of fonts,
+  * **Colour and font schemes** (0.3.83), as in Publisher: Page Design > *Colours* gives the whole publication
+    one of 16 sets of colours, or four of your own (a school's colours), and Page Design > *Fonts* a pair of fonts,
     one for headings and one for the rest. What follows a Publisher file's own scheme is read from
     the file and changes as it does in Publisher; other colours can change too, each staying as light
     or dark as it was. The colour boxes, page parts and new text use the publication's scheme.
@@ -786,7 +796,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
   before that); a link needs words selected.
 * Editing: text in linked text boxes and on the master page is still undone a whole visit at
   a time (it shows on several pages, which change together). The margins that Align and Space
-  evenly use are the page's own (Page > *Margins*, 0.3.79). When a shape that text flows around is
+  evenly use are the page's own (Page Design > *Margins*, 0.3.79). When a shape that text flows around is
   moved in a document saved by Publisher, the text follows Publisher's saved list of what it
   flows around (shapes added in OpenPub always count). Editing a text box removes any optional
   hyphens the author put in it (OpenPub hyphenates by itself). Copying a linked text box gives a

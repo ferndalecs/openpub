@@ -38,7 +38,7 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
     const ribbonBottom = {};
     // (controls of an open group that are lower than the ribbon: over the ruler and the page)
     const hanging = (name) => { const p = $('p-' + name), b = p.getBoundingClientRect().bottom; return [...p.querySelectorAll('.grp:not(.folded) button, .grp:not(.folded) select, .grp:not(.folded) input, .grp:not(.folded) label')].filter((el) => el.offsetParent && !el.closest('.pop, .menu > div') && el.getBoundingClientRect().bottom > b + 1).map((el) => el.id || el.textContent.trim().slice(0, 20)); };
-    for (const name of ['home', 'insert', 'page', 'textbox', 'shape', 'table', 'picture']) {
+    for (const name of ['home', 'insert', 'page', 'mail', 'review', 'view', 'textbox', 'shape', 'table', 'picture']) {
       const k = kinds[name] || (name === 'shape' && kinds.textbox);
       if (k) {
         const f = find(k);
@@ -154,7 +154,7 @@ const click = (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, ca
       T.setAlignTo('auto');
       click(document.body);
       await wait(100);
-    } else check('Align and flip is folded at this size', false, al && al.className);
+    } else check('Align and flip is there, folded or with all of its buttons in view', !!al && al.classList.contains('compact') && $('alnto').getBoundingClientRect().right <= innerWidth, al && al.className);
     // a colour swatch in a folded group opens the colour choices
     const fx = groups('shape').find((g) => label(g) === 'Gradient and shadow');
     if (fx && fx.classList.contains('folded')) {

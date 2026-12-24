@@ -26,7 +26,7 @@ suite([
     await showOptions();
     const ctl = [...document.querySelectorAll('#fp-options [data-opt]')];
     check('every setting is there, once', ctl.length === Object.keys(OpenPubOptions.USUAL).length - 1 && new Set(ctl.map((c) => c.dataset.opt)).size === ctl.length, ctl.map((c) => c.dataset.opt));
-    const usual = OpenPubOptions.USUAL, off = ['quotes', 'dashes', 'sentences', 'twocaps', 'typos'];
+    const usual = OpenPubOptions.USUAL, off = ['quotes', 'dashes', 'sentences', 'twocaps', 'typos', 'minibar'];
     check('and shows what it is set to', ctl.every((c) => (c.type === 'checkbox' ? c.checked === (off.includes(c.dataset.opt) ? false : usual[c.dataset.opt]) : c.value === String(usual[c.dataset.opt]))), ctl.map((c) => c.value));
     check('each has words of its own to click', ctl.every((c) => c.closest('label') && c.closest('label').textContent.trim().length > 8));
     const wide = $('fp-options').getBoundingClientRect();

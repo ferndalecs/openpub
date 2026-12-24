@@ -69,7 +69,7 @@
   const flag = (el, name) => { const c = kid(el, name); if (!c) return undefined; const v = at(c, 'val'); return !(v === '0' || v === 'false' || v === 'off'); };
   const HEX = /^[0-9a-f]{6}$/i;
   const HILITE = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' };
-  const LANGS = { 'en-gb': 2057, 'en-us': 1033, 'cy-gb': 1106, 'fr-fr': 1036, 'de-de': 1031, 'es-es': 3082, 'it-it': 1040, 'pl-pl': 1045, 'ga-ie': 2108, 'pt-pt': 2070 };
+  const LANGS = { 'en-gb': 2057, 'en-us': 1033, 'cy-gb': 1106, 'fr-fr': 1036, 'de-de': 1031, 'es-es': 3082, 'it-it': 1040, 'pl-pl': 1045, 'ga-ie': 2108, 'pt-pt': 2070, 'ro-ro': 1048, 'uk-ua': 1058 };
   const UNDER = ['words', 'double', 'thick', 'dotted', 'dottedHeavy', 'dash', 'dashedHeavy', 'dashLong', 'dashLongHeavy', 'dotDash', 'dashDotHeavy', 'dotDotDash', 'dashDotDotHeavy', 'wave', 'wavyHeavy', 'wavyDouble'];
   const JC = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' };
 

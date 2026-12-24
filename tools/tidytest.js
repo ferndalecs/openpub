@@ -15,7 +15,7 @@ const wordsAt = (b) => {
 suite([
   ['the ribbon', async () => {
     T.addBasic(1); await wait(150); T.commitEdit(); await wait(100);
-    for (const t of ['home', 'insert', 'page', 'mail', 'shape']) {
+    for (const t of ['home', 'insert', 'page', 'mail', 'review', 'view', 'shape']) {
       if ($('t-' + t).hidden) { check(`the ${t} tab is there`, false); continue; }
       await open(t);
       const gs = grps(t);
@@ -38,11 +38,11 @@ suite([
   }],
   ['ticked menus', async () => {
     T.addText(); await wait(150); await type('Words'); T.commitEdit(); await wait(120);
-    for (const [t, btn, pop] of [['insert', 'pnbtn', 'pnpop'], ['page', 'guidebtn', 'guidepop'], ['page', 'mastersbtn', 'masterpop'], ['textbox', 'fitbtn', 'fitpop']]) {
+    for (const [t, btn, pop] of [['insert', 'pnbtn', 'pnpop'], ['page', 'guidebtn', 'guidepop'], ['page', 'mastersbtn', 'masterpop'], ['textbox', 'fitbtn', 'fitpop'], ['review', 'rv-lang', 'langpop'], ['home', 'colbtn', 'colpop'], ['home', 'h-align', 'alignpop']]) {
       await open(t); await tap(btn); await wait(130);
       const rows = [...$(pop).querySelectorAll('button')].filter((b) => seen(b) && !b.closest('.pnstyles'));
       const at = rows.map(wordsAt), wide = rows.map((b) => Math.round(b.getBoundingClientRect().width));
-      check(`${pop}: its ${rows.length} rows start in line`, rows.length > 3 && new Set(at).size === 1, at);
+      check(`${pop}: its ${rows.length} rows start in line`, rows.length > 2 && new Set(at).size === 1, at);
       check(`${pop}: and are all as wide as the menu`, Math.max(...wide) - Math.min(...wide) < 14, wide);
       await press('Escape'); await wait(60);
     }

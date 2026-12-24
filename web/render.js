@@ -482,7 +482,7 @@
   // Editing support: formatting is kept on the elements so edited text can be read back.
   const HEX6 = /^#[0-9a-f]{6}$/i;
   // Windows' language numbers (a run's `lang`) as the web's language tags
-  const LANG_TAGS = { 0x452: 'cy-GB', 0x809: 'en-GB', 0x409: 'en-US', 0x40c: 'fr-FR', 0xc0a: 'es-ES', 0x40a: 'es-ES', 0x407: 'de-DE', 0x410: 'it-IT', 0x413: 'nl-NL', 0x816: 'pt-PT', 0x416: 'pt-BR', 0x415: 'pl-PL', 0x83c: 'ga-IE', 0x491: 'gd-GB' };
+  const LANG_TAGS = { 0x452: 'cy-GB', 0x809: 'en-GB', 0x409: 'en-US', 0x40c: 'fr-FR', 0xc0a: 'es-ES', 0x40a: 'es-ES', 0x407: 'de-DE', 0x410: 'it-IT', 0x413: 'nl-NL', 0x816: 'pt-PT', 0x416: 'pt-BR', 0x415: 'pl-PL', 0x418: 'ro-RO', 0x422: 'uk-UA', 0x83c: 'ga-IE', 0x491: 'gd-GB' };
   const LANG_PRIMARY = { 0x09: 'en', 0x52: 'cy', 0x0c: 'fr', 0x0a: 'es', 0x07: 'de', 0x10: 'it', 0x13: 'nl', 0x16: 'pt', 0x15: 'pl', 0x3c: 'ga', 0x91: 'gd', 0x19: 'ru', 0x1f: 'tr', 0x01: 'ar', 0x20: 'ur', 0x45: 'bn', 0x46: 'pa', 0x04: 'zh', 0x11: 'ja', 0x12: 'ko', 0x1d: 'sv', 0x06: 'da', 0x14: 'nb', 0x0b: 'fi', 0x08: 'el', 0x0d: 'he', 0x39: 'hi', 0x18: 'ro', 0x0e: 'hu', 0x05: 'cs', 0x1b: 'sk', 0x22: 'uk', 0x02: 'bg', 0x41: 'sw', 0x36: 'af', 0x77: 'so' };
   /** The language tag for a run's language number ('' when it has none, or one not known). */
   function langTag(lcid) {
@@ -568,6 +568,7 @@
     s.textAlign = p.align;
     // (the last line of a paragraph isn't stretched - unless it goes on in the next box)
     if (p.align === 'justify') s.textAlignLast = p[ON] ? 'justify' : 'left';
+    if (p[ON]) d.classList.add('op-goeson');
     // A negative indent doesn't take text outside the frame's margins: Publisher starts such a
     // line where the others start (Year 7 booklet p10: a line indented -18pt, its first
     // underscores were cut off by the frame's edge). The first line likewise starts no further

@@ -225,7 +225,7 @@ const caretAtEnd = () => {
     check('Shape Format has Space evenly buttons and a "Line up with" list', (!!$('disth').offsetParent || !!$('disth').closest('.grp.folded')) && !!$('distv') && pick.options.length === 3); // (on a small screen the group is one button that opens)
     // (0.3.58: the list was under the two rows of buttons, lower than the ribbon, over the ruler)
     const hanging = (name) => { const p = $('p-' + name), b = p.getBoundingClientRect().bottom; return [...p.querySelectorAll('.grp:not(.folded) button, .grp:not(.folded) select, .grp:not(.folded) input, .grp:not(.folded) label')].filter((el) => el.offsetParent && !el.closest('.pop, .menu > div') && el.getBoundingClientRect().bottom > b + 1).map((el) => el.id || el.textContent.trim().slice(0, 20)); };
-    for (const name of ['home', 'insert', 'page', 'textbox', 'shape']) {
+    for (const name of ['home', 'insert', 'page', 'mail', 'review', 'view', 'textbox', 'shape']) {
       T.showTab(name);
       await wait(250);
       check(`${name}: no control hangs below the ribbon`, hanging(name).length === 0, hanging(name));
@@ -315,7 +315,7 @@ const caretAtEnd = () => {
     T.select(page, bySeq(lseq));
     T.syncToolbar();
     const ll = $('textlang');
-    check('with a text box selected the Language list shows, on English (UK)', !$('langbox').hidden && ll.value === '2057' && ll.options.length === 5, [$('langbox').hidden, ll.value]);
+    check('with a text box selected the Language list shows, on English (UK)', !$('langbox').hidden && ll.value === '2057' && ll.options.length === 11, [$('langbox').hidden, ll.value]);
     const softHyphens = () => (T.shapeEl(page, bySeq(lseq)).querySelector('.op-flow').textContent.match(/\u00ad/g) || []).length;
     const english = softHyphens();
     check('English words in a narrow box may be broken with a hyphen', english > 0, english);
@@ -335,14 +335,14 @@ const caretAtEnd = () => {
     await wait(200);
     check('one Undo takes the language back', bySeq(lseq).text.paras[0].runs.every((r) => !r.lang));
     T.select(page, bySeq(lseq));
-    T.format({ lang: 0x410 });
+    T.format({ lang: 0x413 });
     await wait(200);
     T.syncToolbar();
-    check('a language that isn\'t in the list is shown as "Another language"', ll.value === String(0x410) && /Another language \(it-IT\)/.test(ll.options[ll.selectedIndex].textContent) && ll.options.length === 6, ll.options[ll.selectedIndex].textContent);
+    check('a language that isn\'t in the list is shown as "Another language"', ll.value === String(0x413) && /Another language \(nl-NL\)/.test(ll.options[ll.selectedIndex].textContent) && ll.options.length === 12, ll.options[ll.selectedIndex].textContent);
     T.setTextLang(0x809);
     await wait(200);
     T.syncToolbar();
-    check('...and goes from the list once the text is English again', ll.value === '2057' && ll.options.length === 5 && bySeq(lseq).text.paras[0].runs.every((r) => r.lang === 0x809));
+    check('...and goes from the list once the text is English again', ll.value === '2057' && ll.options.length === 11 && bySeq(lseq).text.paras[0].runs.every((r) => r.lang === 0x809));
     T.select(page, bySeq(A));
     T.syncToolbar();
     check('a shape with no words has no Language list', $('langbox').hidden);

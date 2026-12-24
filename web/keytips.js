@@ -11,12 +11,14 @@
   const $ = (id) => document.getElementById(id);
   const app = () => window.OpenPubApp && window.OpenPubApp.keys;
   // the same letters as Word and Publisher, where they have the same thing
-  const TOP = { filebtn: 'F', 't-home': 'H', 't-insert': 'N', 't-page': 'P', 't-mail': 'M', 't-shape': 'JD', 't-textbox': 'JT', 't-table': 'JL', 't-picture': 'JP', save: '1', undo: '2', redo: '3', helpbtn: 'Y' };
+  const TOP = { filebtn: 'F', 't-home': 'H', 't-insert': 'N', 't-page': 'P', 't-mail': 'M', 't-review': 'R', 't-view': 'W', 't-shape': 'JD', 't-textbox': 'JT', 't-table': 'JL', 't-picture': 'JP', save: '1', undo: '2', redo: '3', helpbtn: 'Y' };
   const FIXED = {
     paste: 'V', cut: 'X', copy: 'C', bold: '1', italic: '2', underline: '3', strike: '4', sub: '5', super: '6',
     painter: 'FP', font: 'FF', size: 'FS', grow: 'FG', shrink: 'FK', color: 'FC', hilite: 'I', casebtn: '7', textfx: 'FT',
     al: 'AL', ac: 'AC', ar: 'AR', aj: 'AJ', bul: 'U', num: 'N', indl: 'AO', indr: 'AI', spbtn: 'K', dropbtn: 'RC', stylebtn: 'L', findbtn: 'FD', spellbtn: 'S',
-    objbtn: 'AP', group: 'GG', ungroup: 'GU', front: 'BF', back: 'BB', fwd: 'BR', bwd: 'BW',
+    objbtn: 'AP', group: 'GG', ungroup: 'GU', fwd: 'BR', bwd: 'BW', fwdmenu: 'BF', bwdmenu: 'BB',
+    pastemenu: 'PM', clearfmt: 'E', colbtn: 'J', marks: '8', 'h-wrap': 'TW', 'h-align': 'AA', 'h-rot': 'AY',
+    'rv-spell': 'S', 'rv-lang': 'L', 'rv-check': 'C', 'rv-under': 'U', vnormal: 'N', vmaster: 'M', vsingle: 'S', vtwo: 'T', vz100: 'Q', vzpage: 'P', vzwidth: 'I', vzsel: 'E', vzoom: 'K',
   };
   let armed = false;   // Alt is down and nothing else has been pressed
   let layer = null;    // what the letters are on now: { items: [{ el, code, at }], back, name }
@@ -115,7 +117,7 @@
     for (const f of panel.querySelectorAll('.grp.folded > .gfold')) items.push({ el: f, code: 'Z' + ++n });
     for (const [el, code] of c) if (!el.disabled && el.closest('.grp.folded:not(.open)')) items.push({ el, code, at: null, inside: el.closest('.grp') });
     put('tab', items, startTop);
-    app().announce(`${id === 'textbox' ? 'Text box' : id === 'shape' ? 'Shape Format' : id[0].toUpperCase() + id.slice(1)} tab: press the letters of a command.`);
+    app().announce(`${id === 'textbox' ? 'Text box' : id === 'shape' ? 'Shape Format' : id === 'page' ? 'Page Design' : id[0].toUpperCase() + id.slice(1)} tab: press the letters of a command.`);
   }
   const later = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
   /** After a button that opens a menu: letters on what is in the menu. */
