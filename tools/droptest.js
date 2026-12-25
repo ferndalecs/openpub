@@ -84,7 +84,7 @@ const check = (name, cond, detail) => {
     const svg = (s) => T.shapeEl(0, s);
     const pic = boxAt(0, 310, 180), tex = boxAt(0, 410, 180);
     const fillOf = (s) => { const n = [...svg(s).querySelectorAll('path')].find((p) => /^url/.test(p.getAttribute('fill') || '')); return n && svg(s).querySelector(n.getAttribute('fill').replace(/^url\(|\)$/g, '')); };
-    check('a shape filled with a picture shows it', !!fillOf(pic) && !!fillOf(pic).querySelector('image') && fillOf(pic).getAttribute('patternUnits') !== 'userSpaceOnUse');
+    check('a shape filled with a picture shows it', !!fillOf(pic) && !!fillOf(pic).querySelector('image') && (fillOf(pic).getAttribute('patternUnits') !== 'userSpaceOnUse' || +fillOf(pic).getAttribute('width') >= pic.w));
     check('a texture is repeated at its own size', tex.fill.tile && Math.abs(tex.fill.tile[0] - 122.88) < 0.1 && fillOf(tex).getAttribute('patternUnits') === 'userSpaceOnUse', tex.fill);
     const dbl = pages()[0].shapes.find((s) => s.kind === 'line' && s.line && s.line.compound === 1);
     check('a double line is two lines', dbl && [...svg(dbl).querySelectorAll('path')].filter((p) => !p.closest('.op-hit') && p.getAttribute('stroke') !== 'none').length === 2);

@@ -574,7 +574,9 @@ fn load(path: &Path) -> Result<(String, Vec<Image>), String> {
     // (one of the school's templates is an untitled copy: its name, and no path; so are the
     // copies made by a mail merge)
     if templates::contains(path) || merge::waiting(path) {
-        return page_json(doc, &templates::name(path), None, false);
+        let (json, images) = page_json(doc, &templates::name(path), None, false)?;
+        // (the copies are in no file of the person's yet: they count as not saved)
+        return Ok((if merge::waiting(path) { json.replacen('{', "{\"copies\":true,", 1) } else { json }, images));
     }
     page_json(doc, &file_name(path), Some(path), false)
 }

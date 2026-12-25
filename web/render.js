@@ -230,6 +230,28 @@
     wave: ['wavy', 0.035], wavyHeavy: ['wavy', 0.06], wavyDouble: ['wavy', 0.035],
   };
 
+  /** The space after each letter of a run, in points: letter spacing and kerning. */
+  function letterGap(run) {
+    let ls = run.kerning || 0;
+    if (run.tracking && run.tracking !== 1 && run.text) {
+      const chars = [...run.text].length;
+      // (a hair tighter: Publisher's own character widths are rounded, and lines it just fits
+      // must fit here too)
+      // (a share of the font's average width, the same after every letter, in whole 600ths of an
+      // inch: 0.4.2, measured on tight and loose Rockwell and Calibri)
+      const avg = FONTS[run.font] && FONTS[run.font].avg;
+      if (avg) ls += Math.round((run.tracking - 1) * avg * run.size * 600 / 72) * 72 / 600;
+      else if (chars) ls += (run.tracking - 1) * textWidth(run, run.text) / chars - 0.03;
+    }
+    return ls;
+  }
+  /** How wide some of a run's words are drawn: in its capitals, with its letter spacing. */
+  function shownWidth(run, text) {
+    let t = text, w;
+    if (run.caps) { t = text.toUpperCase(); w = textWidth(run, t); if (run.caps === 1) w = Math.max(textWidth(run, text), w * 0.85); } else w = textWidth(run, t);
+    w = w * (run.scale > 0 ? run.scale : 1) + letterGap(run) * [...t].length;
+    return run.script === 1 || run.script === 2 ? w * 0.65 : w;
+  }
   function styleRun(span, run, para, ref) {
     const s = span.style;
     s.fontFamily = fontFamily(run.font);
@@ -314,18 +336,8 @@
     }
     // character spacing: tracking is a share of the characters' width (of this run's average
     // where the font doesn't give its own); kerning adds points
-    let ls = run.kerning || 0;
     if (!kerned(run)) s.fontKerning = 'none';
-    if (run.tracking && run.tracking !== 1 && run.text) {
-      const chars = [...run.text].length;
-      // (a hair tighter: Publisher's own character widths are rounded, and lines it just fits
-      // must fit here too)
-      // (a share of the font's average width, the same after every letter, in whole 600ths of an
-      // inch: 0.4.2, measured on tight and loose Rockwell and Calibri)
-      const avg = FONTS[run.font] && FONTS[run.font].avg;
-      if (avg) ls += Math.round((run.tracking - 1) * avg * run.size * 600 / 72) * 72 / 600;
-      else if (chars) ls += (run.tracking - 1) * textWidth(run, run.text) / chars - 0.03;
-    }
+    const ls = letterGap(run);
     if (ls) s.letterSpacing = pt(ls);
     if (run.script === 1 || run.script === 2) {
       // raised or lowered by what the font says (its OS/2 table), from the baseline the words
@@ -582,6 +594,34 @@
   }
   /** In the preview of a person's page: a line of words from the list that they have none of. */
   const notThere = (p) => !!window.OpenPub.mergeRow && emptyLine(p, (name) => window.OpenPub.mergeRow[name]);
+  /** The bullet or number in front of a list line. */
+  function bulletSpan(p, no, ref) {
+    const b = el('span', 'op-bullet'), first = p.runs[0], numbered = p.bullet.number != null;
+    // (0.4.15) a bullet can have a size of its own: then it stands on the words' line
+    const own = !numbered && p.bullet.size > 0 && p.bullet.size !== first.size ? p.bullet.size : 0;
+    const brun = Object.assign({}, first, { font: (!numbered && p.bullet.font) || first.font, bold: numbered && !!first.bold, italic: false, underline: false }, own ? { size: own } : {});
+    // (not lined up with `ref`: a bullet is a box of its own, and its lines were right as they
+    // were - Year 7 booklet p4's table rows grew 0.2pt a paragraph when it was)
+    styleRun(b, brun, p, own ? ref : undefined);
+    b.opRun = brun; // (the look it is drawn in: app.js flowLines)
+    b.textContent = numbered ? numberLabel(p.bullet.number, no || 1, p.bullet.separator) : symbolText(p.bullet.text, brun.font);
+    b.contentEditable = 'false';
+    const left = Math.max(0, p.left || 0), hang = Math.max(-left, (p.left || 0) + (p.first || 0) - left);
+    if (hang < 0) b.style.minWidth = pt(-hang);
+    return b;
+  }
+  /** The text being typed: each list line has its bullet and its number again. Enter makes a new
+   * line without one, and lines that are joined leave one in the middle (0.4.22). */
+  function relabel(flow, divs, paras, count) {
+    divs.forEach((d, i) => {
+      const p = paras[i], no = count(p), has = [...d.querySelectorAll('.op-bullet')].filter((b) => !b.closest('.op-obj'));
+      const want = p.bullet && p.runs[0] && !(p.drop && dropCap(p)) ? bulletSpan(p, no) : null;
+      const own = want && has.find((b) => b === d.firstChild);
+      for (const b of has) if (b !== own) b.remove();
+      if (own) { if (own.textContent !== want.textContent) own.textContent = want.textContent; }
+      else if (want) d.insertBefore(want, d.firstChild);
+    });
+  }
   function renderPara(p, ctx) {
     const d = el('div', 'op-para');
     if (ctx.editable) d.dataset.p = paraKey(p);
@@ -618,19 +658,7 @@
     for (const r of p.runs) if (!r.object && !r.script && r.size && (!small || r.size < small.size)) small = r;
     const ref = small ? lineRef(small, p) : null;
     if (p.bullet && first) {
-      const b = el('span', 'op-bullet');
-      const numbered = p.bullet.number != null;
-      // (0.4.15) a bullet can have a size of its own: then it stands on the words' line
-      const own = !numbered && p.bullet.size > 0 && p.bullet.size !== first.size ? p.bullet.size : 0;
-      const brun = Object.assign({}, first, { font: (!numbered && p.bullet.font) || first.font, bold: numbered && !!first.bold, italic: false, underline: false }, own ? { size: own } : {});
-      // (not lined up with `ref`: a bullet is a box of its own, and its lines were right as they
-      // were - Year 7 booklet p4's table rows grew 0.2pt a paragraph when it was)
-      styleRun(b, brun, p, own ? ref : undefined);
-      b.opRun = brun; // (the look it is drawn in: app.js flowLines)
-      b.textContent = numbered ? numberLabel(p.bullet.number, ctx.listNo || 1, p.bullet.separator) : symbolText(p.bullet.text, brun.font);
-      b.contentEditable = 'false';
-      if (indent1 < 0) b.style.minWidth = pt(-indent1);
-      d.appendChild(b);
+      d.appendChild(bulletSpan(p, ctx.listNo, ref));
     }
     let any = false;
     // A picture or table alone on its line is placed wherever the line has any room, overlapping
@@ -2269,7 +2297,9 @@
     const h = frame.h - m[1] - m[3];
     const out = [];
     const add = (para, other, top) => {
-      if (!para || !other || !para.runs || !para.runs.length || h < 2 * lh) return;
+      // (none to its own page, or to a box beside the pages: a linked box moved there, 0.4.22)
+      if (!other || other.page === chain[at].page || other.page < 0) return;
+      if (!para || !para.runs || !para.runs.length || h < 2 * lh) return;
       const need = (para.spacing_exact ? para.spacing : para.spacing * lineEm(para.runs[0].font, para.runs[0].bold, para.runs[0].italic) * para.runs[0].size) + (para.before || 0) + (para.after || 0);
       const more = !top ? 0 : Math.max(0, Math.min(Math.ceil(need / lh - 0.02) - 1, Math.floor(h / lh) - 2)) * lh;
       const page = ctx.pageNumber;
@@ -2468,6 +2498,9 @@
     // (only plain colours: this goes into a style)
     const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
     if (!f) return null;
+    // (from Publisher: a little past the cell on every side, as in a shape: fillPlace)
+    const out = f.upright ? FILL_OUT : 0, over = out ? `calc(100% + ${pt(2 * out)}) calc(100% + ${pt(2 * out)})` : '100% 100%';
+    const spread = (css) => (out ? `${css} center / ${over} no-repeat` : css);
     if (Number.isInteger(f.image)) {
       const u = url(f.image), t = Array.isArray(f.tile) && f.tile.length === 2 && f.tile.every((v) => v >= 1 && v < 5000) ? f.tile : null;
       const c = t ? null : fillCut(f);
@@ -2475,29 +2508,62 @@
         const at = (a, b) => (a + b > 0 ? (a / (a + b)) * 100 : 50);
         return `url("${u}") ${at(c[0], c[2])}% ${at(c[1], c[3])}% / ${100 / (1 - c[0] - c[2])}% ${100 / (1 - c[1] - c[3])}% no-repeat`;
       }
-      return !u ? null : t ? `url("${u}") 0 0 / ${pt(t[0])} ${pt(t[1])} repeat` : `url("${u}") center / 100% 100% no-repeat`;
+      return !u ? null : t ? `url("${u}") ${out ? `${pt(-out)} ${pt(-out)}` : '0 0'} / ${pt(t[0])} ${pt(t[1])} repeat` : `url("${u}") center / ${over} no-repeat`;
     }
     if (!hex(f.color)) return null;
     if (HEX16.test(f.pattern || '')) return patternCss(f);
     if (!hex(f.color2)) return null;
     if (nested(f)) {
       const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1' preserveAspectRatio='none' width='100' height='100'>${nestedBlend(f).map((n) => n.outerHTML.replace(/"/g, "'").replace(/ xmlns='[^']*'/, '')).join('')}</svg>`;
-      return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / 100% 100% no-repeat`;
+      return `url("data:image/svg+xml,${encodeURIComponent(svg)}") center / ${over} no-repeat`;
     }
     const stops = blendStops(f);
     // (from corner to corner: CSS says that by the corner's name)
     const turn = ((Number(f.angle) || 0) % 360 + 360) % 360, corner = f.blend && { 45: 'top right', 135: 'bottom right', 225: 'bottom left', 315: 'top left' }[turn];
-    if (corner) return `linear-gradient(to ${corner}, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`;
-    return f.radial
+    if (corner) return spread(`linear-gradient(to ${corner}, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`);
+    return spread(f.radial
       ? `radial-gradient(closest-side, ${[...stops].reverse().map(([c, at]) => `${c} ${Math.round((1 - at) * 1000) / 10}%`).join(', ')})`
-      : `linear-gradient(${Number(f.angle) || 0}deg, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`;
+      : `linear-gradient(${Number(f.angle) || 0}deg, ${stops.map(([c, at]) => `${c} ${Math.round(at * 1000) / 10}%`).join(', ')})`);
   }
 
+  // ---- fills that stay upright (0.4.22; measured on tools/makeprobe45.vbs to 47)
+  // Publisher doesn't turn or flip a blend, picture, texture or pattern with its shape: it lies
+  // upright on the page, over the box round the turned shape and FILL_OUT (and half the outline)
+  // past it on every side. Fills from Publisher files say so (`Fill::upright`); OpenPub's own turn.
+  const FILL_OUT = 2.5;
+  let turnedBy = null; // how the groups round the object being drawn turn and flip it (a DOMMatrix)
+  const spun = (s) => { const m = new DOMMatrix(); if (s.rotation) m.rotateSelf(+s.rotation || 0); if (s.flip_h || s.flip_v) m.scaleSelf(s.flip_h ? -1 : 1, s.flip_v ? -1 : 1); return m; };
+  /** The upright box a fill lies over: its size, and how the shape turns inside it. */
+  function uprightBox(s, w, h, turn) {
+    const m = turn || spun(s), out = 2 * FILL_OUT + (s.line ? +s.line.width || 0 : 0);
+    return { m, W: Math.abs(m.a) * w + Math.abs(m.c) * h + out, H: Math.abs(m.b) * w + Math.abs(m.d) * h + out };
+  }
+  /** Where the fill of `node` lies when that isn't simply its own box: { W, H, at } - a box W x H and
+   * the transform that puts it in the node's own measures. Null: over its own box, as SVG does.
+   * (Letters: their own box is as high as the font, so a blend would start and end outside them.) */
+  function fillPlace(node, f, s) {
+    if (!s || f.shaped || !(s.w > 0 && s.h > 0)) return null;
+    const letters = node.tagName === 'text', wa = letters || node.hasAttribute('data-wa');
+    // (letters on a curve reach past the shape: a picture or boxes in boxes there cover them all)
+    const [x, y, w, h] = node.opArea && (f.image != null || nested(f)) ? node.opArea : [0, 0, s.w, s.h];
+    const at = new DOMMatrix();
+    if (node.opTurn) at.multiplySelf(node.opTurn.inverse());
+    if (!f.upright) {
+      if (!wa || HEX16.test(f.pattern || '') || (Array.isArray(f.tile) && f.image != null)) return null;
+      at.translateSelf(x, y);
+      return isFinite(at.a) ? { W: w, H: h, at } : null;
+    }
+    const own = spun(s), b = uprightBox(s, w, h, turnedBy ? turnedBy.multiply(own) : own);
+    at.translateSelf(x + w / 2, y + h / 2).multiplySelf(b.m.inverse()).translateSelf(-b.W / 2, -b.H / 2);
+    return isFinite(at.a) ? { W: b.W, H: b.H, at } : null;
+  }
+  const matrixText = (m) => `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].map((v) => +v.toFixed(6)).join(' ')})`;
   function paint(node, shape, svg) {
-    const f = shape.fill;
+    const f = shape.fill, place = f && shape.own ? fillPlace(node, f, shape.own) : null;
     if (f && f.image == null && HEX16.test(f.pattern || '') && /^#[0-9a-f]{6}$/i.test(f.color)) {
       const id = 'opp' + (++gradId);
       const u = PATTERN_DOT, p = svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: 8 * u, height: 8 * u });
+      if (place) p.setAttribute('patternTransform', matrixText(place.at));
       p.appendChild(svgEl('rect', { width: 8 * u, height: 8 * u, fill: /^#[0-9a-f]{6}$/i.test(f.back || '') ? f.back : '#ffffff' }));
       for (const [x, y] of patternDots(f.pattern)) p.appendChild(svgEl('rect', { x: x * u, y: y * u, width: u, height: u, fill: f.color, 'shape-rendering': 'crispEdges' }));
       const defs = svgEl('defs', {});
@@ -2512,11 +2578,14 @@
       const lettering = node.tagName === 'text' || node.hasAttribute('data-wa');
       const t = !lettering && Array.isArray(f.tile) && f.tile.length === 2 && f.tile.every((v) => v >= 1 && v < 5000) ? f.tile : null;
       const p = t ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: t[0], height: t[1] })
-        : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
-      const im = svgEl('image', { width: t ? t[0] : 1, height: t ? t[1] : 1, preserveAspectRatio: 'none' });
+        : place ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: place.W, height: place.H })
+          : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
+      if (place) p.setAttribute('patternTransform', matrixText(place.at));
+      const pw = !t && place ? place.W : 1, ph = !t && place ? place.H : 1;
+      const im = svgEl('image', { width: t ? t[0] : pw, height: t ? t[1] : ph, preserveAspectRatio: 'none' });
       const cut = t || lettering ? null : fillCut(f);
       if (cut) {
-        const w = 1 / (1 - cut[0] - cut[2]), h = 1 / (1 - cut[1] - cut[3]);
+        const w = pw / (1 - cut[0] - cut[2]), h = ph / (1 - cut[1] - cut[3]);
         for (const [k, v] of [['x', -cut[0] * w], ['y', -cut[1] * h], ['width', w], ['height', h]]) im.setAttribute(k, v);
       }
       im.setAttribute('href', IMAGE_URL(f.image));
@@ -2535,7 +2604,8 @@
         if (nested(f)) {
           const d = f.shaped && shape.w > 0 && shape.h > 0 && ![undefined, 0, 1, 75, 201, 202].includes(shape.shape_type) ? node.getAttribute('d') : null;
           g = d ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', x: -shape.w, y: -shape.h, width: 3 * shape.w, height: 3 * shape.h, viewBox: `${-shape.w} ${-shape.h} ${3 * shape.w} ${3 * shape.h}` })
-            : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
+            : place ? svgEl('pattern', { id, patternUnits: 'userSpaceOnUse', width: place.W, height: place.H, viewBox: '0 0 1 1', preserveAspectRatio: 'none', patternTransform: matrixText(place.at) })
+              : svgEl('pattern', { id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
           for (const n of nestedBlend(f, d, shape.w, shape.h)) g.appendChild(n);
         } else if (f.radial) {
           // from the edges (the first colour) in to the middle
@@ -2549,6 +2619,8 @@
           g = svgEl('linearGradient', { id, x1: 0.5 - dx, y1: 0.5 - dy, x2: 0.5 + dx, y2: 0.5 + dy });
           for (const [c, at] of stops) g.appendChild(svgEl('stop', { offset: at, 'stop-color': c }));
         }
+        // (over the upright box, or the letters' own: a unit square made that large)
+        if (place && !nested(f)) { g.setAttribute('gradientUnits', 'userSpaceOnUse'); g.setAttribute('gradientTransform', matrixText(place.at.scale(place.W, place.H))); }
         const defs = svgEl('defs', {});
         defs.appendChild(g);
         svg.appendChild(defs);
@@ -2739,7 +2811,7 @@
       const node = svgEl('path', { d: p.d });
       if (p.evenodd) node.setAttribute('fill-rule', 'evenodd');
       if (layer === 'fill') {
-        paint(node, { fill: p.shade ? Object.assign({}, shape.fill, { color: shadeColor(shape.fill.color, p.shade) }) : shape.fill, w: shape.w, h: shape.h, shape_type: shape.shape_type }, svg);
+        paint(node, { fill: p.shade ? Object.assign({}, shape.fill, { color: shadeColor(shape.fill.color, p.shade) }) : shape.fill, w: shape.w, h: shape.h, shape_type: shape.shape_type, own: shape }, svg);
         svg.appendChild(node);
         continue;
       }
@@ -2829,7 +2901,9 @@
         g.style.transformOrigin = `${pt(shape.x + shape.w / 2)} ${pt(shape.y + shape.h / 2)}`;
         g.style.transform = transformOf(shape, true);
       }
-      for (const c of shape.children || []) renderShape(c, ctx, g);
+      const round = turnedBy;
+      turnedBy = round ? round.multiply(spun(shape)) : spun(shape);
+      try { for (const c of shape.children || []) renderShape(c, ctx, g); } finally { turnedBy = round; }
       parent.appendChild(g);
       return;
     }
@@ -3919,7 +3993,8 @@
           if (wa.italic) t.setAttribute('font-style', 'italic');
           t.setAttribute('transform', `translate(${(j + 0.5) * cell} ${(i + 0.5) * band}) rotate(-90) scale(${band * 0.96 / (widest * 100)} ${cell * 0.9 / (ink * 100)})`);
           t.textContent = ch;
-          if (shape.fill) paint(t, { fill: shape.fill, line: shape.line }, svg);
+          t.opTurn = new DOMMatrix().translate((j + 0.5) * cell, (i + 0.5) * band).rotate(-90).scale(band * 0.96 / (widest * 100), cell * 0.9 / (ink * 100));
+          if (shape.fill) paint(t, { fill: shape.fill, line: shape.line, own: shape }, svg);
           else paint(t, { line: shape.line }, svg);
           if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
           if (shape.line) evenLetter(t);
@@ -3968,7 +4043,8 @@
         if (k !== 1) t.setAttribute('transform', `scale(${k} 1)`);
       }
       t.textContent = line;
-      if (shape.fill) paint(t, { fill: shape.fill, line: shape.line }, svg);
+      t.opTurn = new DOMMatrix().scale(sx * (spread ? spread.k : 1), 1);
+      if (shape.fill) paint(t, { fill: shape.fill, line: shape.line, own: shape }, svg);
       else paint(t, { line: shape.line }, svg);
       if (!shape.fill && !shape.line) t.setAttribute('fill', '#000000');
       // a stroke on stretched text would be stretched too
@@ -4393,7 +4469,8 @@
       defs.appendChild(mask);
       svg.appendChild(defs);
       const rect = svgEl('rect', Object.assign({ 'data-wa': 1 }, area));
-      paint(rect, { fill: f }, svg);
+      rect.opArea = [area.x, area.y, area.width, area.height];
+      paint(rect, { fill: f, own: shape }, svg);
       rect.setAttribute('mask', `url(#${id})`);
       svg.appendChild(rect);
       if (shape.line) {
@@ -5261,7 +5338,7 @@
     const out = new Map();
     const list = page.shapes;
     const box = (s) => {
-      if (!s.rotation || s.kind === 'group') return [s.x, s.y, s.x + s.w, s.y + s.h];
+      if (!s.rotation) return [s.x, s.y, s.x + s.w, s.y + s.h];
       const a = s.rotation * Math.PI / 180, c = Math.abs(Math.cos(a)), si = Math.abs(Math.sin(a));
       const w = s.w * c + s.h * si, h = s.w * si + s.h * c, cx = s.x + s.w / 2, cy = s.y + s.h / 2;
       return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
@@ -5478,5 +5555,5 @@
     return span;
   }
 
-  window.OpenPub = { standBeside, capsAgain, layTurned, keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { spliceStory, relabel, shownWidth, uprightBox, standBeside, capsAgain, layTurned, keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

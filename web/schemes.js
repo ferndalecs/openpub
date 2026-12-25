@@ -103,7 +103,7 @@
         mark(s.shadow, ['color'], 0.0005);
         mark(s.extrude, ['color'], 0.0005);
         mark(s.glow, ['color'], 0.0005);
-        if (s.text) paras(s.text.paras);
+        if (s.text) paras(allParas(s.text));
         for (const c of (s.table && s.table.cells) || []) {
           fill(c.fill, w / s.table.cells.length);
           for (const b of (c.borders || []).concat(c.diagonal || [])) mark(b, ['color'], 0.0002);
@@ -115,6 +115,8 @@
     walk(shapes);
     return { mark, fill };
   }
+  // (the words of a box, with its notices "Continued on page...", 0.4.22)
+  const allParas = (t) => (t.paras || []).concat([t.continued_on, t.continued_from].filter(Boolean));
   // (what is beside the pages, where app.js keeps it)
   const everyPage = (doc) => doc.pages.concat([-100, -101].map((i) => doc.pages[i]).filter(Boolean));
   /** The same for a whole publication. */
@@ -181,7 +183,7 @@
   const HEADS = ['Title', 'Heading', 'Subheading'], TEXTS = ['Body', 'Caption'];
   function eachPara(doc, fn) {
     const list = (l) => { for (const p of l || []) { fn(p); for (const r of p.runs || []) if (r.object) walk([r.object]); } };
-    const walk = (l) => { for (const s of l || []) { if (s.text) list(s.text.paras); for (const c of (s.table && s.table.cells) || []) list(c.paras); walk(s.children); } };
+    const walk = (l) => { for (const s of l || []) { if (s.text) list(allParas(s.text)); for (const c of (s.table && s.table.cells) || []) list(c.paras); walk(s.children); } };
     for (const p of everyPage(doc)) walk(p.shapes);
     for (const m of doc.masters || []) walk(m.shapes);
   }

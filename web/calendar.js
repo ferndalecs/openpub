@@ -201,6 +201,11 @@
       for (const x of list) { const more = text(x).replace(/^\s*\d{1,2}(\/\d{1,2})?(?!\d)/, '').trim(); if (more) notes.push(more); }
     }
     const names = b.row.map((x) => clone(kept(x)));
+    // (0.4.22) rows in bands of colour, as the table styles have: the colours go by week, not by day
+    // (the first column can have a colour of its own)
+    const fills = b.weeks.map((w) => w.map((x) => clone(x.fill || null))), lines = fills.map((w) => new Set(w.slice(1).map((x) => JSON.stringify(x))));
+    // (every other week; one week coloured by hand is no band)
+    const key = lines.map((w) => [...w][0]), bands = fills.length > 3 && lines.every((w) => w.size === 1) && key[0] !== key[1] && key.every((k, r) => k === key[r % 2]), had = b.weeks.length;
     // the weeks: one more or fewer keeps the table's height (the middle ones, so its edges stay)
     const spare = b.weeks.some((w) => !w.some((x) => text(x).trim()));
     if (alone && !spare && weeks.length !== b.weeks.length) {
@@ -238,7 +243,8 @@
       const k = d ? num : blank[day] || { ...num, fill: usual ? num.fill : any[0][1].fill };
       x.paras = [say((d ? k : num).para, s, lang)];
       x.valign = k.valign; x.margins = clone(k.margins);
-      if (k.fill) x.fill = clone(k.fill); else delete x.fill;
+      const f = !bands ? k.fill : b.weeks.length === had ? fills[r][c] : fills[r % 2][c];
+      if (f) x.fill = clone(f); else delete x.fill;
     }));
     return notes;
   }

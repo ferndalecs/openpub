@@ -1379,6 +1379,8 @@ impl<'a> Conv<'a> {
         if slots.iter().any(|x| !x.is_empty()) {
             f.sc = Some(slots.join(","));
         }
+        // (0x1bf bit 0x20 with its "use" bit: "rotate fill effect with shape"; 0.4.22)
+        f.upright = (f.color2.is_some() || f.image.is_some() || f.pattern.is_some()) && !bools.is_some_and(|v| v & 0x0020_0020 == 0x0020_0020);
         Some(f)
     }
 
@@ -2058,7 +2060,7 @@ const COLUMN_GAP: f64 = 72000.0 / EMU_PER_PT;
 
 pub fn compute_wraps(doc: &mut Document) {
     fn bounds(s: &Shape) -> [f64; 4] {
-        if s.rotation == 0.0 || s.kind == "group" {
+        if s.rotation == 0.0 {
             return [s.x, s.y, s.x + s.w, s.y + s.h];
         }
         let (c, si) = (s.rotation.to_radians().cos().abs(), s.rotation.to_radians().sin().abs());
@@ -2248,7 +2250,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         page.guides = p.guides.and_then(|g| info.guides.get(&g)).map(|g| g.guides(page_w, page_h)).unwrap_or_default();
         page.layout = used.and_then(|m| m.layout).and_then(|g| info.guides.get(&g)).and_then(|g| g.layout(page_w, page_h));
         let back = p.background.or(master.and_then(|m| m.background)).and_then(|seq| by_seq.get(&seq));
-        if let Some(f) = back.and_then(|sh| cv.fill(sh, true)) {
+        if let Some(f) = back.and_then(|sh| cv.fill(sh, true)).map(|f| Fill { upright: false, ..f }) {
             if f.color2.is_some() || f.image.is_some() || f.pattern.is_some() {
                 page.background_fill = Some(f);
             } else if !f.color.eq_ignore_ascii_case("#ffffff") {
@@ -2293,7 +2295,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         for m in info.pages.iter().filter(|p| p.is_master) {
             let mut out = Master { id: m.seq, name: m.name.clone(), ..Default::default() };
             out.guides = m.guides.and_then(|g| info.guides.get(&g)).map(|g| g.guides(page_w, page_h)).unwrap_or_default();
-            if let Some(f) = m.background.and_then(|seq| by_seq.get(&seq)).and_then(|sh| cv.fill(sh, true)) {
+            if let Some(f) = m.background.and_then(|seq| by_seq.get(&seq)).and_then(|sh| cv.fill(sh, true)).map(|f| Fill { upright: false, ..f }) {
                 if f.color2.is_some() || f.image.is_some() || f.pattern.is_some() {
                     out.background_fill = Some(f);
                 } else if !f.color.eq_ignore_ascii_case("#ffffff") {

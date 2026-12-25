@@ -128,7 +128,9 @@ pub struct FontScheme {
 ///  21  (0.4.13) WordArt with its letters spaced or its lines lined up, text on one side of a shape
 ///  22  (0.4.15) bullets of a size of their own (`Bullet::size`)
 ///  23  (0.4.20) words turned on their side in a table cell (`Cell::rotate`)
-pub const OPUB_FORMAT: u32 = 24;
+///  24  (0.4.21) a large first letter beside centred or right-aligned words (`DropCap::near`)
+///  25  (0.4.22) blends, pictures and patterns that stay upright in a turned shape (`Fill::upright`)
+pub const OPUB_FORMAT: u32 = 25;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -764,6 +766,11 @@ pub struct Fill {
     pub rect: Option<[f64; 4]>,
     #[serde(skip_serializing_if = "is_false")]
     pub shaped: bool,
+    /// The fill stays as it is on the page when its shape is turned or flipped, and lies over the
+    /// box round the turned shape, a little past it (0.4.22): what Publisher does. OpenPub's own
+    /// fills turn with their shape.
+    #[serde(skip_serializing_if = "is_false")]
+    pub upright: bool,
 }
 
 /// How far a "soft" blend has got (0-1) at `t` of the way: a bell curve's sum, quick in the middle
@@ -802,7 +809,7 @@ pub fn mix_light(a: &str, b: &str, k: f64) -> Option<String> {
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, crop: None, own: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
+        Fill { color: "#ffffff".into(), sc: None, opacity: 1.0, color2: None, angle: 0.0, image: None, tile: None, crop: None, upright: false, own: None, pattern: None, back: None, stops: Vec::new(), radial: false, blend: None, rect: None, shaped: false }
     }
 }
 

@@ -487,6 +487,7 @@
     if (s) {
       const top = s.el.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop;
       view.scrollTop = top - 14;
+      droppedAt = view.scrollTop; // (the last page can't always be brought to the top: it is the current one all the same, 0.4.22)
     }
     setCurrent(i, true);
   }
@@ -517,15 +518,28 @@
     if (best !== current) setCurrent(best, true);
   }
 
+  /** Whether some of what is selected is in the window. */
+  function selSeen() {
+    const u = selBox(), q = sheets[sel.page] && sheets[sel.page].el.getBoundingClientRect(), w = view.getBoundingClientRect();
+    return !!q && q.left + (u.x + u.w) * k() > w.left && q.left + u.x * k() < w.right && q.top + (u.y + u.h) * k() > w.top && q.top + u.y * k() < w.bottom;
+  }
+  /** Brings what is selected into the window, if it was scrolled out of it: true if it had to
+   * (a key pressed then only shows it: it was moved or deleted unseen, 0.4.22). */
+  function showSelected() {
+    if (!sel || isPark(sel.page) || !sheets[sel.page] || !sel.shapes.length || selSeen()) return false;
+    const u = selBox();
+    centreOn({ page: sel.page, x: u.x + u.w / 2, y: u.y + u.h / 2 });
+    return selSeen(); // (past the edge of a master page it can't be shown: the key works)
+  }
+
   /** What to keep in the middle of the window when the zoom changes: what is selected, as in
    * Publisher, or else the part of the page that is there now. */
   function zoomAnchor() {
     if (!doc) return null;
     if (sel && !isPark(sel.page) && sel.shapes.length) {
       // (not something left selected on a page that was scrolled past long ago)
-      const u = selBox(), q = sheets[sel.page] && sheets[sel.page].el.getBoundingClientRect(), w = view.getBoundingClientRect();
-      const seen = q && q.left + (u.x + u.w) * k() > w.left && q.left + u.x * k() < w.right && q.top + (u.y + u.h) * k() > w.top && q.top + u.y * k() < w.bottom;
-      if (seen || (sheets[current] && rowOf(current).includes(sel.page))) return { page: sel.page, x: u.x + u.w / 2, y: u.y + u.h / 2 };
+      const u = selBox();
+      if (selSeen() || (sheets[current] && rowOf(current).includes(sel.page))) return { page: sel.page, x: u.x + u.w / 2, y: u.y + u.h / 2 };
     }
     const s = sheets[current];
     if (!s) return null;
@@ -595,6 +609,8 @@
     textSel = typingAway = t;
     stay(resumeTyping);
   }
+  /** The same for a command that gives something back. */
+  function keepOn(fn) { let r; keepTyping(() => { r = fn(); }); return r; }
   /** Takes the typing up in the linked box that has a place of the story now (`at`: from a to b). */
   function resumeStory(t, at) {
     if (!sel || sel.shape !== t.shape) return;
@@ -936,6 +952,7 @@
     return g;
   }
   function applyGuideLayout(id) {
+    if (editing) return keepOn(() => applyGuideLayout(id));
     if (!doc || !GUIDE_LAYOUTS.some((x) => x[0] === id)) return;
     commitEdit();
     if (!guidesOn()) setGuidesShown(true);
@@ -991,6 +1008,7 @@
   }
   /** Changes the margins or column guides of every page; says whether they can be that. */
   function setLayout(change) {
+    if (editing) return keepOn(() => setLayout(change));
     if (!doc) return false;
     const o = Object.assign(layoutOf(current), change);
     if (Object.keys(LAYOUT).some((key) => typeof o[key] !== 'number' || !isFinite(o[key]) || o[key] < 0)) return false;
@@ -1211,13 +1229,33 @@
   }
   /** The publication as JSON with the text being typed in it, without ending the typing. */
   function docJsonLive() {
-    if (!editing || editing.owner._commit) return JSON.stringify(doc);
-    const o = editing.owner, keep = o.paras;
+    if (!editing) return JSON.stringify(doc);
+    const o = editing.owner, keep = o.paras, back = [];
     try {
-      o.paras = readFlow(editing.flow, keep);
+      const typed = readFlow(editing.flow, keep);
+      if (o._commit) {
+        // (linked boxes: the words are in the first box of the story, 0.4.22)
+        const chain = chainOf(editing.shape), first = chain && chain[0].shape.text;
+        if (first) {
+          const was = first.paras;
+          back.push(() => { first.paras = was; });
+          first.paras = OpenPub.spliceStory(was, o._range[0], o._range[1], clone(typed), JSON.parse(o._orig));
+        }
+      } else {
+        back.push(() => { o.paras = keep; });
+        o.paras = typed;
+      }
+      // (on a master page: on the other pages that use it too)
+      const top = masterMode && doc.pages[editing.page] && doc.pages[editing.page].shapes.find((s) => leaves([s]).includes(editing.shape));
+      if (top && top.from_master) for (const q of masterPeers(editing.page)) {
+        const pg = doc.pages[q], was = pg.shapes, i = was.findIndex((s) => s.seq === top.seq && s.from_master);
+        if (q === editing.page) continue;
+        back.push(() => { pg.shapes = was; });
+        pg.shapes = i < 0 ? [top].concat(was) : was.map((s, n) => (n === i ? top : s));
+      }
       return JSON.stringify(doc);
     } finally {
-      o.paras = keep;
+      for (const f of back.reverse()) f();
     }
   }
   // A new publication not saved after 5 minutes of work: a reminder (once, or again after "later").
@@ -1277,11 +1315,34 @@
     if (busy) { stillBusy(); return; } // (pictures, a PDF or a printout are being made of the pages as they are)
     // text being typed is committed first, as its own step: Undo then takes back the typing
     const here = editMark(); // (the cursor in it: the typing carries on afterwards)
+    const hereSeq = here && doc.pages[here.page].shapes[here.i] ? doc.pages[here.page].shapes[here.i].seq : null;
+    const mark = editing && !here ? textMark() : null, markSeq = mark && mark.shape.seq; // (a linked box)
+    const typed = editing && { owner: editing.owner, at: textAt(editing.shape, editing.owner, caretNow()) };
+    const typedSeq = typed && typed.at.seq, caret = typed && typed.at.sel, inTable = typed && leafOf(editing.shape, editing.owner).table;
     commitEdit();
+    const grid = inTable && { rows: inTable.rows.length, cols: inTable.cols.length, cells: inTable.cells.length, r: typed.owner.r0, c: typed.owner.c0, r1: typed.owner.r1, c1: typed.owner.c1, words: ownWords(typed.owner) };
     const e = from.pop();
-    if (!e) { if (here) resumeEdit(here); return; }
+    if (!e) { if (here) resumeEdit(here); else if (mark) takeUp(mark); return; }
     const now = snapshot(e.all ? null : e.more ? [e.page, e.more.page] : e.page);
     if (here && !e.all && here.page === e.page) now.edit = here;
+    if (typed) now.at = typed.at;
+    // where the cursor goes in what is put back: to where it was before that step's typing, if that
+    // was in the same object, or else to where it is now. In a table the cell is found by its place
+    // or, with other rows or columns than now, by its number (new cells go behind the others) or
+    // by its words.
+    const at = typed && e.at && e.at.seq === typedSeq ? e.at : null;
+    const typedOwner = (sh) => {
+      const o = owners(sh)[at ? at.n : typed.at.n], t = sh.table;
+      if (at || !grid || !t) return o;
+      if (t.rows.length === grid.rows && t.cols.length === grid.cols) {
+        // (merged or split by the step: only if it has the same words, or the cursor would be behind others)
+        const c = cellAt(t, grid.r, grid.c), as = c && c.r0 === grid.r && c.c0 === grid.c && c.r1 === grid.r1 && c.c1 === grid.c1;
+        return as || (c && ownWords(c) === grid.words) ? c : null;
+      }
+      if (from === undoStack ? t.cells.length < grid.cells : t.cells.length > grid.cells) return o;
+      const same = grid.words ? t.cells.filter((c) => ownWords(c) === grid.words) : [];
+      return same.length === 1 ? same[0] : null;
+    };
     to.push(now);
     // (what was selected stays selected, if it is still there: its tab doesn't go from the ribbon)
     const kept = sel ? { page: sel.page, seqs: selTops().map((s) => s.seq), member: sel.inside ? sel.shape.seq : null } : null;
@@ -1292,6 +1353,8 @@
     masterBase = null;
     if (e.all) {
       sidesWas = null;
+      rowsWas = null;
+      const was = [view.scrollLeft, view.scrollTop], size = () => [doc.pages.length, doc.width, doc.height].join(), had = size();
       doc.pages = JSON.parse(e.all);
       setParks(JSON.parse(e.parks || '[]'));
       if (e.w && e.h) { doc.width = e.w; doc.height = e.h; }
@@ -1309,6 +1372,8 @@
       renumberLabels();
       buildThumbs();
       relayout(true);
+      // (the pages are where they were: so is the window, 0.4.22)
+      if (size() === had) { [view.scrollLeft, view.scrollTop] = was; droppedAt = view.scrollTop; }
     } else {
       // (linked text shown on other pages belongs to the objects put back: those pages are drawn
       // again, or what is typed there next would go into objects that are no longer there, 0.4.18)
@@ -1322,6 +1387,7 @@
         if (on != null) kept.page = on;
       }
       noteFits(e.more ? [e.page, e.more.page] : e.page); // (what comes back is as it was: nothing is fitted again)
+      if (e.rows != null) rowsWas.delete(e.rows); // (but this table was typed in while a person's copy was shown)
       for (const p of back) rerender(p);
       for (const p of also) if (!back.includes(p)) redraw(p);
       goToIfHidden(e.more && kept ? kept.page : e.page);
@@ -1341,7 +1407,35 @@
     syncToolbar();
     updateSelInfo();
     // a step of typing, undone or redone while typing: the cursor goes back to where it was
+    // (another step too, such as a bullet taken off: with only the box selected, the next Backspace
+    // took the whole box away, 0.4.22)
     if (here && e.edit && !e.all && !masterMode) resumeEdit(e.edit);
+    else if (here && (e.all || here.page === e.page || (sel && selSeen()))) {
+      // (found by its number, not by its place: the step may have changed the order on the page, and
+      // that in a group)
+      const list = doc.pages[here.page] ? doc.pages[here.page].shapes : [], i = list.findIndex((s) => s.seq === hereSeq), box = i >= 0 && leaves([list[i]]).find((s) => s.seq === typedSeq), o = box && typedOwner(box);
+      if (o) { // (cells the step was about aren't marked then: the next Backspace would empty them)
+        if (sheets[here.page]) renderSheet(sheets[here.page]);
+        resumeEdit({ page: here.page, i, n: owners(list[i]).indexOf(o), sel: at ? at.sel : here.sel });
+      }
+    } else if (mark && sel && single() && sel.page === mark.page && sel.shape.seq === markSeq) {
+      if (sheets[mark.page]) renderSheet(sheets[mark.page]);
+      takeUp(Object.assign({}, mark, { shape: sel.shape }, at ? { sel: at.sel } : {}));
+    }
+    if ((here || mark) && !editing && sel) {
+      // (linked now, or no longer: the words are found by the box. One on a page that isn't shown is let go)
+      if (!isPark(sel.page) && !selSeen()) select(0, null);
+      else if (single() && sel.shape.seq === typedSeq) {
+        const sh = sel.shape, o = typedOwner(sh) || sh.text;
+        if (o) {
+          if (sheets[sel.page]) renderSheet(sheets[sel.page]);
+          const f = chainFlow(sel.page, sh) || findFlow(sel.page, sh, o);
+          if (f) startEdit(sel.page, sh, f, null, (at && at.sel) || caret || TEXT_END);
+        }
+        // (its cell isn't there any more: the next Backspace must not take the whole table, or empty another cell)
+        if (!editing && sh.table) select(0, null);
+      }
+    }
   }
   function goToIfHidden(i) {
     const s = sheets[i];
@@ -1857,7 +1951,7 @@
     const sx = o.w > 0 ? n.w / o.w : 1, sy = o.h > 0 ? n.h / o.h : 1;
     // (each by its own old and new frame: one lying on its side is turned in there, 0.4.13)
     if (sh.kind === 'group') for (const c of sh.children || []) setFrame(c, scaledFrame(c, o, n));
-    if (sh.table) scaleTable(sh.table, sx, sy);
+    if (sh.table) scaleTable(sh.table, sx, sy, sy !== 1 && sel ? asDrawn(sh) : null, n.h);
     Object.assign(sh, n);
   }
   /** Where object `s` goes, and how big it is, when the box `o` round it and others becomes `n`. */
@@ -1867,9 +1961,28 @@
     const w = s.w * (on ? sy : sx), h = s.h * (on ? sx : sy);
     return { x: n.x + (s.x + s.w / 2 - o.x) * sx - w / 2, y: n.y + (s.y + s.h / 2 - o.y) * sy - h / 2, w, h };
   }
-  function scaleTable(t, sx, sy) {
+  /** The rows of a table as they are drawn, if its box is as high as that. */
+  function asDrawn(sh) {
+    const seen = drawnRows(sel.page, sh);
+    return Math.abs(seen.reduce((x, y) => x + y, 0) - sh.h) < 2 ? seen : null;
+  }
+  /** (`seen`: the rows as they are drawn; some may be taller than they were made, for their words.
+   * Those stay so, and the others take up what is left of the new height `high`, 0.4.22.) */
+  function scaleTable(t, sx, sy, seen, high) {
     t.cols = t.cols.map((v) => v * sx);
-    t.rows = t.rows.map((v) => v * sy);
+    const sum = (l) => l.reduce((x, y) => x + y, 0), full = seen ? seen.map((h, r) => h > t.rows[r] + 0.8) : [];
+    let f = sy;
+    while (full.includes(true)) {
+      const rest = sum(t.rows.filter((_, r) => !full[r]));
+      f = rest > 0 ? (high - sum(seen.filter((_, r) => full[r]))) / rest : high / Math.max(1, sum(t.rows));
+      const out = full.findIndex((x, r) => x && t.rows[r] * f > seen[r]);
+      if (out < 0) break;
+      full[out] = false;
+      f = sy;
+      if (!full.includes(true)) f = high / Math.max(1, sum(t.rows));
+    }
+    // (each row keeps a little height, also when the full ones alone are taller than was asked)
+    t.rows = t.rows.map((v) => Math.max(v * f, Math.min(v, 14.4) * Math.min(1, sy)));
   }
   /** How far a shape is turned as it is seen: a line flipped once is drawn turned the other way
    * (render.js drawnTurn). The box, its frame and the mouse go by this (0.4.12). */
@@ -2501,6 +2614,8 @@
   });
   pagesEl.addEventListener('pointerdown', (e) => {
     if (!doc || busy || e.button !== 0) return;
+    // (what is clicked now is chosen, also when the click ends the typing)
+    if (!editing || e.target.closest('.op-flow') !== editing.flow) { typedIn = null; queueMicrotask(() => { typedIn = null; }); }
     showHoverBox(null);
     closeMenus();
     const sheetEl = e.target.closest('.sheet');
@@ -2573,7 +2688,11 @@
       followLink(wordLink, page);
       return;
     }
-    if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
+    if (editing && e.target.closest('.op-flow') === editing.flow) { // typing: let the caret move
+      const td = e.target.closest('td'), sh = editing.shape;
+      fromCell = !e.shiftKey && td && td.opCell && sh.table && sh.table.cells.includes(td.opCell) ? { page, shape: sh, cell: td.opCell } : null;
+      return;
+    }
     const target = clicked(e, sheetEl);
     let { inner, shape } = hitAt(target, sheetEl, page);
     const ask = e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey && !!e.target.closest('.op-ask') ? frameAt(e.target) : null;
@@ -2915,11 +3034,29 @@
     announce((copy ? 'Copied ' : 'Moved ') + (isPark(to) ? 'beside the page' : 'to page ' + (to + 1)));
   }
 
+  // Typing in a cell, and dragging from it to others: the cells are selected, as in Word (0.4.22).
+  let fromCell = null; // the cell the mouse button went down in
+  document.addEventListener('pointerup', () => { fromCell = null; }, true);
+  document.addEventListener('pointercancel', () => { fromCell = null; }, true);
+  function overCells(e) {
+    const f = fromCell;
+    if (!(e.buttons & 1) || !editing || editing.shape !== f.shape) { fromCell = null; return; }
+    const t = document.elementFromPoint(e.clientX, e.clientY), td = t && t.closest && t.closest('td'), c = td && td.opCell;
+    if (!c || c === f.cell || !f.shape.table.cells.includes(c)) return;
+    fromCell = null;
+    commitEdit();
+    if (!doc.pages[f.page] || single() !== f.shape || !f.shape.table.cells.includes(f.cell)) return;
+    view.focus({ preventScroll: true });
+    setCells(f.page, f.shape, f.cell);
+    drag = { kind: 'cells', page: f.page, shape: f.shape, last: c, x0: e.clientX, y0: e.clientY, click: null };
+    capture(e);
+    extendCells(c);
+  }
   pagesEl.addEventListener('pointermove', (e) => {
     rulerPtr = { x: e.clientX, y: e.clientY };
     drawRulers();
     const d = drag;
-    if (!d) { hover(e); return; }
+    if (!d) { if (fromCell) overCells(e); else hover(e); return; }
     const dx = (e.clientX - d.x0) / k(), dy = (e.clientY - d.y0) / k();
     if (d.kind === 'move') {
       dragObjects(d, e);
@@ -2943,7 +3080,7 @@
         const min = d.several ? [Math.min(6, o.w), Math.min(6, o.h)] : [6, 6], both = middle ? 2 : 1;
         let w = o.w + (dd[2] - dd[0]) * both, ht = o.h + (dd[3] - dd[1]) * both;
         // Shift on a corner keeps the proportions; a picture's corner always does, as in Publisher
-        const photo = d.several ? sel.shapes.some((s) => picIn(s)) : sh.kind === 'picture' && sh.image != null;
+        const photo = d.several ? sel.shapes.some((s) => picIn(s)) : (picIn(sh) || {}).image != null;
         d.keep = h.length === 2 && o.w > 0 && o.h > 0 && (e.shiftKey || photo);
         if (d.keep) {
           const f = Math.max(w / o.w, ht / o.h);
@@ -3701,13 +3838,14 @@
     if (a && b) window.getSelection().setBaseAndExtent(a.node, a.offset, b.node, b.offset);
   }
   function onEditInput(e) {
-    if (editing) editing.changed = true;
+    if (editing) { editing.changed = true; editing.undid = !!e && e.inputType === 'historyUndo'; }
     if (editing && e && e.inputType === 'insertParagraph') {
       oneDrop();
       oneStart();
       const ps = [...editing.flow.querySelectorAll('.op-goeson')]; // (Enter copies the class: only the last goes on)
       ps.slice(0, -1).forEach((p) => p.classList.remove('op-goeson'));
     }
+    if (editing && !(e && e.isComposing)) relist();
     // (words on their side in a cell: its row grows with them, as any other's does)
     // (and words on their side beside an upright cell keep their place as the row grows)
     const inTable = editing && editing.flow.closest('table');
@@ -3726,6 +3864,23 @@
     // (typed in or beside a drop cap: the letters that are large may be others now)
     if (editing && !editing.piece && !(e && e.isComposing) && staleDrop()) refreshEdit();
     if (editing && (editing.flow.querySelector('.op-drop') || (editing.flow.opWrap && editing.flow.opWrap.rects && editing.flow.opWrap.rects.some((r) => r.cap)))) { OpenPub.capsAgain(editing.flow); OpenPub.standBeside(editing.flow); }
+  }
+  /** The bullets and numbers of the lines being typed, as they are now (0.4.22: a new line in a list
+   * had none until the box was left). */
+  function relist() {
+    const flow = editing.flow, divs = paraDivs(flow), dots = flow.querySelectorAll('.op-bullet').length, lines = divs.filter((d) => d.dataset.p && /"bullet":\{/.test(d.dataset.p)).length;
+    if (!dots && !lines) return;
+    // (most keys change nothing here: as many lines in the list as before)
+    if (dots === lines && editing.lines === divs.length && divs.every((d) => !d.querySelector('.op-bullet') || d.firstChild.classList.contains('op-bullet'))) return;
+    editing.lines = divs.length;
+    const paras = readFlow(flow, editing.owner.paras), count = OpenPubListCounter(editing.owner);
+    // (a new line made in the rest of a line that began in the box before is a whole list line)
+    paras.forEach((p, i) => {
+      if (!i || !p._cut || !('first' in p._cut)) return;
+      const q = paras[i] = besidePara(p);
+      divs[i].style.textIndent = Math.max(-Math.max(0, q.left || 0), q.first || 0) + 'pt';
+    });
+    OpenPub.relabel(flow, divs, paras, (p) => count(besidePara(p)));
   }
   const hasDrop = (d) => !!(d.dataset && d.dataset.p && d.dataset.p.includes('"drop"') && JSON.parse(d.dataset.p).drop);
   /** Enter in a paragraph with a drop cap: only the part with the words' start keeps it. */
@@ -3850,6 +4005,8 @@
       runs = fullRuns(runs).filter((r) => !r.object);
       out.push(Object.assign(styleOf(besidePara(all[p])), { runs: runs.length ? runs : [Object.assign({}, all[p].runs[0], { text: '' })] }));
     }
+    if (c.a.o > 0) delete out[0].drop; // (not the words with the large letter)
+    if (out.length > 1 && c.b.o === 0) delete out[out.length - 1].drop; // (none of its words)
     return out;
   }
   function onEditBlur() {
@@ -4040,8 +4197,22 @@
     s.setBaseAndExtent(...(from ? side(from, !forward) : [s.anchorNode, s.anchorOffset]), ...(to ? side(to, forward) : [s.focusNode, s.focusOffset]));
   }
   document.addEventListener('selectionchange', keepOutOfFields);
+  /** The cursor never stands in the bullet or number of a list line, where no key does anything:
+   * Home puts it there (0.4.22). It goes to the start of the words. */
+  function keepOutOfBullets() {
+    if (!editing || pointerIsDown) return;
+    const s = window.getSelection(), flow = editing.flow;
+    const dot = (n) => { const e = n && (n.nodeType === 1 ? n : n.parentElement), b = e && e.closest('.op-bullet'); return b && flow.contains(b) && !b.closest('.op-obj') ? b : null; };
+    if (!s.rangeCount) return;
+    const a = dot(s.anchorNode), b = dot(s.focusNode);
+    if (!a && !b) return;
+    const to = (q) => fromOffset(flow, { p: paraDivs(flow).indexOf(q.closest('.op-para')), o: 0 }), x = a && to(a), y = b && to(b);
+    if ((a && !x) || (b && !y)) return;
+    s.setBaseAndExtent(x ? x.node : s.anchorNode, x ? x.offset : s.anchorOffset, y ? y.node : s.focusNode, y ? y.offset : s.focusOffset);
+  }
+  document.addEventListener('selectionchange', keepOutOfBullets);
   document.addEventListener('pointerdown', () => { pointerIsDown = true; }, true);
-  for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, () => { pointerIsDown = false; setTimeout(keepOutOfFields, 0); }, true);
+  for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, () => { pointerIsDown = false; setTimeout(() => { keepOutOfFields(); keepOutOfBullets(); }, 0); }, true);
   function insertField(field, shown) {
     if (!editing) return false;
     const flow = editing.flow;
@@ -4166,6 +4337,7 @@
       const s = window.getSelection(), n = s.focusNode;
       if (n && n.nodeType === 3 && s.focusOffset && n.parentElement.closest('.op-hold') && !plainOf(n.nodeValue.slice(0, s.focusOffset))) { if (e.shiftKey) s.extend(n, 0); else if (s.isCollapsed) s.collapse(n, 0); }
     }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !ctrl && !e.altKey) pastHidden(e.key === 'ArrowLeft', e.shiftKey);
     if (e.key === 'Tab' && !e.altKey) {
       // Tab types a tab, as in Word, instead of leaving the text (Esc leaves it). In a table it
       // goes to the next cell, Shift+Tab to the one before; Ctrl+Tab types a tab there.
@@ -4173,7 +4345,7 @@
       const table = !ctrl && tableOfOwner(editing.shape, editing.owner);
       if (table) nextCell(table, e.shiftKey ? -1 : 1);
       else if (!e.shiftKey || ctrl) typeTab();
-    } else if (ctrl && !e.altKey && (key === 'z' || key === 'y') && ((!editing.owner._commit && !masterMode) || (!editing.changed && key === 'z' && !e.shiftKey))) {
+    } else if (ctrl && !e.altKey && (key === 'z' || key === 'y') && ((!editing.owner._commit && !masterMode) || !editing.changed || (key === 'z' && !e.shiftKey && editing.undid && JSON.stringify(readFlow(editing.flow, editing.owner.paras)) === editing.read))) {
       // Undo and Redo take the typing back and bring it on a piece at a time, and carry on typing
       // (in linked boxes and on the master page the browser's own undo of the typing is used, while
       // there is any: after a zoom the words typed before it are a step of OpenPub's)
@@ -4317,6 +4489,15 @@
       if (b.size > 0) o.bullet.size = numIn(b.size, 1, 999, 11);
       if (['.', ')', '()', ':', ''].includes(b.separator)) o.bullet.separator = b.separator;
     }
+    const d = p.drop;
+    if (d && typeof d === 'object' && !o.bullet && Number.isInteger(d.lines) && d.lines >= 2 && d.lines <= 30) {
+      o.drop = { lines: d.lines, letters: Number.isInteger(d.letters) ? numIn(d.letters, 1, 15, 1) : 1 };
+      if (Number.isInteger(d.up) && d.up > 0) o.drop.up = Math.min(d.up, d.lines - 1);
+      if (d.near === true) o.drop.near = true;
+      if (typeof d.font === 'string' && d.font.trim()) o.drop.font = d.font.slice(0, 64);
+      for (const k of ['bold', 'italic']) if (typeof d[k] === 'boolean') o.drop[k] = d[k];
+      if (isHex(d.color)) o.drop.color = d.color;
+    }
     if (Array.isArray(p.tabs)) {
       o.tabs = p.tabs.slice(0, 50).filter((t) => t && typeof t === 'object').map((t) => ({ pos: numIn(t.pos, 0, 14400, 0), align: ['left', 'center', 'right', 'decimal'].includes(t.align) ? t.align : 'left', ...(typeof t.leader === 'string' && /^[.\-_\u00b7]$/.test(t.leader) ? { leader: t.leader } : {}) }));
       if (!o.tabs.length) delete o.tabs;
@@ -4332,10 +4513,12 @@
     let own = null;
     try { own = JSON.parse(cd.getData(TEXT_CLIP) || 'null'); } catch (e) { own = null; }
     if (own && own.v === 1 && Array.isArray(own.paras) && own.paras.length && own.paras.length <= 5000) {
-      const paras = own.paras.map(safePara).filter(Boolean);
+      // (its style too, where that is the same style)
+      const names = own.pub === pubMark ? styleNames() : [];
+      const paras = own.paras.map((p) => { const o = safePara(p); if (o && names.includes(p.style)) o.style = p.style; return o; }).filter(Boolean);
       // (from another publication: the pages its words link to aren't here)
       if (own.pub !== pubMark) for (const p of paras) for (const r of p.runs) if (/^page:\d/.test(r.link || '')) delete r.link;
-      if (paras.length) return { build: () => clone(paras), plain: paras.map((p) => p.runs.map((r) => r.text).join('')).join('\n'), styled: true };
+      if (paras.length) return { own: true, build: () => clone(paras), plain: paras.map((p) => p.runs.map((r) => r.text).join('')).join('\n'), styled: true };
     }
     const html = cd.getData('text/html');
     const got = html ? OpenPubPaste.fromHtml(html, { fonts: systemFonts || [] }) : null;
@@ -4374,7 +4557,7 @@
     return run;
   }
   /** Puts paragraphs in place of a range of a text body; returns where they end. */
-  function insertParas(owner, a, b, add) {
+  function insertParas(owner, a, b, add, own) {
     const ps = owner.paras;
     const pa = Math.min(a.p, ps.length - 1), pb = Math.min(Math.max(b.p, pa), ps.length - 1);
     const first = ps[pa], last = ps[pb];
@@ -4404,7 +4587,9 @@
       const kept = first.bullet && out[0].bullet && out[0].bullet.start === first.bullet.start;
       if (tail.length) out[L] = Object.assign(pa === pb && kept ? goesOn(styleOf(last)) : styleOf(last), { runs: [...out[L].runs, ...tail] });
       // (only one has the large first letter: the first, or the rest when others came before it)
-      for (let i = 1; i <= L; i++) if (!(i === L && tail.length) || (pa === pb && out[0].drop)) delete out[i].drop;
+      // (paragraphs copied in OpenPub bring their own)
+      if (own) { if (tail.length && head.length && pa === pb) delete out[L].drop; }
+      else for (let i = 1; i <= L; i++) if (!(i === L && tail.length) || (pa === pb && out[0].drop)) delete out[i].drop;
       for (const p of out) p.runs = fill(fullRuns(p.runs));
     }
     ps.splice(pa, pb - pa + 1, ...out);
@@ -4423,7 +4608,7 @@
     if (!add.length) return false;
     pushUndo(m.page);
     undoStack[undoStack.length - 1].edit = m;
-    const end = insertParas(owner, m.sel.a, m.sel.b, add);
+    const end = insertParas(owner, m.sel.a, m.sel.b, add, got.own);
     rerender(m.page);
     resumeEdit({ page: m.page, i: m.i, n: m.n, sel: { a: end, b: end } });
     if (got.styled && plain && prefs.pastechip) showPasteChip(plain);
@@ -4497,6 +4682,7 @@
       showNotes([got.pictures ? 'There is no text in that document, only pictures. Add pictures with Insert > Picture.' : 'There is no text in that file.'], 8000);
       return false;
     }
+    cancelTool();
     // where: the cursor, or the end of the selected box, or a new box
     let place = null, own = false;
     if (editing) {
@@ -4653,6 +4839,15 @@
     const r = s.getRangeAt(0);
     return { a: toOffset(editing.flow, r.startContainer, r.startOffset), b: toOffset(editing.flow, r.endContainer, r.endOffset) };
   }
+  /** The object in `shape` (itself, or one in a group) that has this text. */
+  const leafOf = (shape, owner) => leaves([shape]).find((s) => owners(s).includes(owner)) || shape;
+  /** Where a text body is, by the number of its object: for what has no mark (linked boxes: -1), and
+   * for finding it wherever the object has gone. */
+  function textAt(shape, owner, range) {
+    const s = leafOf(shape, owner);
+    return { seq: s.seq, n: owners(s).indexOf(owner), sel: range || null };
+  }
+  const ownWords = (o) => o.paras.map((p) => p.runs.map((r) => (r.field ? '\u0001' + r.field : plainOf(r.text || ''))).join('')).join('\n');
   /** The mark of the text being typed and its cursor (null for linked boxes). */
   function editMark() {
     if (!editing || editing.owner._commit) return null;
@@ -4674,23 +4869,43 @@
   function onEditBefore(e) {
     const ed = editing;
     if (!ed || ed.piece || e.isComposing) return;
+    keepOutOfBullets();
     const t = e.inputType || '';
     const kind = t === 'insertText' ? 'type' : t.startsWith('delete') ? 'del' : 'other';
     const word = kind === 'type' && /\S/.test(e.data || '');
     // (small text above a word ends where the word ends: what is typed after it has none)
-    if (kind === 'type' && e.data && pastGuide()) {
+    // (the whole word that is put right, not its first letter only)
+    if (kind === 'del') ed.cutLink = cutsLink(t);
+    const mending = word && !ed.moved && ((ed.changed && ed.kind === 'del' && ed.cutLink) || !!ed.mending);
+    ed.mending = mending;
+    const past = kind === 'type' && e.data && (pastGuide() ? { guide: null } : !mending && pastLink());
+    // (a new word starts a piece once the piece has a word in it: spaces go with the word before)
+    const piece = () => {
+      if (ed.changed && (ed.moved || kind === 'other' || kind !== ed.kind || (word && ed.gap && ed.worded))) stepEdit();
+      if (!ed.changed) { ed.sel0 = caretNow(); ed.worded = false; }
+      if (word) ed.worded = true;
+      ed.kind = kind;
+      ed.gap = kind === 'type' && !word;
+    };
+    // (a link ends where its words end too; a letter put right at its end is still part of it)
+    if (past) {
       e.preventDefault();
-      nextLook({ guide: null });
+      piece();
+      nextLook(past);
+      ed.moved = false;
       document.execCommand('insertText', false, e.data);
       return;
     }
-    // (a new word starts a piece once the piece has a word in it: spaces go with the word before)
-    if (ed.changed && (ed.moved || kind === 'other' || kind !== ed.kind || (word && ed.gap && ed.worded))) stepEdit();
-    if (!ed.changed) { ed.sel0 = caretNow(); ed.worded = false; }
-    if (word) ed.worded = true;
-    ed.kind = kind;
+    // (Backspace at the start of a list line takes the line out of the list, and so does Enter in
+    // one with nothing in it, as in Publisher; 0.4.22: the bullet went, and came back)
+    if ((t === 'deleteContentBackward' || t === 'insertParagraph') && listLine(t === 'insertParagraph')) {
+      e.preventDefault();
+      clearList();
+      return;
+    }
+    piece();
     ed.moved = false;
-    ed.gap = kind === 'type' && !word;
+    const passed = (t === 'deleteContentBackward' || t === 'deleteContentForward') && pastHidden(t === 'deleteContentBackward');
     // (one Backspace takes the tab or field, not the empty piece of text behind it)
     const held = t === 'deleteContentBackward' && heldBefore();
     if (held) {
@@ -4700,8 +4915,34 @@
       document.execCommand('delete');
     } else if (t === 'deleteContentBackward' || t === 'deleteContentForward') {
       const at = pastGap(t === 'deleteContentBackward');
-      if (at) { e.preventDefault(); window.getSelection().collapse(at[0], at[1]); document.execCommand(t === 'deleteContentBackward' ? 'delete' : 'forwardDelete'); }
+      if (at) { window.getSelection().collapse(at[0], at[1]); pastHidden(t === 'deleteContentBackward'); }
+      if (at || passed) { e.preventDefault(); document.execCommand(t === 'deleteContentBackward' ? 'delete' : 'forwardDelete'); }
     }
+  }
+  /** Moves the cursor (or, with `extend`, the end of what is selected) past the marks beside it where
+   * a word may be divided: nobody sees them, and an arrow key, Backspace or Delete spent a press on
+   * each (0.4.22). True if there were any. */
+  function pastHidden(back, extend) {
+    const s = window.getSelection(), hidden = /[\u00ad\u200b\u2060\u2063]/;
+    let n = s.focusNode, o = s.focusOffset, moved = false;
+    if (!editing || !n || n.nodeType !== 3 || !editing.flow.contains(n) || !(extend || s.isCollapsed)) return false;
+    const plain = (x) => { const p = x && x.nodeType === 3 && x.parentElement; return !!p && p.matches('[data-r]') && !p.matches('.op-hold, .op-tab, [data-field]'); };
+    if (!plain(n)) return false;
+    for (;;) {
+      if (back ? o > 0 : o < n.data.length) {
+        if (!hidden.test(n.data[back ? o - 1 : o])) break;
+        o += back ? -1 : 1;
+        moved = true;
+        continue;
+      }
+      // (a word of two looks: the mark may be the first or last thing in the next piece)
+      const e = back ? n.parentElement.previousSibling : n.parentElement.nextSibling, x = e && e.nodeType === 1 && e.childNodes.length === 1 ? e.firstChild : null;
+      if (n.parentElement.childNodes.length !== 1 || !plain(x) || !x.data || !hidden.test(x.data[back ? x.data.length - 1 : 0]) || !plainOf(x.data)) break;
+      n = x;
+      o = back ? x.data.length : 0;
+    }
+    if (moved) { if (extend) s.extend(n, o); else s.collapse(n, o); }
+    return moved;
   }
   /** The cursor is beside the spacer by which a word jumps a picture: the place on its other side,
    * [text, offset], so that Backspace and Delete take a letter and not the spacer (0.4.21). */
@@ -4726,6 +4967,54 @@
     const next = at.nextElementSibling;
     return !(next && next.dataset.r && guideOf(JSON.parse(next.dataset.r)) === guideOf(JSON.parse(at.dataset.r)));
   }
+  /** With the cursor at the very end of linked words: the look for what is typed next, that of the
+   * words before the link. */
+  function pastLink() {
+    const at = lookAtCaret(), now = at && JSON.parse(at.dataset.r || '{}');
+    if (!now || !now.link) return false;
+    const s = window.getSelection(), r = document.createRange();
+    r.selectNodeContents(at);
+    r.setStart(s.anchorNode, s.anchorOffset);
+    if (plainOf(r.toString())) return false;
+    // (the empty pieces of text beside a tab or field are passed over)
+    let next = at.nextElementSibling;
+    while (next && !plainOf(next.textContent) && !next.matches('.op-tab, .op-obj, [data-field]')) next = next.nextElementSibling;
+    if (next && next.dataset.r && JSON.parse(next.dataset.r).link === now.link) return false;
+    // (the nearest words before it, or else after it)
+    const div = at.closest('.op-para'), all = div ? [...div.querySelectorAll('[data-r]')] : [], i = Math.max(0, all.indexOf(at));
+    const plain = [...all.slice(0, i).reverse(), ...all.slice(i + 1)].map((x) => JSON.parse(x.dataset.r)).find((x) => !x.link && x.color);
+    return { link: null, underline: false, underline_style: null, color: plain ? plain.color : String(now.color).toLowerCase() === LINK_BLUE ? '#000000' : now.color };
+  }
+  /** Whether what is about to be deleted ends in the words of a link (not a full stop after them). */
+  function cutsLink(type) {
+    const s = window.getSelection(), c = caretNow();
+    if (!c) return false;
+    const r = s.getRangeAt(0), forward = s.isCollapsed && /Forward$/.test(type), div = paraDivs(editing.flow)[forward ? c.a.p : c.b.p];
+    if (!div) return false;
+    // (the words of the paragraph on that side of the cursor: a line end that goes, a tab or a line
+    // break isn't part of the link)
+    const q = document.createRange(), box = document.createElement('div');
+    q.selectNodeContents(div);
+    if (forward) q.setStart(r.startContainer, r.startOffset);
+    else {
+      if (!s.isCollapsed && c.a.p === c.b.p) q.setStart(r.startContainer, r.startOffset);
+      q.setEnd(r.endContainer, r.endOffset);
+    }
+    // (inside one piece of text only its letters are copied: its look is that of the piece)
+    const n = q.commonAncestorContainer, look = (n.nodeType === 1 ? n : n.parentElement).closest('[data-r]');
+    box.append(q.cloneContents());
+    const runs = readRuns(box, look ? JSON.parse(look.dataset.r) : DEFAULT_RUN).filter((x) => x.object || x.field || x.text), run = runs[forward ? 0 : runs.length - 1];
+    return !!run && !!run.link && !/[\t\n]/.test(forward ? run.text[0] : run.text[run.text.length - 1]);
+  }
+  /** Whether the cursor is at the start of a list line (`empty`: of one with nothing in it). */
+  function listLine(empty) {
+    const s = window.getSelection(), c = s.isCollapsed && caretNow(), d = c && c.a.o === 0 && paraDivs(editing.flow)[c.a.p];
+    if (!d || !d.querySelector(':scope > .op-bullet')) return false;
+    if (!empty) return true;
+    // (an empty line holds a line break, for the cursor to stand in)
+    const runs = readRuns(d, DEFAULT_RUN), last = runs[runs.length - 1];
+    return !runs.some((r) => r.object || r.field || plainOf(r === last ? (r.text || '').replace(/\n$/, '') : r.text || ''));
+  }
   /** Ends a piece of typing: it becomes a step for Undo, and the typing goes on. */
   function stepEdit() {
     const ed = editing;
@@ -4737,18 +5026,25 @@
     ed.owner.paras = JSON.parse(ed.before);
     pushUndo(ed.page);
     undoStack[undoStack.length - 1].edit = ownerMark(ed.page, ed.owner, ed.sel0);
+    if (ed.unmeasured) undoStack[undoStack.length - 1].rows = ed.unmeasured;
     ed.owner.paras = paras;
     // (each step has the sizes its words need: undone one at a time, they still fit)
     const td = ed.flow.closest('td.op-sided');
     if (td) takeSides(ed.page, td.closest('.op-shape').opShape, [ed.owner]); // (a table can stand in a line of the box)
+    const table = !td && tableOfOwner(ed.shape, ed.owner);
+    if (table) takeHeight(ed.page, table);
+    if (table && OpenPub.mergeRow && hasFields(table)) ed.unmeasured = table.seq; // (Undo of the next step measures it)
     ed.before = ed.read = after;
     ed.wasClean = false;
+    ed.stepped = true;
     ed.sel0 = caretNow();
   }
   /** Puts text in at the cursor as a piece of its own (something pasted, a symbol). */
   function insertPiece(text) {
     const from = editing && caretNow();
     pieceOf(() => {
+      const past = pastLink();
+      if (past) nextLook(past);
       document.execCommand('insertText', false, text);
       const to = from && /\n/.test(text) && caretNow();
       if (!to) return;
@@ -4777,6 +5073,7 @@
     ed.kind = 'piece';
     ed.gap = false;
     ed.moved = false;
+    if (editing === ed) relist();
     if (editing === ed && staleDrop()) refreshEdit();
   }
   /** Corrects what was just typed, as Publisher's AutoCorrect does (0.4.8; the rules are in
@@ -4858,6 +5155,7 @@
     const inOrder = () => t.cells.slice().sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0);
     const at = inOrder().indexOf(ed.owner) + dir;
     if (at < 0) return;
+    const from = caretNow();
     commitEdit();
     let cell = inOrder()[at];
     if (!cell) {
@@ -4866,14 +5164,19 @@
       const end = cellAt(t, last, 0);
       if (!end) return;
       setCells(page, sh, end);
-      insertRows(true);
+      insertRows(true, 1); // (one, also beside a cell that is merged over several rows)
       cell = cellAt(t, last + 1, 0);
       if (!cell) return;
+      // (Undo of the new row: the cursor goes back to the cell it came from, 0.4.22)
+      const step = undoStack[undoStack.length - 1], o = ed.owner, g = { r0: o.r0, r1: o.r1, c0: o.c0, c1: o.c1 };
+      if (masterMode) step.at = textAt(sh, o, from); else step.edit = ownerMark(page, o, from);
+      if (step.cells) step.cells = { seq: step.cells.seq, range: g, anchor: Object.assign({}, g) };
     }
     const flow = findFlow(page, sh, cell);
     if (flow) startEdit(page, sh, flow, null, { a: { p: 0, o: 0 }, b: { p: 1e6, o: 1e9 } });
   }
 
+  let typedIn = null; // the object last typed in, until something is clicked
   function commitEdit() {
     if (!editing) return;
     const ed = editing;
@@ -4892,18 +5195,22 @@
     ed.flow.contentEditable = 'false';
     const paras = readFlow(ed.flow, ed.owner.paras);
     const after = JSON.stringify(paras);
+    if (after !== ed.read || ed.stepped) typedIn = sel && selTops()[0] ? selTops()[0].seq : null;
     // (the text of linked boxes on other pages changes too)
     const many = ed.owner._commit ? storyPagesOf([ed.shape]) : null;
     if (after !== ed.read) {
       // record the page as it was before typing started
       ed.owner.paras = JSON.parse(ed.before);
       if (many) pushUndo(); else pushUndo(ed.page);
-      if (!many && !masterMode) undoStack[undoStack.length - 1].edit = ownerMark(ed.page, ed.owner, ed.sel0);
+      const step = undoStack[undoStack.length - 1], m = !many && !masterMode && ownerMark(ed.page, ed.owner, ed.sel0);
+      if (ed.unmeasured) step.rows = ed.unmeasured;
+      if (m) step.edit = m; else if (ed.sel0) step.at = textAt(ed.shape, ed.owner, ed.sel0); // (linked boxes, also on one page, have no mark)
       ed.owner.paras = paras;
     } else if (ed.wasClean) {
       setDirty(false); // typed and taken out again
     }
-    if (after === ed.read) sidesWas = null; // (no step to keep a table's new sizes in)
+    if (after === ed.read) { sidesWas = null; if (!ed.stepped && !ed.late) rowsWas = null; } // (no step to keep a table's new sizes in)
+    if (ed.late && rowsWas) for (const s of tablesIn(doc.pages[ed.page].shapes)) if (JSON.stringify(s.table).includes('"font":' + JSON.stringify(ed.late))) rowsWas.delete(s.seq);
     if (many) many.forEach(rerender); else rerender(ed.page);
   }
 
@@ -5053,7 +5360,7 @@
     if (!target) return;
     const paraFn = change.para || ('align' in change ? (p) => { p.align = change.align; } : null);
     const whole = !!change.wholeParas;
-    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas' && key !== 'recase' && key !== 'first' && key !== 'then');
+    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas' && key !== 'recase' && key !== 'first' && key !== 'then' && key !== 'caret');
     const art = lettering().filter(() => change.recase || ['font', 'bold', 'italic'].some((key) => key in change));
     if (!textSel && !art.length && !targetOwners().length) { syncToolbar(); return; } // (no words: nothing to change)
     const many = storyPagesOf(textSel ? [textSel.shape] : sel.shapes);
@@ -5115,6 +5422,7 @@
     if (many) many.forEach(rerender); else rerender(target.page);
     if (change.then) change.then();
     if (resume) {
+      if (change.caret && resume.sel) change.caret(resume.sel);
       const flow = findFlow(resume.page, resume.shape, resume.owner) || (resume.owner._commit && chainFlow(resume.page, resume.shape));
       if (flow) startEdit(resume.page, resume.shape, flow, null, resume.sel);
     }
@@ -5240,7 +5548,7 @@
     let resume = null;
     if (editing) {
       captureSelection();
-      resume = editMark();
+      resume = textMark();
       commitEdit();
     }
     const at = textSel && { owner: liveOwner(textSel.page, textSel.shape, textSel.owner), shape: textSel.shape, page: textSel.page, a: textSel.a, b: textSel.b };
@@ -5249,8 +5557,22 @@
     return { resume, at };
   }
   function backToText(f) {
-    if (f.resume) resumeEdit(f.resume);
+    if (f.resume) takeUp(f.resume);
     else view.focus();
+  }
+  /** Where the typing is, to take it up again with `takeUp`. (A linked box has no mark: its text
+   * is found again by the box, 0.4.15.) */
+  function textMark() {
+    return editMark() || (editing.owner._commit ? { linked: true, page: editing.page, shape: editing.shape, sel: caretNow(), from: editing.owner._range && editing.owner._range[0] } : null);
+  }
+  /** Takes the typing up where it was, or at `at`. */
+  function takeUp(m, at) {
+    if (!m.linked) { resumeEdit(Object.assign({}, m, at ? { sel: { a: at, b: at } } : {})); return; }
+    // (the words put in may have gone on into the next box: found by their place in the story)
+    const r = m.from, s = at ? { a: at, b: at } : m.sel, g = (q) => (q.p === 0 ? { p: r.p, o: r.o + q.o } : { p: r.p + q.p, o: q.o });
+    if (s && r && chainOf(m.shape)) { resumeStory(m, { a: g(s.a), b: g(s.b) }); return; }
+    const flow = chainFlow(m.page, m.shape);
+    if (flow) startEdit(m.page, m.shape, flow, null, s || TEXT_END);
   }
 
   // ---- small text above a word (0.4.3): Publisher's phonetic guide ----------------------------
@@ -5677,7 +5999,9 @@
           u.cut = c.map((v, n) => Math.max(0, Math.min(v, u.cut ? u.cut[n] : 1)));
           if (s.qr) u.keep = true;
         }
-        fill(s.fill, s.w, s.h);
+        // (a picture that stays upright in a turned shape is spread over more than the shape, 0.4.22)
+        const box = s.fill && s.fill.upright ? OpenPub.uprightBox(s, s.w, s.h) : { W: s.w, H: s.h };
+        fill(s.fill, box.W, box.H);
         walk(s.children);
         if (s.text) paras(s.text.paras);
         if (s.table) for (const c of s.table.cells) { fill(c.fill, s.w, s.h); paras(c.paras); }
@@ -6174,6 +6498,7 @@
       const w = Math.min(150, doc.width * 0.4), h = w * 0.75, p = visibleSpot(w, h);
       addShape({ kind: 'shape', shape_type: 1, x: p.x, y: p.y, w, h, placeholder: true, merge_picture: name }, false);
     }
+    typedIn = sel && selTops()[0] ? selTops()[0].seq : null; // (as a box just typed in: not chosen as the block)
     askPictures(!!mail.folder);
   }
   /** Fetches the pictures the list names, from a folder the user picks (`again`: the same one). */
@@ -6226,7 +6551,8 @@
     const edges = (s) => { const r = aabb(s); return { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }; };
     const marked = own.find((s) => s.merge_area && on(s));
     let list = marked ? [marked] : null;
-    if (!list && sel && sel.page === pi && selTops().some(on)) list = own.filter((s) => selTops().includes(s));
+    // (what is selected; but one box among others with fields is the one just typed in, not the whole block, 0.4.22)
+    if (!list && sel && sel.page === pi && selTops().some(on) && (selTops().length > 1 || selTops()[0].seq !== typedIn || selTops()[0].kind === 'group' || own.filter(on).length === 1)) list = own.filter((s) => selTops().includes(s));
     if (!list) list = own.filter(on);
     if (!list.length) return null;
     const box = (l) => { const b = l.map(edges); return { x0: Math.min(...b.map((r) => r.x0)), y0: Math.min(...b.map((r) => r.y0)), x1: Math.max(...b.map((r) => r.x1)), y1: Math.max(...b.map((r) => r.y1)) }; };
@@ -6253,7 +6579,7 @@
     // (person: which row a field's nth place takes)
     const filled = (pi, list, person) => {
       const src = doc.pages[pi], shapes = clone(list), hit = new Set();
-      for (const s of leaves(shapes)) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
+      for (const s of leaves(shapes)) { OpenPubMerge.eachField([s], owners, () => hit.add(s.seq)); if (s.merge_picture) hit.add(s.seq); }
       // (lines of nothing but words from the list: gone from a copy that has none of them)
       const lines = [], there = (name) => (mergeColumn(name) >= 0 ? '' : undefined);
       for (const s of inTree(shapes)) for (const o of owners(s)) for (const p of o.paras) if (OpenPub.emptyLine(p, there)) lines.push([o, p, p.runs.filter((r) => OpenPubMerge.nameOf(r.field) != null)]);
@@ -6280,7 +6606,8 @@
         const fit = leaves([t]).filter((s) => hit.has(s.seq) && s.text && s.text.fit && !s.wordart && s.kind !== 'table' && !live.has(s.text.story));
         // (and cells with words on their side made long enough for them)
         const side = leaves([t]).filter((s) => hit.has(s.seq) && sideCells(s).length);
-        if (!fit.length && !side.length) continue;
+        const tabs = leaves([t]).filter((s) => hit.has(s.seq) && s.kind === 'table' && s.table);
+        if (!fit.length && !side.length && !tabs.length) continue;
         const at = src.shapes.findIndex((x) => x.seq === t.seq), keep = src.shapes[at];
         src.shapes[at] = t;
         fitting = true;
@@ -6288,8 +6615,25 @@
           layoutAgain(pi);
           for (const s of side) { const el = shapeEl(pi, s); if (el && el.querySelector('table')) { OpenPub.layTurned(el, { whole: () => true, widen: true }); takeSides(pi, s, sideCells(s)); } }
           for (const s of fit) fitOne(pi, s);
+          for (const s of tabs) takeHeight(pi, s);
         } finally { src.shapes[at] = keep; fitting = false; for (const s of fit) fitExact.delete(s.seq); }
         layoutAgain(pi);
+      }
+      // (something of the master page with a person's words or picture in it is that page's own: the
+      // master page's things are the same on all its pages, and a change to them goes everywhere, 0.4.22)
+      // (with all that lies over it: what is in front stays in front, and words go round what they went round)
+      const lowest = shapes.findIndex((t) => t.from_master && leaves([t]).some((s) => hit.has(s.seq)));
+      if (lowest < 0) return shapes;
+      const mine = shapes.filter((t, i) => i >= lowest && t.from_master);
+      const first = doc.hide_first_number && !pi && ((!fill && how !== 'catalogue') || person(0) === 0);
+      for (const t of mine) {
+        for (const s of inTree([t])) {
+          delete s.from_master;
+          delete s.home;
+          delete s.ref;
+          if (first) for (const o of owners(s)) for (const p of o.paras) for (const r of p.runs) if (r.field === 'page') { r.text = ''; delete r.field; }
+        }
+        delete t.role;
       }
       return shapes;
     };
@@ -6315,10 +6659,11 @@
       out.push(pg);
     };
     const copy = (pi, person, stories) => add(pi, filled(pi, doc.pages[pi].shapes, person), stories);
+    const once = new Map(); // (text that goes on from page to page does so in the first copy of each, 0.4.22)
     if (how === 'catalogue') {
       doc.pages.forEach((p, pi) => {
         const b = catalogueBlock(pi);
-        if (!b) { copy(pi, () => 0, new Map()); return; }
+        if (!b) { copy(pi, () => 0, once); return; }
         const before = p.shapes.slice(0, p.shapes.indexOf(b.list[0])), after = p.shapes.filter((s) => !b.list.includes(s) && !before.includes(s));
         for (let at = 0; at < rows.length; at += b.across * b.down) {
           const items = [];
@@ -6328,14 +6673,14 @@
             restory(one);
             items.push(...one);
           }
-          add(pi, [...filled(pi, before, () => at), ...items, ...filled(pi, after, () => at)], new Map());
+          add(pi, [...filled(pi, before, () => at), ...items, ...filled(pi, after, () => at)], at ? new Map() : once);
           if (at) delete out[out.length - 1].section;
         }
       });
     } else if (fill) {
       doc.pages.forEach((p, pi) => {
         const n = placesOn(p.shapes);
-        for (let at = 0; at === 0 || (n && at < rows.length); at += n || 1) { copy(pi, (nth) => at + nth, new Map()); if (at) delete out[out.length - 1].section; }
+        for (let at = 0; at === 0 || (n && at < rows.length); at += n || 1) { copy(pi, (nth) => at + nth, at ? new Map() : once); if (at) delete out[out.length - 1].section; }
       });
     } else {
       rows.forEach((_, at) => { const stories = new Map(); doc.pages.forEach((p, pi) => {
@@ -6761,8 +7106,7 @@
     let resume = null;
     if (editing) {
       captureSelection();
-      // (a linked box has no mark: its text is found again by the box, 0.4.15)
-      resume = editMark() || (editing.owner._commit ? { linked: true, page: editing.page, shape: editing.shape, sel: caretNow(), from: editing.owner._range && editing.owner._range[0] } : null);
+      resume = textMark();
       commitEdit();
     }
     let text = null, was = '';
@@ -6835,18 +7179,9 @@
       } else setLink(u);
     }
     if (f.resume) {
-      const at = end || (f.text && f.text.b);
-      if (f.resume.linked) {
-        // (the words put in may have gone on into the next box: found by their place in the story)
-        const m = f.resume, r = m.from, s = at ? { a: at, b: at } : m.sel, g = (q) => (q.p === 0 ? { p: r.p, o: r.o + q.o } : { p: r.p + q.p, o: q.o });
-        if (s && r && chainOf(m.shape)) resumeStory(m, { a: g(s.a), b: g(s.b) });
-        else {
-          const flow = chainFlow(m.page, m.shape);
-          if (flow) startEdit(m.page, m.shape, flow, null, s || TEXT_END);
-        }
-      } else resumeEdit(Object.assign({}, f.resume, at ? { sel: { a: at, b: at } } : {}));
+      takeUp(f.resume, end || (f.text && f.text.b));
       // (what is typed after a link that was put in isn't part of it)
-      if (end && f.text.cursor && editing) nextLook(end.look);
+      if (end && editing) nextLook(end.look);
     }
     else if (f.back && f.back.isConnected && f.back !== document.body) f.back.focus();
     else view.focus();
@@ -7006,7 +7341,7 @@
     // (letters of WordArt take the look of other WordArt; an object, that of an object)
     if (t.look && shape.kind !== 'table' && !shape.wordart === (t.look.kind !== 'wordart')) {
       // (a picture or line has no fill of its own to take)
-      if (shape.kind !== 'picture' && shape.kind !== 'line' && t.look.kind !== 'line') {
+      if (shape.kind !== 'picture' && shape.kind !== 'line' && t.look.kind !== 'line' && (t.look.fill || t.look.kind !== 'picture')) {
         if (t.look.fill) shape.fill = clone(t.look.fill); else delete shape.fill;
       }
       if (t.look.line) shape.line = clone(t.look.line); else if (shape.kind !== 'line') delete shape.line;
@@ -8224,6 +8559,7 @@
   /** Lines objects up: with each other when several are selected, with the page when one is
    * (or with the page or its margins, whichever "Line up with" says). */
   function alignSel(mode) {
+    if (editing) return keepOn(() => alignSel(mode));
     if (!sel || !doc || lockedSel()) return;
     commitEdit();
     let { x0, y0, x1, y1 } = alignBox();
@@ -8254,6 +8590,7 @@
    * are and the gaps between become equal. With "Line up with" the page or the margins, they
    * are spread from one side to the other. Says whether anything could be done. */
   function distributeSel(axis) {
+    if (editing) return keepOn(() => distributeSel(axis));
     if (!sel || !doc) return false;
     const wide = alignTo !== 'auto';
     if (sel.shapes.length < (wide ? 2 : 3)) {
@@ -8590,6 +8927,7 @@
     return true;
   }
   function setPageBackground(color, all, fill, sc) {
+    if (editing) return keepOn(() => setPageBackground(color, all, fill, sc));
     if (!doc) return;
     commitEdit();
     const set = (pg) => { delete pg.background_fill; delete pg.background_sc; if (color) pg.background = color; else delete pg.background; if (sc && color) pg.background_sc = sc; if (fill) pg.background_fill = clone(fill); };
@@ -8660,6 +8998,7 @@
   /** Changes this page's border as one step: `change(borders)` alters them and gives back a new one
    * to put on the page, if there is one. False: it is locked. */
   function changeBorder(change) {
+    if (editing) return keepOn(() => changeBorder(change));
     commitEdit();
     const was = bordersOf(current);
     if (was.some((s) => s.locked)) { showNotes(["This page's border is locked in place. Right-click it and choose Unlock first."], 5000); return false; }
@@ -8769,6 +9108,7 @@
   }
   /** Every page gets this page's border (`off`: no page has one). */
   function borderEverywhere(off) {
+    if (editing) return keepOn(() => borderEverywhere(off));
     if (!doc || masterMode) return;
     commitEdit();
     const mine = off ? [] : bordersOf(current), pages = doc.pages.map((p, i) => i).filter((i) => (off || i !== current) && (mine.length || bordersOf(i).length));
@@ -9118,6 +9458,18 @@
         for (const was of sidesWas.values()) for (const q of [...was]) if (q.includes(mark)) was.delete(q);
         for (let i = 0; i < doc.pages.length; i++) keepSides(i);
       }
+      if ((added.length || met) && editing) editing.late = v; // (measured when the typing ends)
+      // (and so were the rows of tables: only those of the pages that step was about)
+      if ((added.length || met) && doc && !editing && rowsWas) {
+        const mark = '"font":' + JSON.stringify(v);
+        doc.pages.forEach((p, i) => {
+          const list = sheets[i] ? tablesIn(p.shapes).filter((s) => rowsWas.has(s.seq) && JSON.stringify(s.table).includes(mark)) : [];
+          if (!list.length) return;
+          if (!sheets[i].rendered) renderSheet(sheets[i], true);
+          for (const s of list) rowsWas.delete(s.seq);
+          keepRows(i);
+        });
+      }
     });
   }
   function choosePick(value) {
@@ -9318,6 +9670,7 @@
   const hyphenTargets = () => (sel ? sel.shapes.filter((s) => s.text && s.kind !== 'table' && !s.wordart) : []);
   /** Splits long words with a hyphen in the selected text, or stops doing so; in linked boxes, all through the story. */
   function toggleHyphens() {
+    if (editing) return keepOn(() => toggleHyphens());
     const list = hyphenTargets();
     if (!list.length) return;
     commitEdit();
@@ -9368,6 +9721,7 @@
   }
   function keepFits(i) {
     keepSides(i);
+    keepRows(i);
     if (!fitWas || fitting || editing || masterMode) return;
     const chains = OpenPub.storyChains(doc);
     const list = leaves(doc.pages[i].shapes).filter((sh) => sh.text && sh.text.fit && sh.kind !== 'table' && !sh.wordart && !chains.has(sh.text.story)
@@ -9376,9 +9730,11 @@
     fitting = true;
     try { for (const sh of list) fitOne(i, sh); } finally { fitting = false; }
     // (what is known of the other pages stays: they may still have to be fitted)
-    const was = fitWas, sides = sidesWas;
+    const was = fitWas, sides = sidesWas, rows = rowsWas, on = rowsOf;
     noteFits(i);
     sidesWas = sides;
+    rowsWas = rows;
+    rowsOf = on;
     for (const [q, v] of was) if (!fitWas.has(q)) fitWas.set(q, v);
     if (sel && sel.page === i) showSel();
   }
@@ -9392,8 +9748,53 @@
   const sideCells = (sh) => (sh.kind === 'table' && sh.table ? sh.table.cells.filter((c) => c.rotate) : []);
   /** The tables in a list of objects, also those that stand in a line of words. */
   const tablesIn = (list) => leaves(list).flatMap((s) => [s, ...tablesIn(owners(s).flatMap((o) => o.paras.flatMap((p) => p.runs.map((r) => r.object).filter(Boolean))))]).filter((s) => s.kind === 'table' && s.table);
+  // Rows are drawn as tall as their words need. The box of the table goes with them (0.4.22: it
+  // stayed as it was made, so the last rows lay outside it). The rows themselves keep the height
+  // they were made: words that go, a new row, a person's own words in a copy then need no care.
+  let rowsWas = null; // table -> as it was before the change
+  let rowsOf = null;  // the pages that change is about (null: all of them)
+  const tableSig = (sh) => JSON.stringify(sh.table) + sh.h;
+  const drawnRows = (i, sh) => { const ys = rowEdges(i, sh); return sh.table.rows.map((v, r) => { const h = ys[r + 1] - ys[r]; return h > v + 0.8 ? Math.round(h * 100) / 100 : v; }); }; // (what is laid out is in whole pixels)
+  const hasFields = (sh) => sh.table.cells.some((c) => c.paras.some((p) => p.runs.some((r) => OpenPubMerge.nameOf(r.field) != null)));
+  /** Makes the box of a table as high as it is drawn: true if it wasn't. */
+  function takeHeight(i, sh) {
+    const t = sh.table, el = t && shapeEl(i, sh);
+    if (!el || !el.querySelector('table')) return false; // (a table in a line of a text box: that box is the object)
+    // (one person's words are shown in it: keepRows measures it with the names of the fields)
+    if (OpenPub.mergeRow && hasFields(sh)) return false;
+    const h = drawnRows(i, sh).reduce((x, y) => x + y, 0);
+    if (Math.abs(h - sh.h) < 0.05) return false;
+    fitTable(sh, i, h);
+    return true;
+  }
+  function keepRows(i) {
+    if (!rowsWas || editing || !sheets[i] || !sheets[i].rendered || (rowsOf && !rowsOf.has(i))) return;
+    // (one just put on the page has none)
+    const list = tablesIn(doc.pages[i].shapes).filter((sh) => rowsWas.get(sh.seq) !== tableSig(sh));
+    if (!list.length) return;
+    // (in the preview of one person's copy: its height is that with the names of the fields, as it
+    // is when the preview ends)
+    const row = OpenPub.mergeRow, pic = OpenPub.mergePicture, own = !!row && list.some(hasFields);
+    let some = false;
+    try {
+      if (own) { OpenPub.mergeRow = OpenPub.mergePicture = null; renderSheet(sheets[i], true); }
+      for (const sh of list) {
+        if (takeHeight(i, sh)) some = true;
+        rowsWas.set(sh.seq, tableSig(sh));
+      }
+    } finally {
+      if (own) { OpenPub.mergeRow = row; OpenPub.mergePicture = pic; }
+    }
+    if (!some && !own) return;
+    if (some && masterMode) spreadMaster(i, masterPeers(i));
+    renderSheet(sheets[i], true);
+    if (sel && sel.page === i) showSel();
+  }
   function noteSides(page) {
     sidesWas = new Map();
+    rowsWas = new Map();
+    rowsOf = page == null ? null : new Set([].concat(page));
+    for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of tablesIn(p.shapes)) rowsWas.set(sh.seq, tableSig(sh));
     for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of tablesIn(p.shapes)) sidesWas.set(sh.seq, new Set([...(sidesWas.get(sh.seq) || []), ...sideCells(sh).map((c) => sideSig(sh.table, c))]));
   }
   /** The sizes these turned cells of a table have on the page, kept with it. */
@@ -9440,6 +9841,7 @@
   }
   /** Chooses how the selected boxes keep fitting ('' - they don't), and fits them now. */
   function setFit(how) {
+    if (editing) return keepOn(() => setFit(how));
     const list = fitTargets();
     if (!list.length) return;
     commitEdit();
@@ -9461,10 +9863,12 @@
   }
   const layoutAgain = (page) => { const s = sheets[page]; if (s) renderSheet(s, true); };
   /** Whether a word is wider than the lines of its box (it would be cut in two). */
-  function wordTooWide(sh) {
+  function wordTooWide(page, sh) {
     const t = sh.text, m = t.margins || [0, 0, 0, 0], n = Math.max(1, t.columns || 1);
+    // (as laid out: an oval has less room for words than its box, 0.4.22)
+    const el = shapeEl(page, sh), flow = el && [...el.querySelectorAll('.op-flow')].find((q) => q.opOwner === t);
     const across = t.rotate ? sh.h - m[1] - m[3] : sh.w - m[0] - m[2];
-    const line = (across - (n - 1) * (t.column_gap || 0)) / n;
+    const line = flow ? (flow.opCols ? flow.opCols.w : parseFloat(getComputedStyle(flow).width) * 72 / 96) + 0.05 : (across - (n - 1) * (t.column_gap || 0)) / n;
     return t.paras.some((p) => {
       const wide = line - Math.max(0, p.left || 0) - Math.max(0, p.right || 0);
       let w = 0, room = wide - Math.max(0, p.first || 0); // (the first word: beside its own indent)
@@ -9474,7 +9878,7 @@
         for (const x of parts) {
           if (!x) continue;
           if (/^\s/.test(x)) { w = 0; room = wide; continue; }
-          w += OpenPub.textWidth(r.size ? r : Object.assign({}, r, { size: 11 }), x);
+          w += OpenPub.shownWidth(r.size ? r : Object.assign({}, r, { size: 11 }), x);
           if (w > room) return true;
         }
       }
@@ -9494,7 +9898,7 @@
       runs(sh.text.paras).forEach((r, j) => { r.size = Math.max(6, Math.round(exact[j] * n / max) / 2); });
       bullets(sh.text.paras, n / 2 / max);
       layoutAgain(page);
-      return !overflowing(page, sh) && !wordTooWide(sh);
+      return !overflowing(page, sh) && !wordTooWide(page, sh);
     };
     let lo = 12, hi = 2 * Math.max(6, Math.min(400, Math.ceil(sh.text.rotate ? sh.w : sh.h)));
     if (apply(lo)) while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (apply(mid)) lo = mid; else hi = mid - 1; }
@@ -9554,6 +9958,7 @@
   }
   /** Makes each selected box as tall as its text. */
   function fitBoxToText() {
+    if (editing) return keepOn(() => fitBoxToText());
     const list = fitTargets();
     if (!list.length) return;
     commitEdit();
@@ -9601,6 +10006,7 @@
   }
   /** Makes the text of each selected box smaller, in half-point steps, until it all shows. */
   function shrinkTextToFit() {
+    if (editing) return keepOn(() => shrinkTextToFit());
     const list = fitTargets().filter((sh) => overflowing(sel.page, sh));
     if (!list.length) { showNotes(['The text already fits.'], 3000); return; }
     commitEdit();
@@ -9966,7 +10372,8 @@
   }
   /** The menu of a page in the page list. */
   function showPageCtx(x, y, i) {
-    const m = $('ctxmenu'), add = (...a) => m.appendChild(ctxItem(...a));
+    const m = $('ctxmenu'), here = (run) => () => { if (doc.pages[i]) setCurrent(i, true); run(); };
+    const add = (name, key, run, ...a) => m.appendChild(ctxItem(name, key, here(run), ...a));
     m.textContent = '';
     add('Add a page after this one', '', addPage);
     add('Add a page before this one', '', () => insertPages(1, true));
@@ -10107,7 +10514,7 @@
     addRecentColour(c);
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  function openSwatches(input) {
+  function openSwatches(input, byKey) {
     const p = $('swatchpop');
     p.textContent = '';
     swatchFor = input;
@@ -10118,6 +10525,7 @@
       for (const c of list) {
         const b = document.createElement('button');
         b.style.background = c;
+        b.dataset.c = c;
         b.title = names ? names.get(c) + ' (' + c + ')' : c;
         b.setAttribute('aria-label', names ? names.get(c) : 'Colour ' + c);
         b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -10148,6 +10556,34 @@
     const pr = p.getBoundingClientRect();
     p.style.left = Math.max(4, Math.min(r.left, window.innerWidth - pr.width - 6)) + 'px';
     p.style.top = Math.min(r.bottom + 3, window.innerHeight - pr.height - 6) + 'px';
+    if (byKey) { const all = swatches(); markSwatch(all.find((b) => b.dataset.c && b.dataset.c.toLowerCase() === String(input.value).toLowerCase()) || all[0]); }
+  }
+  // The palette with the keyboard (0.4.22): the keyboard stays where it is (words being typed go on),
+  // and the colour the arrow keys are at is marked, as in the list of fonts.
+  const swatches = () => [...$('swatchpop').querySelectorAll('button')];
+  function markSwatch(b) {
+    for (const x of swatches()) x.classList.toggle('on', x === b);
+    if (!b) return;
+    b.scrollIntoView({ block: 'nearest' });
+    announce(b.getAttribute('aria-label') || b.textContent);
+  }
+  function swatchKey(e) {
+    const all = swatches(), at = all.findIndex((b) => b.classList.contains('on')), b = all[at];
+    // (words being typed: with nothing marked, or a key that isn't for choosing, the typing goes on)
+    const inWords = e.target.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && !['color', 'checkbox', 'radio', 'button'].includes(e.target.type));
+    if (inWords && !['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'].includes(e.key) && !(b && /^(Arrow|Tab$|Enter$| $)/.test(e.key))) { hideSwatches(); return; }
+    const side = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey) ? -1 : e.key === 'ArrowRight' || e.key === 'Tab' ? 1 : 0, up = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (!side && !up && !(b && (e.key === 'Enter' || e.key === ' '))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!b) { if (all.length) markSwatch(all[0]); return; }
+    if (side) { markSwatch(all[(at + side + all.length) % all.length]); return; }
+    if (!up) { if (!e.repeat) b.click(); return; }
+    // (the row above or below, whichever group it is in: the one nearest under it)
+    const r = b.getBoundingClientRect(), rows = all.map((x) => [x, x.getBoundingClientRect()]).filter(([, q]) => (q.top - r.top) * up > 4);
+    if (!rows.length) return;
+    const y = up > 0 ? Math.min(...rows.map(([, q]) => q.top)) : Math.max(...rows.map(([, q]) => q.top)), mid = r.left + r.width / 2;
+    markSwatch(rows.filter(([, q]) => Math.abs(q.top - y) < 4).sort((p, q) => Math.abs(p[1].left + p[1].width / 2 - mid) - Math.abs(q[1].left + q[1].width / 2 - mid))[0][0]);
   }
   function hideSwatches() {
     $('swatchpop').hidden = true;
@@ -10162,7 +10598,7 @@
       if (input.disabled) return;
       if (swatchFor === input) { hideSwatches(); return; }
       closeMenus(input);
-      openSwatches(input);
+      openSwatches(input, e.detail === 0);
     });
     input.addEventListener('change', () => addRecentColour(input.value));
   }
@@ -10172,7 +10608,12 @@
     if (swatchFor && (e.target === swatchFor || (swatchFor.closest('label') && swatchFor.closest('label').contains(e.target)))) return;
     hideSwatches();
   }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('swatchpop').hidden) { hideSwatches(); e.stopPropagation(); e.opDone = true; } }, true);
+  // (the keyboard goes somewhere else, such as to Find: the palette closes)
+  document.addEventListener('focusin', (e) => { if (!$('swatchpop').hidden && !$('swatchpop').contains(e.target) && e.target !== swatchFor) hideSwatches(); }, true);
+  document.addEventListener('keydown', (e) => {
+    if ($('swatchpop').hidden) return;
+    if (e.key === 'Escape') { hideSwatches(); e.stopPropagation(); e.opDone = true; } else if (!e.ctrlKey && !e.altKey && !e.metaKey) swatchKey(e);
+  }, true);
 
   // ---- arrowheads -------------------------------------------------------------------------------
   const TIPS = [['0', 'None'], ['1', 'Triangle'], ['2', 'Pointed'], ['5', 'Open'], ['3', 'Diamond'], ['4', 'Dot']], TIP_SIZES = [['0', 'Small'], ['1', 'Medium'], ['2', 'Large']];
@@ -10235,7 +10676,7 @@
       announce('The QR code is changed.');
       return;
     }
-    if (!at && !qr) { const f = selFrame(); if (f && f.placeholder) { frame = f; page = sel.page; } }
+    if (!at && !qr) { const f = selFrame(); if (f && f.placeholder && (isPark(sel.page) || rowOf(current).includes(sel.page))) { frame = f; page = sel.page; } }
     if (at) {
       const dpr = window.devicePixelRatio || 1;
       const x = at[0] / dpr, y = at[1] / dpr;
@@ -10826,8 +11267,8 @@
     hideSel();
     const pages = new Set(all.map((m) => m.page));
     for (const pg of storyPagesOf(all.map((m) => m.shape)) || []) pages.add(pg);
-    // (boxes whose text is made to fit are fitted again)
-    for (const pg of pages) if (leaves(doc.pages[pg].shapes).some((s) => (s.text && s.text.fit) || sideCells(s).length)) rerender(pg); else redraw(pg);
+    // (boxes whose text is made to fit are fitted again, and the rows of tables may be taller or lower)
+    for (const pg of pages) if (leaves(doc.pages[pg].shapes).some((s) => s.text && s.text.fit) || tablesIn(doc.pages[pg].shapes).length) { if (sheets[pg] && !sheets[pg].rendered) renderSheet(sheets[pg], true); rerender(pg); } else redraw(pg);
     updateButtons();
     syncToolbar();
     $('findmsg').textContent = `Replaced ${all.length} ${all.length === 1 ? 'match' : 'matches'}`;
@@ -11217,6 +11658,8 @@
   }
   function indent(dir) {
     format({ para: (p) => {
+      // (in a list the bullets stop at the edge, and the words keep their distance from them)
+      if (p.bullet && p.first < 0) { p.left = Math.max(-p.first, (p.left || 0) + dir * LIST_INDENT); return; }
       p.left = Math.max(0, (p.left || 0) + dir * LIST_INDENT);
       if ((p.first || 0) < -p.left) p.first = -p.left;
     } });
@@ -11247,10 +11690,30 @@
   }
 
   // ---- drop caps and "Continued on page" (0.3.79) --------------------------------------------
+  /** Whether a paragraph has a first letter to make large (spaces and tabs before it go). */
+  function canDrop(p) {
+    for (const r of p.runs) {
+      if (r.object || r.field) return false;
+      const t = String(r.text || '').replace(/^[ \t\u00a0\u00ad]+/, '');
+      if (t) return !t.startsWith('\n');
+    }
+    return false;
+  }
+  /** Takes the spaces and tabs off the start of a paragraph; how many there were. */
+  function trimStart(p) {
+    let n = 0;
+    while (p.runs.length) {
+      const r = p.runs[0], t = String(r.text || ''), rest = t.replace(/^[ \t\u00a0\u00ad]+/, '');
+      n += visLen(r) - visLen(Object.assign({}, r, { text: rest }));
+      if (rest || p.runs.length === 1) { r.text = rest; break; }
+      p.runs.shift();
+    }
+    return n;
+  }
   /** The drop cap of the paragraph the cursor is in, or of the selected box's first one. */
   function dropNow() {
     const owner = editing ? editing.owner : textSel ? textSel.owner : (targetOwners() || [])[0];
-    const p = wholePara(owner && owner.paras[!editing && !textSel ? 0 : Math.min((editing ? (caretNow() || { a: { p: 0 } }).a.p : textSel.a.p), owner.paras.length - 1)]);
+    const p = wholePara(owner && owner.paras[!editing && !textSel ? Math.max(0, owner.paras.findIndex((q) => q.drop || canDrop(q))) : Math.min((editing ? (caretNow() || { a: { p: 0 } }).a.p : textSel.a.p), owner.paras.length - 1)]);
     return (p && p.drop) || null;
   }
   /** The boxes made taller for a large first letter: seq -> { from, to } (their heights). */
@@ -11267,8 +11730,13 @@
     // (a box that already shows less than all of its words is left alone, and so are linked boxes,
     // boxes with a Text fit of their own, and words in a table or in a box in the text)
     const boxes = !spot ? [] : (caret ? [spot.shape] : leaves(sel.shapes)).filter((s) => s && s.text && s.kind !== 'table' && !s.wordart && !s.locked && !s.text.fit && !chains.has(s.text.story) && (!caret || spot.owner === s.text));
+    if (lines) {
+      const ps = editing ? readFlow(editing.flow, editing.owner.paras) : textSel ? textSel.owner.paras : null, t = editing ? caretNow() : textSel;
+      const some = ps ? (t ? ps.slice(t.a.p, t.b.p + 1) : ps) : targetOwners().flatMap((o) => o.paras);
+      if (!some.some(canDrop)) { showNotes(['Click in a paragraph that starts with a letter first.'], 6000); return; }
+    }
     const made = [], dots = new Map();
-    let whole = [], tall = false, least = lines;
+    let whole = [], tall = false, least = lines, gone = 0;
     const shows = (s) => { const b = textBottom(page, s); return !overflowing(page, s) && (b == null || b <= s.h + 0.5); };
     /** Makes the box as tall as it needs to be; false when there is no room for that. */
     const makeRoom = (s, from) => {
@@ -11290,10 +11758,17 @@
     };
     format({
       first: () => { whole = boxes.filter((s) => !overflowing(page, s)); },
-      para: (p, i) => {
+      caret: (s) => { if (gone && s.a.p === s.b.p) for (const q of [s.a, s.b]) q.o = Math.max(0, q.o - gone); },
+      para: (p, i, list) => {
         if (!lines) { delete p.drop; return; }
-        if (!caret && i > 0) return;
-        if (p.bullet) { dots.set(p, p.bullet); p.bullet = null; } // (a drop cap or a bullet: not both, as in Publisher)
+        // (a whole box: its first paragraph with words)
+        if (!canDrop(p) || (!caret && p !== list.find(canDrop))) return;
+        gone = trimStart(p);
+        if (p.bullet) { // (a drop cap or a bullet: not both, as in Publisher)
+          dots.set(p, { bullet: p.bullet, left: p.left, first: p.first });
+          p.bullet = null;
+          if (p.first < 0) { p.left = Math.max(0, (p.left || 0) + p.first); p.first = 0; }
+        }
         p.drop = Object.assign({}, p.drop, { lines, letters, near: true });
         if (up) p.drop.up = Math.min(up, lines - 1); else delete p.drop.up;
         made.push(p);
@@ -11313,7 +11788,7 @@
             Object.assign(s, from);
             n = n > 2 ? n - 1 : 0;
             for (const p of mine) {
-              if (!n) { delete p.drop; if (dots.has(p)) p.bullet = dots.get(p); continue; }
+              if (!n) { delete p.drop; if (dots.has(p)) Object.assign(p, dots.get(p)); continue; }
               p.drop.lines = n;
               if (up) p.drop.up = Math.min(up, n - 1);
             }
@@ -11365,6 +11840,7 @@
   /** "(Continued on page 2)" at the foot of each linked box whose text goes on on another page,
    * and "(Continued from page 1)" at the head of the one it goes on in; again takes them off. */
   function toggleContinued() {
+    if (editing) return keepOn(() => toggleContinued());
     const c = sel && sel.shapes.length === 1 ? chainOf(sel.shape) : null;
     if (!c || busy) return;
     const on = c.some((f) => f.shape.text.continued_on || f.shape.text.continued_from);
@@ -11567,10 +12043,23 @@
     if (Math.abs((p.spacing || 1) - has('spacing')) > 0.005 || !!p.spacing_exact !== !!was.spacing_exact) delete look.spacing;
     return look;
   }
+  const WORD_KEYS = ['font', 'size', 'bold', 'italic', 'color'], lookVal = (r, k) => String(r[k] || '').toLowerCase();
+  /** The font, size, colour... that most letters of a paragraph have. */
+  function usualLook(p) {
+    const out = {};
+    for (const k of WORD_KEYS) {
+      const n = new Map();
+      for (const r of p.runs) if (!r.object) n.set(lookVal(r, k), (n.get(lookVal(r, k)) || 0) + (r.text || '').trim().length + 0.001);
+      out[k] = [...n].sort((a, b) => b[1] - a[1]).map((x) => x[0])[0] || '';
+    }
+    return out;
+  }
   /** The part of a style's look for one stretch of words: a link stays underlined, and (`was`: the
-   * look it had) words that were underlined, crossed out... by hand stay so. */
-  function runChange(look, was, r) {
+   * look it had) words that were underlined, crossed out... by hand stay so. `usual`: what most of
+   * the paragraph is like; words that are bold, red... in it stay so (0.4.22). */
+  function runChange(look, was, r, usual) {
     const o = styleRunLook(look);
+    if (was && usual) for (const k of WORD_KEYS) if (o[k] != null && lookVal(r, k) !== usual[k]) delete o[k];
     for (const k of ['underline', 'strike', 'caps', 'tracking']) if (o[k] != null && ((k === 'underline' && r.link) || (was && (r[k] || 0) !== ((was[k] == null ? STYLE_USUAL[k] : was[k]) || 0)))) {
       delete o[k];
       if (k === 'underline') delete o.underline_style;
@@ -11582,10 +12071,13 @@
   function applyStyle(name, was) {
     const look = styleLook(name);
     if (!look || !doc || !(textSel || sel)) return false;
-    const plain = styleRunLook(look), run = {}, own = (k) => (v, r) => { const o = runChange(look, was, r); return k in o ? o[k] : v; };
+    const plain = styleRunLook(look), run = {}, own = (k) => (v, r) => { const o = keeps.get(r) || runChange(look, was, r, usual); keeps.set(r, o); return k in o ? o[k] : v; };
+    // (worked out once for each stretch of words, before any of it is changed)
+    const keeps = new Map();
+    let usual = null;
     // (the kind of underline first: whether it stays goes by the underline that is there)
-    for (const k of ['underline_style', ...Object.keys(plain)]) if (k in plain) run[k] = ['underline_style', 'underline', 'strike', 'caps', 'tracking'].includes(k) ? own(k) : plain[k];
-    format(Object.assign(run, { wholeParas: true, para: (p) => styleParaLook(p, look, name) }));
+    for (const k of ['underline_style', ...Object.keys(plain)]) if (k in plain) run[k] = was || ['underline_style', 'underline', 'strike', 'caps', 'tracking'].includes(k) ? own(k) : plain[k];
+    format(Object.assign(run, { wholeParas: true, para: (p) => { usual = was ? usualLook(p) : null; styleParaLook(p, look, name); } }));
     return true;
   }
   /** Takes the style's name off the selection's paragraphs (they keep their look). */
@@ -11668,8 +12160,9 @@
    * paragraph of that style in the publication the new look. Says how many paragraphs changed
    * (-1: there is no style to update).
    */
-  function updateStyle() {
-    const st = currentStyle();
+  function updateStyle(from) {
+    const st = from || currentStyle();
+    if (editing) return keepOn(() => updateStyle(st));
     const name = st && st.para && st.para.style;
     if (!name || !styleNames().includes(name)) return -1;
     const look = lookOf(st), was = styleLook(name) || {};
@@ -11682,9 +12175,9 @@
       for (const p of o.paras || []) {
         if (p.style !== name) continue;
         n++;
-        const own = styleChange(was, look, p);
+        const own = styleChange(was, look, p), usual = usualLook(p);
         styleParaLook(p, own, name);
-        for (const r of p.runs) if (!r.object) Object.assign(r, runChange(own, was, r));
+        for (const r of p.runs) if (!r.object) Object.assign(r, runChange(own, was, r, usual));
       }
     }
     setDirty(true);
@@ -11698,6 +12191,7 @@
   /** Changes the publication's colours to a scheme's; with `all`, those that don't follow the
    * scheme too. Returns how many changed. */
   function setColours(scheme, all) {
+    if (editing) return keepOn(() => setColours(scheme, all));
     if (!doc) return 0;
     commitEdit();
     pushUndo();
@@ -12525,6 +13019,7 @@
 
   /** Changes every selected shape (members of groups, not tables) with fn. */
   function editShapes(fn, top) {
+    if (editing) return keepOn(() => editShapes(fn, top));
     if (!sel) return;
     commitEdit();
     pushUndo(sel.page);
@@ -12646,6 +13141,7 @@
     return round.length ? { list: round[0].children, items: [sel.shape], inner: true } : { list: doc.pages[sel.page].shapes, items: sel.inside ? [sel.inside] : selOrdered(), inner: false };
   }
   function reorder(front) {
+    if (editing) return keepOn(() => reorder(front));
     if (!sel) return;
     commitEdit();
     const page = sel.page;
@@ -12657,6 +13153,7 @@
    * (so that something is seen to happen), or one place when they overlap nothing that way.
    * Says whether they moved. */
   function stepStack(up, whole) {
+    if (editing) return keepOn(() => stepStack(up, whole));
     if (!sel) return false;
     commitEdit();
     const past = stepPast(up, whole);
@@ -12769,6 +13266,7 @@
     }
   }
   function setWrap(mode) {
+    if (editing) return keepOn(() => setWrap(mode));
     if (!sel || !WRAP_MODES.includes(mode)) return;
     commitEdit();
     const page = sel.page, plain = mode === 'front' || mode === 'behind', under = plain ? [] : behindText(page);
@@ -12786,6 +13284,7 @@
 
   /** Which side of the object the words go: '' both, left, right, largest (0.4.13). */
   function setWrapSide(side) {
+    if (editing) return keepOn(() => setWrapSide(side));
     if (!sel) return;
     commitEdit();
     const page = sel.page, under = behindText(page);
@@ -12822,6 +13321,13 @@
     const u = union(kids.map(aabb));
     const g = { seq: nextSeq++, kind: 'group', shape_type: 0, x: u.x, y: u.y, w: u.w, h: u.h, children: kids };
     if (masterMode) g.from_master = true;
+    // (words go round the group as they went round what is in it - or not at all, 0.4.22)
+    const one = (key) => new Set(kids.map((s) => JSON.stringify(s[key] == null ? null : s[key]))).size === 1 && kids[0][key] != null;
+    const under = leaves(doc.pages[page].shapes).filter((o) => isWords(o) && kids.some((s) => aabbOverlap(aabb(s), aabb(o))));
+    const free = (s) => s.wrap === 'none' || (s.seq < 1000000 && under.length > 0 && under.every((o) => Array.isArray(o.text.wrap_with) && !o.text.wrap_with.includes(s.seq)));
+    if (kids.every(free)) g.wrap = 'none';
+    else if (one('wrap')) g.wrap = kids[0].wrap;
+    if (g.wrap !== 'none') for (const key of ['wrap_side', 'wrap_dist']) if (one(key)) g[key] = clone(kids[0][key]);
     list.splice(Math.max(0, at), 0, g);
     sel = { page, shape: g, shapes: [g] };
     textSel = null;
@@ -12853,7 +13359,7 @@
   function ungroupSel() {
     if (!sel) return;
     const tops = selTops(), groups = tops.filter((s) => s.kind === 'group');
-    if (!groups.length) return;
+    if (!groups.length || lockedSel()) return;
     commitEdit();
     const page = sel.page, list = doc.pages[page].shapes;
     pushUndo(page);
@@ -12863,6 +13369,12 @@
       const kids = g.children || [];
       for (const c of kids) { if (g.from_master) c.from_master = true; else delete c.from_master; }
       list.splice(list.indexOf(g), 1, ...kids);
+      // (what the words of a box in the same group go round, they still go round)
+      const all = leaves(kids), over = (c) => { const own = leaves([c]), first = all.indexOf(own[0]); return all.some((o, i) => i < first && isWords(o) && aabbOverlap(aabb(c), aabb(o)) && (!(c.seq < 1000000) || !Array.isArray(o.text.wrap_with) || o.text.wrap_with.includes(c.seq))); };
+      for (const c of kids) {
+        if (g.link != null && c.link == null) c.link = g.link;
+        if (g.wrap != null && !over(c)) wrapAs(page, c, g);
+      }
       out.push(...kids);
     }
     sel = out.length ? { page, shape: out[out.length - 1], shapes: out } : null;
@@ -12914,6 +13426,7 @@
   const keepsShape = () => canKeep() && (keepShape == null ? sel.shapes.some((s) => !!picIn(s)) : keepShape);
   /** Exact position / size from the ribbon (points). */
   function setGeom(key, v) {
+    if (editing) return keepOn(() => setGeom(key, v));
     if (!sel || v == null || !isFinite(v)) return;
     if (lockedSel()) { syncToolbar(); return; }
     v = Math.max(-14400, Math.min(14400, v)); // (200 inches either way)
@@ -12955,8 +13468,8 @@
   /** Fill `was` in another colour: how see-through it is, its blend and its pattern stay. */
   function recoloured(was, color) {
     const old = was && was.image == null ? was : null, f = { color, opacity: old && old.opacity != null ? old.opacity : 1 };
-    if (old && old.color2) for (const key of ['color2', 'angle', 'blend', 'radial', 'rect', 'shaped']) if (old[key]) f[key] = clone(old[key]); // (its direction stays)
-    if (old && old.pattern) { f.pattern = old.pattern; f.back = old.back || '#ffffff'; }
+    if (old && old.color2) for (const key of ['color2', 'angle', 'blend', 'radial', 'rect', 'shaped', 'upright']) if (old[key]) f[key] = clone(old[key]); // (its direction stays)
+    if (old && old.pattern) { f.pattern = old.pattern; f.back = old.back || '#ffffff'; if (old.upright) f.upright = true; }
     return f;
   }
   function setFill(color) {
@@ -12985,6 +13498,7 @@
   // ---- text boxes ----------------------------------------------------------------------------
 
   function editBodies(fn) {
+    if (editing) return keepOn(() => editBodies(fn));
     if (!sel) return;
     commitEdit();
     pushUndo(sel.page);
@@ -13112,10 +13626,10 @@
     }
     return best;
   }
-  function fitTable(sh, page) {
+  function fitTable(sh, page, high) {
     const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h }, turn = seenTurn(sh);
     sh.w = sh.table.cols.reduce((a, b) => a + b, 0);
-    sh.h = sh.table.rows.reduce((a, b) => a + b, 0);
+    sh.h = high || sh.table.rows.reduce((a, b) => a + b, 0);
     // (a turned one keeps its top left corner where it is, 0.4.14)
     if (turn) Object.assign(sh, reframe(o, [0, 0, sh.w - o.w, sh.h - o.h], turn));
     if (page != null && Math.abs(sh.w - o.w) + Math.abs(sh.h - o.h) > 0.01) fitRound(sh, page);
@@ -13168,9 +13682,9 @@
     if (!cellSel) return;
     for (const o of [cellSel, cellSel.anchor]) { o.r0 += dr; o.r1 += dr; o.c0 += dc; o.c1 += dc; }
   }
-  function insertRows(below) {
+  function insertRows(below, count) {
     tableEdit((t, rg) => {
-      const n = cellSel ? rg.r1 - rg.r0 + 1 : 1; // (as many as are selected; one for a whole table)
+      const n = count || (cellSel ? rg.r1 - rg.r0 + 1 : 1); // (as many as are selected; one for a whole table)
       const at = below ? rg.r1 + 1 : rg.r0;
       const ref = below ? rg.r1 : rg.r0;
       const refCells = t.cells.filter((c) => c.r0 <= ref && c.r1 >= ref).sort((a, b) => a.c0 - b.c0);
@@ -13876,6 +14390,7 @@
     if (!quiet) send({ cmd: 'addPicture' });
   }
   /** Puts picture `index` (w × h px) into the frame of the picture being replaced, keeping its centre. */
+  const replacedIn = new Map(); // picture -> the space it was put in, and the size it got there
   function finishReplace(t, index, w, h) {
     commitEdit();
     pushUndo(t.page);
@@ -13891,9 +14406,13 @@
       syncToolbar();
       return;
     }
+    // (the space the first one had, as long as nobody has sized it since: 0.4.22, each new picture
+    // was fitted into what the last one had left)
+    const past = replacedIn.get(sh.seq), room = past && Math.abs(past.w - sh.w) < 0.5 && Math.abs(past.h - sh.h) < 0.5 ? past.room : { w: sh.w, h: sh.h };
     const ar = w > 0 && h > 0 ? h / w : sh.h / Math.max(1, sh.w);
-    let nw = sh.w, nh = sh.w * ar;
-    if (nh > sh.h) { nh = sh.h; nw = sh.h / ar; }
+    let nw = room.w, nh = room.w * ar;
+    if (nh > room.h) { nh = room.h; nw = room.h / ar; }
+    replacedIn.set(sh.seq, { room, w: nw, h: nh });
     const cx = sh.x + sh.w / 2, cy = sh.y + sh.h / 2;
     Object.assign(sh, { x: cx - nw / 2, y: cy - nh / 2, w: nw, h: nh, image: index });
     delete sh.crop;
@@ -13997,6 +14516,7 @@
 
   function addShape(shape, thenEdit, before) {
     commitEdit();
+    cancelTool(); // (one chosen before, and not used: the next click would draw over this, 0.4.22)
     pushUndo(current);
     if (before) before(); // (what makes way for it)
     shape.seq = nextSeq++;
@@ -14110,6 +14630,7 @@
   function insertOwn(id) {
     if (!doc || busy) return;
     commitEdit();
+    cancelTool();
     if (clipAsk.pending) clearTimeout(clipAsk.pending.timer);
     const token = ++clipAsk.n, otherwise = () => { showNotes(["This page part can't be read. It may have been deleted."]); ownAsk(); };
     clipAsk.pending = { token, otherwise, place: true, timer: setTimeout(() => clipAnswer(token, null), 20000) };
@@ -14615,6 +15136,7 @@
     clearTimeout(p.timer);
     clipAsk.pending = null;
     if (editing || !doc) return;
+    cancelTool();
     // (which way up its pictures are: photos in a Publisher file are shown as they are stored, 0.4.17)
     if (res && Array.isArray(res.images) && doc.images) res.images.forEach((im, i) => { doc.images[res.offset + i] = im; });
     if (p.place && res && Array.isArray(res.shapes) && res.shapes.length) placeOwn(res);
@@ -14657,13 +15179,16 @@
   function pasteClip() {
     if (!clip || !doc) return;
     commitEdit();
+    cancelTool();
     if (clip.cells && cellsHere()) { pasteCells(); return; }
     const page = current;
     pushUndo(page);
     clip.n++;
-    const off = page === clip.page ? 12 * (clip.n - (clip.cut ? 1 : 0)) : 0;
+    // (on another page the first goes in the same place, the next ones beside it, 0.4.22)
+    const on = clip.on || (clip.on = {}), again = 12 * (on[page] || 0), off = page === clip.page ? 12 * (clip.n - (clip.cut ? 1 : 0)) : again;
+    on[page] = (on[page] || 0) + 1;
     // (copied beside the page: onto the page it goes)
-    const onto = isPark(clip.page) ? ontoPage(union(clip.shapes.map(aabb))) : [off, off];
+    const onto = isPark(clip.page) ? ontoPage(union(clip.shapes.map(aabb))).map((v) => v + again) : [off, off];
     const copies = clip.shapes.map((s) => {
       const c = clone(s);
       reseq(c);
@@ -14858,7 +15383,8 @@
     const master = cur ? clone(cur.shapes.filter((s) => s.from_master)) : [];
     const page = { name: '', number: 0, master: masterOf(i), shapes: master };
     // (after a first page that is different, a new page is like the ones that follow)
-    const next = i === 0 && firstIsDifferent() ? doc.pages[1] : null;
+    const next = i === 0 && firstIsDifferent() ? doc.pages[1] : null, like = next || cur;
+    if (like && like.layout) page.layout = clone(like.layout); // (its own margins and columns, 0.4.22)
     if (next) { page.master = next.master; page.shapes = clone(next.shapes.filter((s) => s.from_master)); }
     giveBg(page, masterEntry(page.master));
     return page;
@@ -14898,6 +15424,7 @@
     const like = (_, i) => {
       if (!before) return pageAfter(current);
       const src = rest && i ? rest : cur, pg = { name: '', number: 0, master: src.master, shapes: clone(src.shapes.filter((s) => s.from_master)) };
+      if (src.layout) pg.layout = clone(src.layout);
       giveBg(pg, masterEntry(pg.master));
       return pg;
     };
@@ -16000,6 +16527,18 @@
   /** Everything worth fixing before printing: [{ page, shape, what, detail }], in page order. */
   /** The object of a page that `s` is, or is in. */
   const topOf = (page, s) => doc.pages[page] && doc.pages[page].shapes.find((t) => t === s || inTree(t.children || []).includes(s));
+  /** Whether a table has words in cells that lie outside the page for the most part. */
+  function cellsOff(page, sh) {
+    const t = sh.table;
+    if (!t || seenTurn(sh) || !doc.pages[page].shapes.includes(sh)) return false;
+    const xs = colEdges(t), ys = rowEdges(page, sh);
+    return t.cells.some((c) => {
+      if (!c.paras.some((p) => paraText(p).trim())) return false;
+      const x0 = sh.x + xs[c.c0], x1 = sh.x + xs[c.c1 + 1], y0 = sh.y + ys[c.r0], y1 = sh.y + ys[c.r1 + 1];
+      const ix = Math.min(x1, doc.width) - Math.max(x0, 0), iy = Math.min(y1, doc.height) - Math.max(y0, 0);
+      return ix < (x1 - x0) / 2 || iy < (y1 - y0) / 2;
+    });
+  }
   async function checkPublication() {
     if (!doc) return [];
     commitEdit();
@@ -16043,7 +16582,7 @@
             const ix = Math.max(0, Math.min(b.x + b.w, doc.width) - Math.max(b.x, 0)), iy = Math.max(0, Math.min(b.y + b.h, doc.height) - Math.max(b.y, 0));
             const shown = b.w * b.h > 0 ? (ix * iy) / (b.w * b.h) : 1;
             const over = b.x < -tol || b.y < -tol || b.x + b.w > doc.width + tol || b.y + b.h > doc.height + tol;
-            const words = (sh.wordart || (sh.text && textOfShape(sh).trim())) && sh.kind !== 'table';
+            const words = sh.kind === 'table' ? cellsOff(page, sh) : sh.wordart || (sh.text && textOfShape(sh).trim());
             if (outside) add(page, sh, 'Off the page', "It won't print at all");
             else if (over && (words || shown < 0.75)) add(page, sh, 'Partly off the page', words ? 'Some of its words are outside the page and won\'t print' : "The part outside the page won't print");
           }
@@ -16268,6 +16807,7 @@
     clip = null;
     undoStack.length = 0;
     sidesWas = null;
+    rowsWas = null;
     redoStack.length = 0;
     dirty = false;
     clearTimeout(autosaveTimer);
@@ -16306,6 +16846,8 @@
       setDirty(true);
       showNotes([`Your unsaved changes to ${data.name} were recovered. Save them to keep them.`].concat(shortOpenNotes()), doc.newer != null ? 30000 : 10000);
     } else showNotes(shortOpenNotes(), doc.newer != null ? 30000 : 0);
+    // (the copies a mail merge made are in no file yet: closing the window asks, 0.4.22)
+    if (data.copies) { delete doc.copies; dirty = false; setDirty(true); }
     updateButtons();
     syncToolbar();
     if (askOpen()) askReturn = view; else view.focus(); // (a question may be waiting already)
@@ -16696,11 +17238,13 @@
   // Word knows most shapes by name, and what their yellow handles changed; of these only the name.
   const NO_WORD_HANDLES = new Set([17, 19, 76, 77, 78, 79, 80, 81, 82, 83, 89, 90, 91, 95, 99, 100, 101, 102, 103, 104, 105, 107, 108, 182]); // (action buttons lose their shading as an outline: those keep the name)
   /** The publication for the Word export: such a shape with its handles moved goes as its outline (0.4.13). */
-  function forWord(json) {
+  function forWord(json, rows) {
     const d = JSON.parse(json);
-    let some = false;
+    let some = false, on = 0;
     const walk = (s) => {
       (s.children || []).forEach(walk);
+      const high = rows && s.table && !s.table.exact_rows && rows.get(on + ':' + s.seq);
+      if (high && high.length === s.table.rows.length) { s.table.rows = high; some = true; }
       if (s.soft_edge && s.soft_fit) { s.soft_edge = Math.min(s.soft_edge, OpenPub.softLimit(s)); some = true; }
       if (s.path || s.wordart || !NO_WORD_HANDLES.has(s.shape_type) || !(s.adjust || []).some((v) => v != null)) return;
       let g = null;
@@ -16711,14 +17255,34 @@
       if (g.text && g.text.length === 4 && g.text.every(isFinite)) s.path.text = g.text;
       some = true;
     };
-    for (const p of (d.pages || []).concat(d.masters || [])) (p.shapes || []).forEach(walk);
+    (d.pages || []).concat(d.masters || []).forEach((p, i) => { on = i; (p.shapes || []).forEach(walk); });
     return some ? JSON.stringify(d) : json;
+  }
+  /** The rows of tables that have a cell with a blend, picture or pattern, as they are drawn: Word gets
+   * those as shapes behind the table, which must be where the rows are (0.4.22). */
+  function richRows() {
+    const out = new Map(), rich = (f) => !!f && (!!f.color2 || f.image != null || !!f.pattern);
+    doc.pages.forEach((p, i) => {
+      const list = sheets[i] ? leaves(p.shapes).filter((s) => s.table && s.table.cells.some((c) => rich(c.fill))) : [];
+      if (!list.length) return;
+      // (Word gets the names of the fields, not the words of the person shown in the preview)
+      const row = OpenPub.mergeRow, pic = OpenPub.mergePicture, own = !!row && list.some(hasFields);
+      try {
+        if (own) OpenPub.mergeRow = OpenPub.mergePicture = null;
+        if (own || !sheets[i].rendered) renderSheet(sheets[i], true);
+        for (const s of list) out.set(i + ':' + s.seq, drawnRows(i, s));
+      } finally {
+        if (own) { OpenPub.mergeRow = row; OpenPub.mergePicture = pic; renderSheet(sheets[i], true); }
+      }
+    });
+    return out;
   }
   /** File > Export > Word document: `same` for the one whose pages look as they do here. */
   async function exportDocx(same) {
     if (!doc || stillBusy()) return;
-    if (!same) { send({ cmd: 'docx', doc: forWord(docJson()), path: exportDocx.path }); return; }
     commitEdit();
+    const rows = richRows();
+    if (!same) { send({ cmd: 'docx', doc: forWord(docJson(), rows), path: exportDocx.path }); return; }
     showNotes(['Making the Word document\u2026'], 120000);
     const touched = [];
     let json = null, pictures = [];
@@ -16736,7 +17300,7 @@
       clearExact(touched);
       if (printRestore) printRestore();
     }
-    if (json) send({ cmd: 'docx', doc: forWord(json), extra: pictures, path: exportDocx.path });
+    if (json) send({ cmd: 'docx', doc: forWord(json, rows), extra: pictures, path: exportDocx.path });
   }
   /**
    * Before printing or making a PDF: waits until every picture in `root` has loaded - pictures,
@@ -16927,7 +17491,7 @@
           const c = s.crop || [0, 0, 0, 0];
           add(s.image, s.w / Math.max(0.01, 1 - c[0] - c[2]), s.h / Math.max(0.01, 1 - c[1] - c[3]));
         }
-        if (s.fill && s.fill.image != null) behind(s.fill, s.w, s.h);
+        if (s.fill && s.fill.image != null) { const b = s.fill.upright ? OpenPub.uprightBox(s, s.w, s.h) : { W: s.w, H: s.h }; behind(s.fill, b.W, b.H); }
         walk(s.children);
         if (s.text) inText(s.text.paras);
         if (s.table) for (const c of s.table.cells) { if (c.fill && c.fill.image != null) behind(c.fill, s.w, s.h); inText(c.paras); }
@@ -18105,6 +18669,7 @@
   $('bar').addEventListener('keydown', (e) => {
     const t = e.target;
     if (e.key !== 'Enter' || t.tagName !== 'INPUT' || !t.closest('.ribbon')) return;
+    if (t.type === 'color') { e.preventDefault(); if (!e.repeat) t.click(); return; } // (as Space: the colours open)
     // (the typing is taken up again at once: the key itself must not get there too - it made a new
     // paragraph at the cursor)
     if (t.type !== 'checkbox') e.preventDefault();
@@ -18325,7 +18890,19 @@
     setShown('marks', !VIEW_OWN.marks);
   }, true);
   window.addEventListener('keydown', (e) => {
-    if (drag && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelDrag(); }
+    // (other keys wait until the mouse button is up: they would act on something half moved, 0.4.22)
+    if (!drag || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') cancelDrag();
+  }, true);
+  // Esc in a box in a menu leaves things as they were: what was typed there and not entered doesn't
+  // count (0.4.22). (Leaving the box would have set it, as a click elsewhere does.)
+  let boxHad = null; // the box, and what was in it
+  const menuBox = (t) => !!t && t.tagName === 'INPUT' && ['text', 'number'].includes(t.type) && !!t.closest('.pop') && !(t.dataset && t.dataset.esc);
+  for (const type of ['focusin', 'change']) document.addEventListener(type, (e) => { if (menuBox(e.target)) boxHad = { box: e.target, value: e.target.value }; }, true);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('swatchpop').hidden && menuBox(e.target) && boxHad && boxHad.box === e.target && e.target.value !== boxHad.value) e.target.value = boxHad.value;
   }, true);
   window.addEventListener('keydown', (e) => {
     if (askOpen()) { askKey(e); return; } // the question is in front: only its own keys work
@@ -18438,6 +19015,7 @@
         const n = list.length;
         const next = list[i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + n) % n];
         select(page, next);
+        showSelected();
         view.focus({ preventScroll: true });
         announce(`${describeShape(next)}. ${list.indexOf(next) + 1} of ${n} ${group ? 'in the group' : isPark(page) ? 'beside the page' : 'on page ' + (page + 1)}.${next.kind === 'group' ? ' Enter goes into the group.' : ''}`);
         return;
@@ -18447,6 +19025,7 @@
     const arrow = e.key.startsWith('Arrow');
     const adx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const ady = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (sel && single() && !ctrl && !e.altKey && e.key.length === 1 && e.key !== ' ' && (cellSel || sel.shape.wordart || sel.shape.kind === 'text' || sel.shape.kind === 'shape') && showSelected()) renderSheet(sheets[sel.page]);
     if (e.key === 'PageDown') { e.preventDefault(); turnTo(current + 1); }
     else if (e.key === 'PageUp') { e.preventDefault(); turnTo(current - 1); }
     else if (e.key === 'Home' && ctrl) { e.preventDefault(); turnTo(0); }
@@ -18458,6 +19037,9 @@
       else if (sel && sel.inside) { select(sel.page, sel.inside); announce(describeShape(sel.shape) + '. The whole group is selected.'); }
       else if (sel) { select(0, null); tabOut = true; announce('Nothing selected.'); }
       else if (masterMode) setMasterMode(false);
+    } else if (sel && (e.key === 'Delete' || e.key === 'Backspace' || arrow) && showSelected()) {
+      e.preventDefault();
+      announce(describeShape(sel.shape) + ' was out of sight. Press the key again to change it.');
     } else if (cropMode && (e.key === 'Enter' || e.key === 'F2')) { e.preventDefault(); setCropMode(false);
     } else if (cellSel && sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); clearCells(); }
     else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeSelected(); }
@@ -18517,6 +19099,7 @@
   view.addEventListener('wheel', (e) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
+    if (drag) return;
     stepZoom(e.deltaY < 0 ? 1 : -1);
   }, { passive: false });
 
@@ -18588,7 +19171,7 @@
       }
       // (Insert > Picture with an empty frame selected: it goes in the frame)
       const empty = selFrame();
-      if (empty && empty.placeholder) { finishReplace({ page: sel.page, shape: empty }, index, w, h); return; }
+      if (empty && empty.placeholder && (isPark(sel.page) || rowOf(current).includes(sel.page))) { finishReplace({ page: sel.page, shape: empty }, index, w, h); return; }
       let pw = w * 0.75, ph = h * 0.75;
       const f = Math.min(1, (doc.width * 0.6) / pw, (doc.height * 0.6) / ph);
       pw *= f;
@@ -18613,7 +19196,7 @@
       selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells, selectLines, setLineSize, lineSizes, evenOut, setCellMargins, setCellTransparency, setCellBlend, pen: () => pen,
       addWordArt, setWordArt, setGradient, setShadow, setLink, pageOfLink, linkCommand, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages, TEMPLATES, DESIGN_GROUPS, tryDesign: (id) => { const t = TEMPLATES[id]; commitEdit(); select(0, null); doc.width = t.w; doc.height = t.h; applyTemplate(id); current = 0; buildThumbs(); relayout(false); },
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
-      swapPictures, undescribed, setTexture, setTableLook, altOpen: altCommand, askFill, exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
+      swapPictures, undescribed, setTexture, setTableLook, altOpen: altCommand, askFill, exportDocx, forWord, richRows, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
       forgetClip: () => { clip = null; }, clipNow: () => clip, pasteTyped, clipPicture, clipAlt, givePicture, putClip, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton, prefsNow: () => prefs, offerMini, hideMini, miniBusy, syncView, setShown, shown: VIEW_OWN, setSpread, setPageList, setScratch, zoomToSel, flipZoom, drawMarks, setTestClip: (o) => { testClip = o && { getData: (t) => o[t] || '', files: o.files || [] }; }, testClip: () => testClip, zoomAnchor, setZoom, setPageBackground,
       insertDate, fillDates, setNumberStyle,
@@ -18627,7 +19210,7 @@
       addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleNow: currentStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBorder, bordersOf, borderKey, borderEverywhere,
       findMatches, findNext, findElsewhere, differing, setUnderline, setBulletSize, setListGap, setListStart, setIndent, numberNow, setTextLang, signOf, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
-      replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
+      replacePicture, finishReplace, changeCalendar, takeHeight, drawnRows, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
       quiet: (v) => { quiet = !!v; }, holdSends: (on) => { heldSends = on ? [] : null; }, sent: () => heldSends, toLocal, gridHit, rowEdges,
       clean: () => setDirty(false),
       setBorderArt, setBorderSize, docBorders,

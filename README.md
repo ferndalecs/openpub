@@ -384,6 +384,20 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     letters can take, and 3-D letters have sides that stand out from their front. Publications from
     Publisher keep their own effects; *Check the publication* finds words made hard to read and puts them
     right. The file format stays at 22. Suites `shrinktest` and `wordfxtest`.
+  * **A scan for glitches** (0.4.22). Publisher's guide, booklet, trifold, badge and catalogue test
+    files were made again from a blank page with OpenPub's own buttons, and unusual combinations of
+    features were tried. Fixed: bullets and numbers follow the lines while they are typed (`relabel`
+    in `web/render.js`); typing at the end of a link is no longer part of it; changing a style keeps
+    single bold or coloured words; a table's box is as tall as its rows are drawn; words keep going
+    round a group as they went round its parts; a new month keeps a calendar's coloured bands; a key
+    pressed with the selected object out of sight only shows it; typing in linked boxes and on master
+    pages reaches recovery copies whole; a mail merge repeats all of a catalogue's block, and fields
+    on a master page give each copy its own name. A merge's finished copies now count as unsaved, so
+    closing asks, and a recovery copy of them holds the names too. The colour palette works with the
+    keyboard. An arrow key, Backspace or Delete no longer spends a press on the unseen marks where a word
+    may be divided (`pastHidden` in `web/app.js`). Blends, pictures, textures and patterns in a turned shape from Publisher stay upright,
+    as Publisher draws them (`Fill::upright`, file format 25; `tools/makeprobe45.vbs` to `47`); those
+    made in OpenPub turn with their shape. Suites `glitchtest` to `glitchtest9`.
   * **Large first letters beside their words** (0.4.21). A drop cap chosen for centred or
     right-aligned words stands next to them; Publisher leaves it at the edge of the box, and files
     from Publisher keep it there. A box too small for the letter is made taller, or the letter is as

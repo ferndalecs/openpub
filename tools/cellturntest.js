@@ -31,7 +31,7 @@ suite([
   ['turning the headings', async () => {
     const t = await fresh(4, 6); const names = ['Name', 'Monday', 'Wednesday', 'Swimming club', 'Football and netball', 'Art'];
     names.forEach((n, c) => { cellAt(t, 0, c).paras[0].runs[0].text = n; }); T.rerender(page());
-    await mark(t, 0, 1, 0, 5); await fill('colw', '1 cm'); const low = tb(t).rows[0], h0 = live(t).h, n0 = S().undo;
+    await mark(t, 0, 1, 0, 5); await fill('colw', '1 cm'); const low = tb(t).rows[0], h0 = tb(t).rows.reduce((a, b) => a + b, 0), box0 = live(t).h, n0 = S().undo;
     await mark(t, 0, 1, 0, 5); await turn(90);
     check('only the marked cells', cellAt(t, 0, 1).rotate === 90 && cellAt(t, 0, 5).rotate === 90 && !cellAt(t, 0, 0).rotate && !cellAt(t, 1, 1).rotate);
     check('one step', S().undo === n0 + 1, [n0, S().undo]);
@@ -44,7 +44,7 @@ suite([
     check('the buttons say which side', /right/.test($('cvt').title) && /left/.test($('cvb').title), $('cvt').title);
     await turn(270); const u = letters(t, 0, 2); check('reading up: starts at the bottom', cellAt(t, 0, 2).rotate === 270 && near(u[u.length - 1].bottom, td(t, 0, 2).getBoundingClientRect().bottom - cellAt(t, 0, 2).margins[3] * 4 / 3 * Z(), 4) && inside(t, 0, 2)); check('and the sides are the other way', /left/.test($('cvt').title));
     await turn(0); check('upright again', !cellAt(t, 0, 2).rotate && !td(t, 0, 2).classList.contains('op-sided') && /top/.test($('cvt').title));
-    await undo(); await undo(); await undo(); check('Undo gives back the row as it was', near(tb(t).rows[0], low, 0.01) && near(live(t).h, h0, 0.01) && !cellAt(t, 0, 2).rotate, [tb(t).rows[0], low]);
+    await undo(); await undo(); await undo(); check('Undo gives back the row as it was', near(tb(t).rows[0], low, 0.01) && near(live(t).h, box0, 0.01) && !cellAt(t, 0, 2).rotate, [tb(t).rows[0], low]);
   }],
   ['typing in a turned cell', async () => {
     const t = await fresh(3, 3); await mark(t, 0, 0); await turn(90); const low = drawnRows(t)[0];

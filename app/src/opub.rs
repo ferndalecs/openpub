@@ -185,8 +185,23 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 25) a blend, picture or pattern that stays upright in a turned or flipped shape
+    fn upright_fill(v: &serde_json::Value, turned: bool) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(|x| upright_fill(x, turned)),
+            serde_json::Value::Object(o) => {
+                let on = |k: &str| o.get(k).and_then(|x| x.as_bool()) == Some(true);
+                let turned = turned || on("flip_h") || on("flip_v") || o.get("rotation").and_then(|r| r.as_f64()).is_some_and(|r| r != 0.0);
+                let kept = |f: &serde_json::Value| f.get("upright").and_then(|x| x.as_bool()) == Some(true) && ["color2", "image", "pattern"].iter().any(|k| f.get(*k).is_some_and(|x| !x.is_null()));
+                (turned && o.get("fill").is_some_and(kept)) || o.values().any(|x| upright_fill(x, turned))
+            }
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if near_letter(doc) {
+    let needed = if upright_fill(doc, false) {
+        25
+    } else if near_letter(doc) {
         24
     } else if turned_cells(doc, false) {
         23
@@ -550,6 +565,21 @@ mod tests {
         assert_eq!(format_needed(&doc), before);
         doc["pages"][0]["shapes"][0]["text"]["paras"][0] = para(serde_json::json!(10.0));
         assert_eq!(format_needed(&doc), 22);
+    }
+
+    /// 25 is only for a blend, picture or pattern that stays upright in a shape that is turned or
+    /// flipped, itself or with its group.
+    #[test]
+    fn an_upright_fill_in_a_turned_shape_is_format_25() {
+        let doc = |shape: serde_json::Value| serde_json::json!({ "pages": [{ "shapes": [shape] }] });
+        let blend = serde_json::json!({ "color": "#ff0000", "color2": "#0000ff", "upright": true });
+        let plain = format_needed(&doc(serde_json::json!({ "kind": "shape", "fill": blend })));
+        assert!(plain < 25);
+        assert_eq!(format_needed(&doc(serde_json::json!({ "kind": "shape", "rotation": 90.0, "fill": blend }))), 25);
+        assert_eq!(format_needed(&doc(serde_json::json!({ "kind": "shape", "flip_h": true, "fill": blend }))), 25);
+        assert_eq!(format_needed(&doc(serde_json::json!({ "kind": "group", "rotation": 90.0, "children": [{ "kind": "shape", "fill": blend }] }))), 25);
+        assert!(format_needed(&doc(serde_json::json!({ "kind": "shape", "rotation": 90.0, "fill": { "color": "#ff0000", "upright": true } }))) < 25);
+        assert!(format_needed(&doc(serde_json::json!({ "kind": "shape", "rotation": 90.0, "fill": { "color": "#ff0000", "color2": "#0000ff" } }))) < 25);
     }
 
     /// 24 is only for a large first letter beside centred or right-aligned words: one beside

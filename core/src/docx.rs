@@ -1264,6 +1264,8 @@ impl<'a> Exporter<'a> {
 
     fn fill_xml(&mut self, f: Option<&Fill>) -> String {
         let Some(f) = f else { return "<a:noFill/>".into() };
+        // (Publisher's own stay upright when the shape is turned: `Fill::upright`)
+        let turns = !f.upright as u8;
         if let Some(i) = f.image {
             if i < self.used.len() {
                 self.used[i] = true;
@@ -1275,7 +1277,7 @@ impl<'a> Exporter<'a> {
                     Some([l, t, r, b]) => { let q = |v: f64| (v * 100_000.0).round() as i64; format!("<a:srcRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/>", q(l), q(t), q(r), q(b)) }
                     None => String::new(),
                 };
-                return format!("<a:blipFill><a:blip r:embed=\"rIdImg{i}\">{faint}</a:blip>{cut}{how}</a:blipFill>");
+                return format!("<a:blipFill rotWithShape=\"{turns}\"><a:blip r:embed=\"rIdImg{i}\">{faint}</a:blip>{cut}{how}</a:blipFill>");
             }
         }
         let col = |c: &str| {
@@ -1296,16 +1298,16 @@ impl<'a> Exporter<'a> {
                     let part = |v: f64| (v.clamp(0.0, 1.0) * 100_000.0).round() as i64;
                     let gs: String = grad_stops(f).iter().rev().map(|(c, at)| format!("<a:gs pos=\"{}\">{}</a:gs>", part(1.0 - at), col(c))).collect();
                     let how = if f.shaped { "shape" } else { "rect" };
-                    return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:path path=\"{how}\"><a:fillToRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/></a:path></a:gradFill>", part(l), part(t), part(1.0 - r), part(1.0 - b));
+                    return format!("<a:gradFill rotWithShape=\"{turns}\"><a:gsLst>{gs}</a:gsLst><a:path path=\"{how}\"><a:fillToRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/></a:path></a:gradFill>", part(l), part(t), part(1.0 - r), part(1.0 - b));
                 }
                 // from the middle out: DrawingML's first stop is the middle
                 let gs: String = grad_stops(f).iter().rev().map(|(c, at)| format!("<a:gs pos=\"{}\">{}</a:gs>", ((1.0 - at) * 100000.0).round() as i64, col(c))).collect();
-                return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:path path=\"circle\"><a:fillToRect l=\"50000\" t=\"50000\" r=\"50000\" b=\"50000\"/></a:path></a:gradFill>");
+                return format!("<a:gradFill rotWithShape=\"{turns}\"><a:gsLst>{gs}</a:gsLst><a:path path=\"circle\"><a:fillToRect l=\"50000\" t=\"50000\" r=\"50000\" b=\"50000\"/></a:path></a:gradFill>");
             }
             // model: 0 degrees runs bottom to top, clockwise; DrawingML: 0 runs left to right
             let ang = (f.angle - 90.0).rem_euclid(360.0);
             // ("scaled": from corner to corner, whatever the shape's proportions)
-            return format!("<a:gradFill rotWithShape=\"1\"><a:gsLst>{gs}</a:gsLst><a:lin ang=\"{}\" scaled=\"{}\"/></a:gradFill>", (ang * 60000.0).round() as i64, f.blend.is_some() as u8);
+            return format!("<a:gradFill rotWithShape=\"{turns}\"><a:gsLst>{gs}</a:gsLst><a:lin ang=\"{}\" scaled=\"{}\"/></a:gradFill>", (ang * 60000.0).round() as i64, f.blend.is_some() as u8);
         }
         format!("<a:solidFill>{}</a:solidFill>", col(&f.color))
     }
