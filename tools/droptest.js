@@ -87,7 +87,7 @@ const check = (name, cond, detail) => {
     check('a shape filled with a picture shows it', !!fillOf(pic) && !!fillOf(pic).querySelector('image') && fillOf(pic).getAttribute('patternUnits') !== 'userSpaceOnUse');
     check('a texture is repeated at its own size', tex.fill.tile && Math.abs(tex.fill.tile[0] - 122.88) < 0.1 && fillOf(tex).getAttribute('patternUnits') === 'userSpaceOnUse', tex.fill);
     const dbl = pages()[0].shapes.find((s) => s.kind === 'line' && s.line && s.line.compound === 1);
-    check('a double line is two lines', dbl && [...svg(dbl).querySelectorAll('path')].filter((p) => p.getAttribute('stroke') !== 'none').length === 2);
+    check('a double line is two lines', dbl && [...svg(dbl).querySelectorAll('path')].filter((p) => !p.closest('.op-hit') && p.getAttribute('stroke') !== 'none').length === 2);
     const soft = pages()[0].shapes.find((s) => s.shadow && s.shadow.blur > 0);
     check('a soft shadow fades', soft && soft.shadow.blur === 8 && /blur/.test((svg(soft).querySelector('.op-shadow') || { style: {} }).style.filter || ''));
     check('soft edges and reflections are read, not lost', !(T.doc().losses || {}).effect && pages().flatMap((p) => p.shapes).filter((s) => s.soft_edge || s.reflection).length === 2, T.doc().losses);

@@ -102,11 +102,11 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     // linked text that starts in a box parked beside the pages: it starts in the first box that is
     // on a page (the file has no other place for it)
     let begun;
-    let doc = if doc.scratch.iter().any(|s| s.text.as_ref().is_some_and(|t| t.story != 0 && t.chain == 0 && !t.paras.is_empty())) {
+    let doc = if doc.scratch.iter().any(|s| s.text.as_ref().is_some_and(|t| t.story != 0 && !t.paras.is_empty())) {
         let mut d = doc.clone();
         for s in &doc.scratch {
-            let Some(t) = s.text.as_ref().filter(|t| t.story != 0 && t.chain == 0 && !t.paras.is_empty()) else { continue };
-            let on_pages = d.pages.iter_mut().flat_map(|p| p.shapes.iter_mut()).filter_map(|s| s.text.as_mut()).filter(|x| x.story == t.story && x.chain > 0);
+            let Some(t) = s.text.as_ref().filter(|t| t.story != 0 && !t.paras.is_empty()) else { continue };
+            let on_pages = d.pages.iter_mut().flat_map(|p| p.shapes.iter_mut()).filter_map(|s| s.text.as_mut()).filter(|x| x.story == t.story && x.chain > t.chain);
             if let Some(first) = on_pages.min_by_key(|x| x.chain) {
                 first.chain = 0;
                 first.paras = t.paras.clone();
@@ -1057,7 +1057,8 @@ impl<'a> Exporter<'a> {
             let mut frames = stories.remove(&story).unwrap_or_default();
             frames.sort();
             let distinct = frames.windows(2).all(|w| w[0] != w[1]);
-            if frames.len() >= 2 && frames[0] == 0 && distinct {
+            // (the first needn't be number 0: the box before it may have been deleted)
+            if frames.len() >= 2 && distinct {
                 let id = self.chains.len() as u32 + 1;
                 self.chains.insert(story, (id, frames));
             }
@@ -1348,7 +1349,7 @@ impl<'a> Exporter<'a> {
         if let Some(t) = own_text {
             let linked = self.chains.get(&t.story).cloned();
             match linked {
-                Some((id, frames)) if t.chain > 0 => {
+                Some((id, frames)) if t.chain > frames[0] => {
                     // a later frame of a chain: Word flows the story on into it
                     let seq = frames.iter().position(|c| *c == t.chain).unwrap_or(1);
                     let (_, body_pr) = self.text_body(t, s, lw, page, true);

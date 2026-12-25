@@ -384,6 +384,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     letters can take, and 3-D letters have sides that stand out from their front. Publications from
     Publisher keep their own effects; *Check the publication* finds words made hard to read and puts them
     right. The file format stays at 22. Suites `shrinktest` and `wordfxtest`.
+  * **Working inside a group** (0.4.18). As in Publisher, the first click selects the group and the
+    next one the object in it: its Picture, Table, Text and Shape tools work as usual, and it can be
+    moved, sized, turned or deleted by itself, also in a group that is turned or flipped (`seenAs`,
+    `inGroups`). The group stays as big as what is in it (`fitRound`). Esc goes back to the group,
+    Enter goes into it, Tab goes round it. Wrap, lock and hide are for the whole group. A line is now
+    clicked on the line itself: a level one couldn't be clicked again, and a sloping one took the
+    clicks beside it. Linked text is no longer lost with its first box (`passStories`) or by typing on
+    another page after an Undo. The file format stays at 22. Suite `membertest`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

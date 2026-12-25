@@ -4407,12 +4407,12 @@
       // exact (fractional) cell edges, in the table's own unscaled pixels: whole-pixel offsets can
       // put a cell's bottom a pixel away from the next one's top, drawing both (Year 7 p17)
       // (a turned table is measured unturned)
-      const turn = wrap.style.transform;
-      if (turn) wrap.style.transform = 'none';
+      const turned = [];
+      for (let n = wrap; n; n = n.parentElement && n.parentElement.closest('.op-shape')) if (n.style.transform) { turned.push([n, n.style.transform]); n.style.transform = 'none'; } // (also when a group round it is, 0.4.18)
       const wr = wrap.getBoundingClientRect();
       const zoom = wrap.offsetWidth ? wr.width / wrap.offsetWidth : 1;
       const edges = drawn.map(({ td }) => td.getBoundingClientRect());
-      if (turn) wrap.style.transform = turn;
+      for (const [n, t] of turned) n.style.transform = t;
       for (let n = 0; n < drawn.length; n++) {
         const { borders } = drawn[n];
         const r = edges[n];
@@ -4459,8 +4459,9 @@
       if (!flow) continue;
       // (a turned or flipped box is measured unturned)
       const shapeEl = box.closest('.op-shape');
-      const turn = shapeEl && shapeEl.style.transform;
-      if (turn) shapeEl.style.transform = 'none';
+      const turn = shapeEl && shapeEl.style.transform, turned = [];
+      // (also when it is a group round it that is turned, 0.4.18)
+      for (let n = shapeEl; n; n = n.parentElement && n.parentElement.closest('.op-shape')) if (n.style.transform) { turned.push([n, n.style.transform]); n.style.transform = 'none'; }
       // (and so is turned text in a box)
       const holder = box.parentElement && box.parentElement.classList.contains('op-turn') ? box.parentElement : null;
       if (holder) holder.style.transform = 'none';
@@ -4479,7 +4480,7 @@
       }
       const cut = cutLines(box, flow, fc);
       box.opOverflow = cut || textCutOff(box, flow, fc);
-      if (turn) shapeEl.style.transform = turn;
+      for (const [n, t] of turned) n.style.transform = t;
       if (holder && holder.opTurn) holder.style.transform = holder.opTurn;
     }
   }

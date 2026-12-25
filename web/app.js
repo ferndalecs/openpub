@@ -329,7 +329,7 @@
   /** Moves what is selected to the grey area to the right of the page (right-click). */
   function parkSelected() {
     if (!sel || masterMode || isPark(sel.page) || lockedSel()) return;
-    const page = sel.page, u = union(sel.shapes.map(aabb)), row = rowOf(page);
+    const page = sel.page, u = union(selTops().map(aabb)), row = rowOf(page);
     const y = Math.max(0, Math.min(u.y, Math.max(0, doc.height - u.h)));
     const dx = clearOfPage({ x: doc.width, y, w: u.w, h: u.h }, doc.pages[PARK_R].shapes.map(aabb));
     carryToPage(PARK_R, [doc.width + dx - u.x, y - u.y], false, row[row.length - 1]);
@@ -338,7 +338,7 @@
   /** Brings what is selected beside the page onto the page being worked on. */
   function unparkSelected() {
     if (!sel || !isPark(sel.page) || lockedSel()) return;
-    const u = union(sel.shapes.map(aabb));
+    const u = union(selTops().map(aabb));
     carryToPage(current, ontoPage(u), false);
     revealSel();
   }
@@ -523,7 +523,7 @@
     if (!doc) return null;
     if (sel && !isPark(sel.page) && sel.shapes.length) {
       // (not something left selected on a page that was scrolled past long ago)
-      const u = union(sel.shapes.map(aabb)), q = sheets[sel.page] && sheets[sel.page].el.getBoundingClientRect(), w = view.getBoundingClientRect();
+      const u = selBox(), q = sheets[sel.page] && sheets[sel.page].el.getBoundingClientRect(), w = view.getBoundingClientRect();
       const seen = q && q.left + (u.x + u.w) * k() > w.left && q.left + u.x * k() < w.right && q.top + (u.y + u.h) * k() > w.top && q.top + u.y * k() < w.bottom;
       if (seen || (sheets[current] && rowOf(current).includes(sel.page))) return { page: sel.page, x: u.x + u.w / 2, y: u.y + u.h / 2 };
     }
@@ -673,7 +673,7 @@
   function zoomToSel() {
     if (!sel || !doc) return;
     keepTyping(() => {
-      const page = sel.page, u = union(sel.shapes.map(aabb));
+      const page = sel.page, u = selBox();
       const z = Math.min((view.clientWidth - 60) / (Math.max(6, u.w) * PX), (view.clientHeight - 60) / (Math.max(6, u.h) * PX));
       zoomTo(Math.round(Math.max(0.25, Math.min(4, z)) * 100) / 100);
       centreOn({ page, x: u.x + u.w / 2, y: u.y + u.h / 2 });
@@ -788,10 +788,10 @@
     const pr = s.el.getBoundingClientRect(), hr = hc.getBoundingClientRect(), vr = vc.getBoundingClientRect();
     let span = null;
     if (sel && sel.page === page && sel.shapes.length) {
-      let u = union(sel.shapes.map(aabb));
+      let u = selBox();
       // (following a drag that is moving or resizing)
       if (drag && drag.kind === 'move' && drag.moved) u = { x: u.x + drag.dx, y: u.y + drag.dy, w: u.w, h: u.h };
-      else if (drag && drag.kind === 'size' && drag.n) u = aabb(Object.assign({}, sel.shape, drag.n));
+      else if (drag && drag.kind === 'size' && drag.n) u = aabb(Object.assign({}, seenAs(sel.shape), drag.n));
       span = [pr.left + u.x * k(), pr.left + (u.x + u.w) * k(), pr.top + u.y * k(), pr.top + (u.y + u.h) * k()];
     }
     const perCm = k() * OpenPubOptions.UNITS[prefs.unit].ruler[0];
@@ -1270,7 +1270,7 @@
     if (here && !e.all && here.page === e.page) now.edit = here;
     to.push(now);
     // (what was selected stays selected, if it is still there: its tab doesn't go from the ribbon)
-    const kept = sel ? { page: sel.page, seqs: sel.shapes.map((s) => s.seq) } : null;
+    const kept = sel ? { page: sel.page, seqs: selTops().map((s) => s.seq), member: sel.inside ? sel.shape.seq : null } : null;
     sel = null;
     textSel = null;
     cellSel = null;
@@ -1295,22 +1295,30 @@
       buildThumbs();
       relayout(true);
     } else {
+      // (linked text shown on other pages belongs to the objects put back: those pages are drawn
+      // again, or what is typed there next would go into objects that are no longer there, 0.4.18)
+      const back = e.more ? [e.page, e.more.page] : [e.page], tied = () => storyPagesOf(back.flatMap((i) => doc.pages[i].shapes)) || [], also = new Set(tied());
       doc.pages[e.page] = JSON.parse(e.json);
       if (e.more) doc.pages[e.more.page] = JSON.parse(e.more.json);
+      for (const p of tied()) also.add(p);
       // (what was selected may be on the other page now: that is the page to show)
       if (e.more && kept) {
         const on = [e.page, e.more.page].find((p) => kept.seqs.every((q) => doc.pages[p].shapes.some((s) => s.seq === q)));
         if (on != null) kept.page = on;
       }
-      for (const p of e.more ? [e.page, e.more.page] : [e.page]) rerender(p);
+      noteFits(e.more ? [e.page, e.more.page] : e.page); // (what comes back is as it was: nothing is fitted again)
+      for (const p of back) rerender(p);
+      for (const p of also) if (!back.includes(p)) redraw(p);
       goToIfHidden(e.more && kept ? kept.page : e.page);
     }
     hideSel();
     const again = kept && kept.seqs[0] != null && doc.pages[kept.page] ? doc.pages[kept.page].shapes.filter((s) => kept.seqs.includes(s.seq) && inMode(s)) : [];
     if (again.length && again.length === kept.seqs.length) {
       sel = { page: kept.page, shape: again[again.length - 1], shapes: again };
-      const g = e.cells, t = g && again.length === 1 && again[0].seq === g.seq && again[0].table;
-      if (t && g.range.r1 < t.rows.length && g.range.c1 < t.cols.length) cellSel = Object.assign({ page: kept.page, shape: again[0], anchor: Object.assign({}, g.anchor) }, normRange(t, g.range));
+      const one = kept.member != null && leaves(again).find((s) => s.seq === kept.member); // (what was selected in a group)
+      if (one) sel = oneSel(kept.page, one);
+      const g = e.cells, t = g && sel.shapes.length === 1 && sel.shape.seq === g.seq && sel.shape.table;
+      if (t && g.range.r1 < t.rows.length && g.range.c1 < t.cols.length) cellSel = Object.assign({ page: kept.page, shape: sel.shape, anchor: Object.assign({}, g.anchor) }, normRange(t, g.range));
       showSel();
     }
     setDirty(true);
@@ -1818,6 +1826,7 @@
   }
   /** A point on the page in a shape's own (unrotated) axes, from its top-left corner. */
   function toLocal(sh, p) {
+    p = pointIn(sh, p); // (in a group that is turned or flipped)
     const a = rad(-seenTurn(sh));
     const dx = p.x - (sh.x + sh.w / 2), dy = p.y - (sh.y + sh.h / 2);
     return { x: dx * Math.cos(a) - dy * Math.sin(a) + sh.w / 2, y: dx * Math.sin(a) + dy * Math.cos(a) + sh.h / 2 };
@@ -1885,24 +1894,33 @@
     return !(s.text && s.text.paras.some((p) => p.runs.some((r) => r.object || r.field || (r.text || '').trim())));
   }
   /** Clicks inside an outline go to what is under it, as in Publisher (0.3.82): a border round the
-   * page would otherwise take every click on the page. Only a strip along its line takes them. */
+   * page would otherwise take every click on the page. Only a strip along its line takes them.
+   * The same for a line (0.4.18): a level one has no height to click on, and a sloping one took
+   * every click in the box round it. */
   function openHollow(wrap) {
     const NS = 'http://www.w3.org/2000/svg';
     for (const el of wrap.querySelectorAll('.op-shape')) {
       const s = el.opShape;
-      if (!isHollow(s)) continue;
+      const line = !!s && s.kind === 'line';
+      if (!line && !isHollow(s)) continue;
       const W = Math.max(s.w, 1), H = Math.max(s.h, 1), svg = document.createElementNS(NS, 'svg');
       svg.setAttribute('class', 'op-hit');
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      const drawn = s.border_art ? [] : [...(el.querySelector(':scope > .op-look') || el).querySelectorAll(':scope > .op-svg path, :scope > .op-svg rect, :scope > .op-svg ellipse')].filter((p) => !p.closest('defs, clipPath, mask, pattern'));
+      let drawn = s.border_art ? [] : [...(el.querySelector(':scope > .op-look:not(.op-glow)') || el).querySelectorAll(':scope > .op-svg path, :scope > .op-svg rect, :scope > .op-svg ellipse')].filter((p) => !p.closest('defs, clipPath, mask, pattern'));
+      // (a 3-D line is where its solid is drawn)
+      const solid = line ? [...el.querySelectorAll('.op-sides path')].filter((p) => !p.closest('.op-glow, .op-mirror')) : [];
+      if (solid.length) drawn = solid;
       const z = s.border_art ? Math.min(s.border_art.size || 12, W / 2, H / 2) : 0; // (its pictures lie inside the frame)
       if (!drawn.length) { const r = document.createElementNS(NS, 'rect'); for (const [at, v] of [['x', z / 2], ['y', z / 2], ['width', W - z], ['height', H - z]]) r.setAttribute(at, v); drawn.push(r); }
-      else if (s.flip_h || s.flip_v) svg.style.transform = `scale(${s.flip_h ? -1 : 1}, ${s.flip_v ? -1 : 1})`;
+      else if (!solid.length && (s.flip_h || s.flip_v)) svg.style.transform = `scale(${s.flip_h ? -1 : 1}, ${s.flip_v ? -1 : 1})`;
+      if (line) { svg.setAttribute('preserveAspectRatio', 'none'); Object.assign(svg.style, { width: W + 'pt', height: H + 'pt', transformOrigin: `${s.w / 2}pt ${s.h / 2}pt` }); }
       const wide = s.border_art ? z * k() - 4 : s.line ? s.line.width * k() : 0;
       for (const p of drawn) {
         const c = p.cloneNode(false);
         for (const at of ['style', 'filter', 'mask', 'clip-path', 'stroke-dasharray', 'marker-start', 'marker-end']) c.removeAttribute(at);
-        for (const [at, v] of [['fill', 'none'], ['stroke', 'transparent'], ['stroke-width', Math.max(10, wide + 4)], ['vector-effect', 'non-scaling-stroke']]) c.setAttribute(at, v);
+        for (const [at, v] of [['fill', 'none'], ['stroke', 'transparent'], ['stroke-width', Math.max(line ? 8 : 10, wide + (line ? 2 : 4)) / scale], ['vector-effect', 'non-scaling-stroke']]) c.setAttribute(at, v);
+        // (an arrowhead, or a solid, all over)
+        if (line && (solid.length || (p.getAttribute('fill') || 'none') !== 'none')) c.style.pointerEvents = 'all';
         svg.appendChild(c);
       }
       el.appendChild(svg);
@@ -1917,6 +1935,7 @@
     const all = [...sheetEl.querySelectorAll('.op-hollow')].reverse();
     for (const el of all) {
       const s = el.opShape, r = el.getBoundingClientRect();
+      if (s.kind === 'line') continue;
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom || s.w * s.h > doc.width * doc.height * 0.6 || !topShape(el, sheetEl)) continue;
       return el.querySelector('.op-flow') || el;
     }
@@ -1951,34 +1970,136 @@
   /** The picture Crop works on: the selected one, or the one in a group with its caption. (Not in
    * a group that is turned or flipped: the picture isn't where its own numbers say.) */
   const straight = (s) => groupsRound(s).every((g) => !g.rotation && !g.flip_h && !g.flip_v);
-  const cropPic = () => { const p = selAnyPicture(); return p && (p === single() || straight(p)) ? p : null; };
+  const cropPic = () => { const p = selAnyPicture(); return p && straight(p) ? p : null; };
   /** A picture in a group has another frame (it was `o`): the words that go with it keep their
    * places by it, and the group is as big as what is in it. */
   function groupFollows(pic, o) {
     const groups = groupsRound(pic);
     if (!groups.length) return;
+    // (a picture on its side: as it is seen)
+    const side = Math.abs(Math.sin(rad(pic.rotation || 0))) > 0.7, was = side ? aabb(Object.assign({}, pic, o, { children: null })) : o, now = side ? aabb(pic) : pic;
     const axis = (s, at, len, span) => {
-      const p0 = o[at], p1 = o[at] + o[len], d0 = pic[at] - p0, d1 = pic[at] + pic[len] - p1, c0 = s[at], c1 = s[at] + s[len];
+      const p0 = was[at], p1 = was[at] + was[len], d0 = now[at] - p0, d1 = now[at] + now[len] - p1, c0 = s[at], c1 = s[at] + s[len];
       if (c0 <= p0 + 1 && c1 >= p1 - 1) return span ? [d0, d1] : [d1, d1]; // (as wide as the picture: it stays so)
       const off = (c0 + c1 - p0 - p1) / 2, d = Math.abs(off) < 1 ? (d0 + d1) / 2 : off > 0 ? d1 : d0;
       return [d, d];
     };
+    // (with several pictures in the group: the words nearest to this one)
+    const far = (s, q) => { const x = s.x + s.w / 2, y = s.y + s.h / 2; return Math.hypot(Math.max(q.x - x, 0, x - q.x - q.w), Math.max(q.y - y, 0, y - q.y - q.h)); };
     for (const g of groups) {
-      for (const s of (g.children || []).filter(isCaption)) {
+      const others = leaves([g]).filter((c) => c !== pic && !c.wordart && (c.image != null || c.placeholder));
+      for (const s of (g.children || []).filter((c) => isCaption(c) && others.every((q) => far(c, q) >= far(c, was)))) {
         // (words over the picture keep their height, at its foot; the card behind it, and words beside it, don't)
-        const x = axis(s, 'x', 'w', true), y = axis(s, 'y', 'h', !s.text || s.x >= o.x + o.w - 1 || s.x + s.w <= o.x + 1);
+        const x = axis(s, 'x', 'w', true), y = axis(s, 'y', 'h', !s.text || s.x >= was.x + was.w - 1 || s.x + s.w <= was.x + 1);
         setFrame(s, { x: s.x + x[0], y: s.y + y[0], w: Math.max(1, s.w + x[1] - x[0]), h: Math.max(1, s.h + y[1] - y[0]) });
       }
     }
-    // (from the innermost out)
-    for (const g of groups) { const u = union(g.children.map(aabb)); Object.assign(g, { x: u.x, y: u.y, w: u.w, h: u.h }); }
+    fitRound(pic);
   }
+  /** An object in a group has another size (its frame was `o`): the words that go with a picture follow it. */
+  function sizedIn(s, o) { if (picIn(s)) groupFollows(s, o); else fitRound(s); }
   /** Shapes with groups opened up. */
   function leaves(list) {
     const out = [];
     const walk = (s) => { if (s.kind === 'group') (s.children || []).forEach(walk); else out.push(s); };
     list.forEach(walk);
     return out;
+  }
+  // ---- one object in a group (0.4.18) --------------------------------------------------------
+  // As in Publisher: a click selects the group, and a second click on something in it selects just
+  // that. `sel.shape` is then the object itself, which isn't in the page's own list, and
+  // `sel.inside` the group that is. Only one can be selected at a time.
+  /** What is selected, as the page's own list has it: the group, for an object in one. */
+  const selTops = () => (!sel ? [] : sel.inside ? [sel.inside] : sel.shapes);
+  /** A selection of one object, with the group it is in. */
+  function oneSel(page, shape) {
+    const top = topOf(page, shape);
+    return Object.assign({ page, shape, shapes: [shape] }, top && top !== shape ? { inside: top } : {});
+  }
+  const midOf = (g) => [g.x + g.w / 2, g.y + g.h / 2];
+  /** A move over the page, or a point of it, in the numbers of the groups round `s`: one of them may be turned or flipped. */
+  const inGroups = (s, x, y) => groupsRound(s).reverse().reduce((v, g) => mirrored(spin(v, -(g.rotation || 0)), g), [x, y]);
+  const pointIn = (s, p) => groupsRound(s).reverse().reduce((q, g) => {
+    const [cx, cy] = midOf(g), v = mirrored(spin([q.x - cx, q.y - cy], -(g.rotation || 0)), g);
+    return { x: cx + v[0], y: cy + v[1] };
+  }, p);
+  /** A frame seen on the page, and a turn, as `s` has them in its groups. */
+  const frameIn = (s, n) => { const c = pointIn(s, { x: n.x + n.w / 2, y: n.y + n.h / 2 }); return { x: c.x - n.w / 2, y: c.y - n.h / 2, w: n.w, h: n.h }; };
+  const turnIn = (s, a) => groupsRound(s).reverse().reduce((t, g) => (!!g.flip_h !== !!g.flip_v ? (g.rotation || 0) - t : t - (g.rotation || 0)), a);
+  /** The object as it is seen on the page: itself, or a stand-in (never to be changed) when a group round it is turned or flipped. */
+  function seenAs(s, page) {
+    const groups = groupsRound(s, page);
+    if (!groups.some((g) => g.rotation || g.flip_h || g.flip_v)) return s;
+    const c = Object.assign({}, s);
+    delete c.children;
+    for (const g of groups) ungroupTransform(Object.assign({}, g, { children: [c] }));
+    return c;
+  }
+  const seenBox = (s, page) => aabb(seenAs(s, page));
+  /** The box round all that is selected, as it is seen. */
+  const selBox = () => union(sel.shapes.map((s) => seenBox(s)));
+  /** A copy of an object as it is seen, to stand on the page by itself. */
+  function loose(s) {
+    const c = clone(s), groups = groupsRound(s);
+    for (const g of groups) ungroupTransform(Object.assign({}, g, { children: [c] }));
+    if (groups.length && isCaption(c)) delete c.role;
+    return c;
+  }
+  /** `s` has another frame: the groups round it are as big as what is in them. One that is turned
+   * or flipped is so about its middle: it is moved so that nothing in it is seen to move. */
+  function fitRound(s, page) {
+    for (const g of groupsRound(s, page)) { // (from the innermost out)
+      // (a catalogue's block only grows: its size is the step from one item to the next)
+      const u = union([...(g.merge_area ? [{ x: g.x, y: g.y, w: g.w, h: g.h }] : []), ...g.children.map(aabb)]), dx = u.x + u.w / 2 - g.x - g.w / 2, dy = u.y + u.h / 2 - g.y - g.h / 2, v = spin(mirrored([dx, dy], g), g.rotation || 0);
+      Object.assign(g, { x: u.x, y: u.y, w: u.w, h: u.h });
+      if (Math.abs(v[0] - dx) + Math.abs(v[1] - dy) > 1e-6) shift(g, v[0] - dx, v[1] - dy);
+    }
+  }
+  /** Moves an object over the page, and what goes with that. */
+  function moveOver(page, s, dx, dy) {
+    const [x, y] = inGroups(s, dx, dy);
+    shift(s, x, y);
+    fixWraps(page, s, x, y, false);
+    fitRound(s, page);
+  }
+  /** What is left of group `g` stands on the page by itself: the words go round it as they did round the group. */
+  function wrapAs(page, c, g) {
+    const boxes = leaves(doc.pages[page].shapes).filter((f) => f.text && Array.isArray(f.text.wrap_with));
+    const named = boxes.some((f) => f.text.wrap_with.includes(c.seq)); // (Publisher says itself what goes round it)
+    for (const key of ['wrap', 'wrap_side', 'wrap_dist']) if (g[key] != null) c[key] = g[key]; else if (!named) delete c[key];
+    // (words go round an object from a Publisher file only when their box names it)
+    if (c.seq < 1000000 && c.wrap !== 'none') for (const f of boxes) if (!f.text.wrap_with.includes(c.seq) && (g.seq >= 1000000 || f.text.wrap_with.includes(g.seq))) f.text.wrap_with.push(c.seq);
+  }
+  /** Takes an object out of its group; a group left with one thing in it is no group any more. */
+  function takeOut(page, s) {
+    const round = groupsRound(s, page), g = round[0], kids = g.children;
+    kids.splice(kids.indexOf(s), 1);
+    // (a caption with no picture is a text box)
+    if (kids.some(isCaption) && !leaves(kids).some((c) => c.image != null || c.placeholder)) for (const c of kids) if (isCaption(c)) delete c.role;
+    if (kids.length > 1 || (g.merge_area && kids.length)) { fitRound(kids[0], page); return; }
+    const list = round[1] ? round[1].children : doc.pages[page].shapes;
+    ungroupTransform(g);
+    for (const c of kids) {
+      if (isCaption(c)) delete c.role;
+      if (g.link != null && c.link == null) c.link = g.link;
+      if (round[round.length - 1].from_master) c.from_master = true; else delete c.from_master;
+      if (!round[1]) wrapAs(page, c, g);
+    }
+    list.splice(list.indexOf(g), 1, ...kids);
+    if (kids[0]) fitRound(kids[0], page); else if (list[0] && round[1]) fitRound(list[0], page);
+  }
+  /** The object in `group` that is under a DOM node, or null. */
+  function memberAt(node, group) {
+    const all = leaves([group]);
+    for (let n = node; n && n.opShape !== group; n = n.parentElement) if (n.opShape && all.includes(n.opShape)) return n.opShape;
+    return null;
+  }
+  /** What a click is on (`shape`): the object on the page or, with something in its group selected,
+   * the object in the group. `inner`: what the next click in the selected group would select. */
+  function hitAt(node, sheetEl, page) {
+    const top = topShape(node, sheetEl), here = !!top && top.kind === 'group' && !!sel && sel.page === page;
+    const inner = here && (sel.inside === top || single() === top) ? memberAt(node, top) : null;
+    return { top, inner, shape: inner && sel.inside === top ? inner : top };
   }
   /** The selected shapes in stacking order. */
   function selOrdered() {
@@ -2003,18 +2124,27 @@
     const multi = sel.shapes.length > 1;
     for (const sh of sel.shapes) {
       const b = document.createElement('div');
-      b.className = 'selbox' + (multi ? ' multi' : '') + (sh.from_master ? ' master' : '') + (sh.kind === 'line' && !multi ? ' line' : '');
+      const own = sel.inside || sh, see = seenAs(sh);
+      b.className = 'selbox' + (multi ? ' multi' : '') + (own.from_master ? ' master' : '') + (sh.kind === 'line' && !multi ? ' line' : '');
       if (editing && editing.shape === sh) b.classList.add('editing');
-      if (sh.locked) b.classList.add('locked');
+      if (own.locked) b.classList.add('locked');
       // (cropping a picture that has a caption: the box is the picture's own, 0.4.14)
-      const cut = cropMode && !multi ? cropPic() : null, box = cut || sh;
+      const cut = cropMode && !multi ? cropPic() : null, box = cut || see;
       placeBox(b, box.x, box.y, box.w, box.h, seenTurn(box));
       b.opShape = sh;
       if (!multi) {
         if (cut) addCropBits(b, cut);
-        else addHandles(b, sh);
+        else addHandles(b, see);
         if (cellSel && cellSel.shape === sh && !editing) addCellMarks(b, sh);
       }
+      s.el.appendChild(b);
+      selBoxes.push(b);
+    }
+    if (sel.inside) {
+      // (the group it is in)
+      const g = sel.inside, b = document.createElement('div');
+      b.className = 'selbox multi around' + (g.from_master ? ' master' : '');
+      placeBox(b, g.x, g.y, g.w, g.h, seenTurn(g));
       s.el.appendChild(b);
       selBoxes.push(b);
     }
@@ -2166,12 +2296,14 @@
     if (!el) return;
     const inRange = new Set(rangeCells(cellSel));
     const f = 0.75 * k(); // layout px -> pt -> screen px
+    // (in a flipped group it is seen as in a mirror; a table's own flip isn't drawn)
+    const see = seenAs(sh), W = sh.w * k(), H = sh.h * k(), mx = !!see.flip_h !== !!sh.flip_h, my = !!see.flip_v !== !!sh.flip_v;
     for (const td of el.querySelectorAll('td')) {
       if (!td.opCell || !inRange.has(td.opCell)) continue;
       const m = document.createElement('div');
       m.className = 'cell';
-      m.style.left = td.offsetLeft * f + 'px';
-      m.style.top = td.offsetTop * f + 'px';
+      m.style.left = (mx ? W - (td.offsetLeft + td.offsetWidth) * f : td.offsetLeft * f) + 'px';
+      m.style.top = (my ? H - (td.offsetTop + td.offsetHeight) * f : td.offsetTop * f) + 'px';
       m.style.width = td.offsetWidth * f + 'px';
       m.style.height = td.offsetHeight * f + 'px';
       b.appendChild(m);
@@ -2231,7 +2363,8 @@
       else if (sel.shape.merge_picture) t = `Picture frame \u2013 each copy gets the picture named in the list's "${sel.shape.merge_picture}" column`;
       else if (sel.shape.placeholder) t = 'Picture placeholder – press Enter to put a picture in it';
       else if (sel.shape.qr) t = 'QR code – double-click to change it';
-      else t = kindName(sel.shape) + (sel.shape.kind === 'group' && leaves([sel.shape]).some((s) => s.kind === 'table') ? ' – ungroup it first to change its table' : '');
+      else t = kindName(sel.shape) + (sel.shape.kind === 'group' ? ' – click something in it, or press Enter, to change just that' : '');
+      if (sel.inside && !editing && !cropMode && !cellSel) t += ' (in a group: Esc selects the group)';
     }
     if (!text && waEdit) t = 'WordArt – type the words, then press Esc or click away';
     if (masterMode) t = 'Master page' + (t ? ' · ' + t : '');
@@ -2250,9 +2383,10 @@
     if (sel && sel.shapes.length) {
       const u = prefs.unit, cm = (v) => (u === 'cm' ? (v / CM).toFixed(2) : fmtLen(v));
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const s of sel.shapes) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
+      for (const s of sel.shapes.map((x) => seenAs(x))) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
       g = `${cm(x0)}, ${cm(y0)} ${u}  ·  ${cm(x1 - x0)} × ${cm(y1 - y0)} ${u}`;
-      if (sel.shapes.length === 1 && sel.shape.rotation) g += `  ·  ${Math.round(seenTurn(sel.shape) * 10) / 10}°`;
+      const one = sel.shapes.length === 1 && seenAs(sel.shape);
+      if (one && one.rotation) g += `  ·  ${Math.round(seenTurn(one) * 10) / 10}°`;
     }
     $('selgeom').textContent = g;
   }
@@ -2262,6 +2396,11 @@
     if (!mode && shape && sel && sel.page === page && sel.shapes.length === 1 && sel.shape === shape) return;
     commitEdit();
     cropMode = false;
+    if (mode && shape && sel && sel.inside && sel.page === page) {
+      // (several at once are whole objects: the group, for what was selected in it)
+      sel = { page, shape: sel.inside, shapes: [sel.inside] };
+      if (shape === sel.shape) mode = 'add';
+    }
     if (!shape) sel = null;
     else if (mode && sel && sel.page === page) {
       const i = sel.shapes.indexOf(shape);
@@ -2273,7 +2412,7 @@
         sel.shape = sel.shapes[sel.shapes.length - 1];
         if (!sel.shapes.length) sel = null;
       }
-    } else sel = { page, shape, shapes: [shape] };
+    } else sel = oneSel(page, shape);
     textSel = null;
     cellSel = null;
     afterSelect();
@@ -2358,7 +2497,7 @@
       // selecting in the text being typed: painted when the button comes up
       if (editing && flowEl === editing.flow) return;
       if (current !== page) setCurrent(page, true);
-      const hit = topShape(e.target, sheetEl);
+      const hit = hitAt(e.target, sheetEl, page).shape;
       // other text, with a text look: typing starts there, the drag selects (painted on release)
       const owner = flowEl && flowEl.opOwner && flowEl.closest('.op-shape');
       if (tool.text && !tool.look && owner && owner.opShape) {
@@ -2420,7 +2559,8 @@
       return;
     }
     if (editing && e.target.closest('.op-flow') === editing.flow) return; // typing: let the caret move
-    const target = clicked(e, sheetEl), shape = topShape(target, sheetEl);
+    const target = clicked(e, sheetEl);
+    let { inner, shape } = hitAt(target, sheetEl, page);
     const ask = e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey && !!e.target.closest('.op-ask') ? frameAt(e.target) : null;
     if (current !== page) setCurrent(page, true);
     const ctrl = e.ctrlKey || e.metaKey, add = e.shiftKey || ctrl;
@@ -2447,14 +2587,17 @@
       capture(e);
       return;
     }
+    // (after a caption was typed, its picture is taken hold of with the caption, as before)
+    if (!add && inner && sel && sel.inside && sel.page === page && inner !== sel.shape && isCaption(sel.shape)) { select(page, sel.inside); shape = sel.shape; }
     let collapse = false, typeAt = null, off = null;
     if (add) {
       // (on something selected: a click takes it out of the selection; dragged with Ctrl it is
       // copied, and with Shift it moves straight across or straight down, 0.4.13)
       if (sel && sel.page === page && sel.shapes.includes(shape)) {
-        off = shape;
+        if (!sel.inside) off = shape;
         if (editing) commitEdit();
-      } else if (sel && sel.page === page) select(page, shape, 'toggle'); else select(page, shape);
+      } else if (shape === inner) select(page, shape); // (in a group: one at a time)
+      else if (sel && sel.page === page) select(page, shape, 'toggle'); else select(page, shape);
       if (!sel || !sel.shapes.includes(shape)) return;
     } else if (sel && sel.page === page && sel.shapes.includes(shape)) {
       // a click (not a drag) on a text box that is already selected types in it, where clicked
@@ -2469,15 +2612,19 @@
       // (a table: the first click already puts the cursor in the cell; a drag moves the table)
       const td = shape.kind === 'table' && e.button === 0 && target.closest('td');
       const f = td && td.querySelector('.op-flow');
-      if (f) typeAt = { at: flowsOf(page, shape).indexOf(f) };
+      // (the page was drawn again if something was being typed: the cell is found by its own words)
+      if (f) typeAt = { at: flowsOf(page, shape).findIndex((q) => q.opOwner === f.opOwner) };
     }
-    drag = { kind: 'move', page, shape, collapse, typeAt, ask, off, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
+    // (a second click, on something in the selected group, selects that; a table gets the cursor in
+    // the cell with it, as one on the page does with its first)
+    const into = !add && inner && inner !== shape ? inner : null, itd = into && into.kind === 'table' && target.closest('td'), cellFlow = itd && itd.querySelector('.op-flow');
+    drag = { kind: 'move', page, shape, collapse, typeAt, ask, off, into, intoAt: cellFlow ? flowsOf(page, into).findIndex((q) => q.opOwner === cellFlow.opOwner) : -1, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, els: sel.shapes.map((s) => shapeEl(page, s)) };
     capture(e);
   });
 
   function startHandle(e, hd) {
     if (lockedSel()) return;
-    const sh = sel.shape;
+    const sh = sel.shape, see = seenAs(sh);
     if (hd === 'grip') {
       commitEdit();
       if (cellSel) { cellSel = null; showSel(); updateButtons(); syncToolbar(); }
@@ -2490,13 +2637,13 @@
       const box = selBoxes[0];
       if (!box) return;
       const r = box.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      drag = { kind: 'rot', page: sel.page, shape: sh, cx, cy, x0: e.clientX, y0: e.clientY, a: seenTurn(sh), moved: false, el: shapeEl(sel.page, sh) };
+      drag = { kind: 'rot', page: sel.page, shape: sh, cx, cy, x0: e.clientX, y0: e.clientY, a: seenTurn(see), moved: false, el: shapeEl(sel.page, sh) };
       // (from where the handle was taken hold of: a press a little beside its middle turns nothing)
-      drag.off = seenTurn(sh) - (Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI + 90);
+      drag.off = seenTurn(see) - (Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI + 90);
       if (sh.kind === 'line') {
         // (its handle is beside the line, wherever that is; steps of 15° are of the line itself)
-        const [p, q] = lineEnds(sh);
-        drag.lies = Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI - seenTurn(sh);
+        const [p, q] = lineEnds(see);
+        drag.lies = Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI - seenTurn(see);
       }
       capture(e);
       return;
@@ -2504,7 +2651,7 @@
     const sheetEl = sheets[sel.page].el, at = sheetPoint(sheetEl, e.clientX, e.clientY);
     if (/^tip/.test(hd)) {
       commitEdit();
-      const which = +hd.slice(3), ends = lineEnds(sh);
+      const which = +hd.slice(3), ends = lineEnds(see);
       drag = { kind: 'tip', page: sel.page, sheetEl, which, ends, grab: { x: ends[which].x - at.x, y: ends[which].y - at.y }, x0: e.clientX, y0: e.clientY, targets: snapTargets(sel.page, sel.shapes), f: null };
       capture(e);
       return;
@@ -2516,7 +2663,7 @@
       if (p) capture(e);
       return;
     }
-    const several = sel.shapes.length > 1, o = several ? union(sel.shapes.map(aabb)) : { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
+    const several = sel.shapes.length > 1, o = several ? union(sel.shapes.map(aabb)) : { x: see.x, y: see.y, w: see.w, h: see.h };
     drag = { kind: cropMode ? 'crop' : 'size', h: hd, x0: e.clientX, y0: e.clientY, o, n: null, several };
     if (cropMode) {
       const pic = cropPic();
@@ -2533,8 +2680,7 @@
     const line = gridHit(page, tsh, toLocal(tsh, sheetPoint(sheetEl, e.clientX, e.clientY)));
     const td = e.target.closest('td');
     const cell = td && td.opCell;
-    if (line && tsh.locked) lockedSel();
-    if (line && !tsh.locked) {
+    if (line && !lockedSel()) {
       commitEdit();
       drag = Object.assign({ kind: 'grid', page, shape: tsh, x0: e.clientX, y0: e.clientY, d: 0, click: e.button === 0 && !e.shiftKey && cell }, line);
       capture(e);
@@ -2643,16 +2789,18 @@
     d.moved = true;
     d.last = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey };
     document.body.classList.toggle('copying', e.ctrlKey || e.metaKey);
-    if (!d.u0) { d.u0 = union(sel.shapes.map(aabb)); d.targets = new Map(); }
-    const u = d.u0, thumb = masterMode ? null : thumbAt(e);
+    if (!d.u0) { d.u0 = selBox(); d.targets = new Map(); d.out = !!sel.inside && !isPark(d.page) && pageUnder(d, d.u0) !== d.page; }
+    const u = d.u0, thumb = masterMode || sel.inside ? null : thumbAt(e);
     // (what was scrolled meanwhile counts as well)
     let mx = (e.clientX - d.x0 + view.scrollLeft - d.scroll0[0]) / k(), my = (e.clientY - d.y0 + view.scrollTop - d.scroll0[1]) / k(), gx = null, gy = null;
     const flat = e.shiftKey && Math.abs(mx) >= Math.abs(my), upright = e.shiftKey && !flat;
     if (flat) my = 0; else if (upright) mx = 0;
     d.to = d.at = thumb ? thumb.index : pageUnder(d, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
+    // (something in a group stays on the page of its group; what hangs over the edge already may stay there)
+    if (sel.inside) d.to = d.at = isPark(d.page) ? (d.to == null ? d.page : null) : d.to === d.page || d.out ? d.page : null;
     // clear of the pages, with the pointer over the grey: beside them. (As in Publisher, what is
     // still partly on a page is on that page; a hair's breadth doesn't count.)
-    if (!thumb && !masterMode && (d.to == null || d.share < 0.03)) parkUnder(d, e, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
+    if (!thumb && !masterMode && !sel.inside && (d.to == null || d.share < 0.03)) parkUnder(d, e, { x: u.x + mx, y: u.y + my, w: u.w, h: u.h });
     const o = d.at == null ? null : pageOffset(d, d.at);
     if (!thumb && o && !e.altKey && !isPark(d.to)) {
       if (!d.targets.has(d.to)) d.targets.set(d.to, snapTargets(d.to, sel.shapes));
@@ -2669,12 +2817,13 @@
     d.on = !o ? null : thumb ? (isPark(d.page) ? ontoPage(u) : [0, 0]) : [mx - o.x, my - o.y];
     // (seen whole all the way: over the grey and over other pages it isn't cut off by its own page)
     const lx = u.x + mx, ly = u.y + my, off = lx < 0 || ly < 0 || lx + u.w > doc.width || ly + u.h > doc.height;
-    liftDragged(d, off || d.to !== d.page);
-    if (!d.under) d.under = isPark(d.page) ? [] : sel.shapes.map((s) => underlay(sheets[d.page], s)).filter(Boolean);
+    liftDragged(d, !sel.inside && (off || d.to !== d.page));
+    if (!d.under) d.under = isPark(d.page) || sel.inside ? [] : sel.shapes.map((s) => underlay(sheets[d.page], s)).filter(Boolean);
     for (const el of d.under) el.style.translate = `${mx * k()}px ${my * k()}px`;
     markDropPage(thumb ? thumb.index : -1);
-    for (const el of d.els) if (el) el.style.translate = `${mx}pt ${my}pt`;
-    for (const b of selBoxes) b.style.translate = `${mx * k()}px ${my * k()}px`;
+    const [ex, ey] = inGroups(sel.shape, mx, my);
+    for (const el of d.els) if (el) el.style.translate = `${ex}pt ${ey}pt`;
+    for (const b of sel.inside ? selBoxes.slice(0, 1) : selBoxes) b.style.translate = `${mx * k()}px ${my * k()}px`;
     updateSelInfo(d.to == null ? 'Not on a page' : isPark(d.to) ? 'Beside the page (not printed)' : d.to !== d.page ? 'To page ' + (d.to + 1) : d.share < 0.99 && !thumb ? 'Partly off the page (that part is not printed)' : '');
     if (!d.scrolling) { d.scrolling = true; d.tick = performance.now(); requestAnimationFrame(() => scrollForDrag(d)); }
   }
@@ -2711,7 +2860,8 @@
    * they are on their own. One step to undo. */
   function carryToPage(to, on, copy, at) {
     commitEdit();
-    const from = sel.page, origs = selOrdered();
+    // (a group goes as a whole, with what is selected in it)
+    const from = sel.page, one = sel.inside && !copy ? sel.shape : null, origs = sel.inside ? [sel.inside] : selOrdered();
     if (isPark(to)) {
       if (document.body.classList.contains('noscratch')) setScratch(true); // (it must not seem to vanish)
       // (clear of the page: what is half on it would be cut off by it)
@@ -2733,7 +2883,7 @@
     };
     for (const s of list) { apart(s); shift(s, on[0], on[1]); delete s.home; }
     if (copy || from !== to) insertShapes(to, list);
-    sel = { page: to, shape: list[list.length - 1], shapes: list };
+    sel = one ? { page: to, shape: one, shapes: [one], inside: list[0] } : { page: to, shape: list[list.length - 1], shapes: list };
     textSel = null;
     cellSel = null;
     cropMode = false;
@@ -2760,7 +2910,7 @@
       dragObjects(d, e);
     } else if (d.kind === 'size' || d.kind === 'crop') {
       if (!sel) return;
-      const sh = d.pic || sel.shape, o = d.o, h = d.h, rot = d.several ? 0 : seenTurn(sh), a = rad(rot);
+      const sh = d.pic || seenAs(sel.shape), o = d.o, h = d.h, rot = d.several ? 0 : seenTurn(sh), a = rad(rot);
       const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
       // (Ctrl: the middle stays where it is, 0.4.13)
       const middle = d.kind === 'size' && (e.ctrlKey || e.metaKey);
@@ -2833,10 +2983,12 @@
         if (sy) { p.y += sy.d; gy = sy.at; }
       }
       showGuides(d.sheetEl, gx, gy);
-      const f = d.f = frameOfEnds(sel.shape, d.which ? other : p, d.which ? p : other), box = selBoxes[0];
+      const see = seenAs(sel.shape), box = selBoxes[0];
+      d.pq = d.which ? [other, p] : [p, other];
+      const f = d.f = frameOfEnds(see, ...d.pq);
       if (box) {
         placeBox(box, f.x, f.y, f.w, f.h, f.turn);
-        const now = Object.assign({}, sel.shape, f);
+        const now = Object.assign({}, see, f);
         for (const [i, n] of [...box.querySelectorAll('.h.tip')].entries()) { n.style.left = ((i === 0) === f.flip_h ? f.w : 0) * k() + 'px'; n.style.top = ((i === 0) === f.flip_v ? f.h : 0) * k() + 'px'; }
         for (const n of box.querySelectorAll('.h.rot, .h.adj')) n.style.display = 'none';
         showOutline(box, now);
@@ -2848,9 +3000,9 @@
       const adjust = OpenPubGeometry.handles(sh, [d.which, l.x + d.grab.x, l.y + d.grab.y]), box = selBoxes[0];
       if (!adjust) return;
       d.adjust = adjust;
-      const now = Object.assign({}, sh, { adjust });
+      const see = seenAs(sh), now = Object.assign({}, see, { adjust });
       if (box) {
-        const at = yellowOf(now).map((p) => yellowAt(sh, p));
+        const at = yellowOf(now).map((p) => yellowAt(see, p));
         box.querySelectorAll('.h.adj').forEach((n, i) => { if (at[i]) { n.style.left = at[i].x * k() + 'px'; n.style.top = at[i].y * k() + 'px'; } });
         showOutline(box, now);
       }
@@ -2862,8 +3014,8 @@
       d.a = a;
       if (!d.moved && sel) dropMarks(sel.page);
       d.moved = true;
-      previewRotate(d.el, d.shape, a);
-      const sh = d.shape;
+      previewRotate(d.el, d.shape, turnIn(d.shape, a));
+      const sh = seenAs(d.shape);
       if (selBoxes[0]) placeBox(selBoxes[0], sh.x, sh.y, sh.w, sh.h, a);
       updateSelInfo('Rotation ' + Math.round(a) + '°');
     } else if (d.kind === 'draw') {
@@ -2921,8 +3073,8 @@
         extendCells(c);
       }
     } else if (d.kind === 'grid') {
-      const sh = d.shape, a = rad(sh.rotation || 0);
-      const l = d.axis === 'col' ? dx * Math.cos(a) + dy * Math.sin(a) : -dx * Math.sin(a) + dy * Math.cos(a);
+      const sh = d.shape, a = rad(sh.rotation || 0), [gx, gy] = inGroups(sh, dx, dy);
+      const l = d.axis === 'col' ? gx * Math.cos(a) + gy * Math.sin(a) : -gx * Math.sin(a) + gy * Math.cos(a);
       d.d = Math.max(l, 4 - d.size);
       const box = selBoxes[0];
       if (!box) return;
@@ -2931,7 +3083,7 @@
         d.guide.className = 'guide';
         box.appendChild(d.guide);
       }
-      const at = (d.pos + d.d) * k();
+      const see = seenAs(sh), was = d.pos + d.d, at = (d.axis === 'col' ? (!!see.flip_h !== !!sh.flip_h ? sh.w - was : was) : !!see.flip_v !== !!sh.flip_v ? sh.h - was : was) * k();
       d.guide.style.cssText = d.axis === 'col' ? `left:${at - 1}px;top:0;width:2px;height:100%` : `top:${at - 1}px;left:0;height:2px;width:100%`;
       updateSelInfo((d.axis === 'col' ? 'Column ' : 'Row ') + fmtLen(d.size + d.d) + ' ' + prefs.unit);
     }
@@ -2986,7 +3138,8 @@
           const b = aabb(s);
           return b.x >= r.x && b.y >= r.y && b.x + b.w <= r.x + r.w && b.y + b.h <= r.y + r.h;
         });
-        if (d.add && sel && sel.page === d.page) selectMany(d.page, sel.shapes.concat(hits.filter((s) => !sel.shapes.includes(s))));
+        const had = selTops();
+        if (d.add && sel && sel.page === d.page) selectMany(d.page, had.concat(hits.filter((s) => !had.includes(s))));
         else selectMany(d.page, hits);
       }
       return;
@@ -2999,10 +3152,10 @@
     }
     if (d.kind === 'move') {
       const copy = e && e.type === 'pointerup' && (e.ctrlKey || e.metaKey) && !d.nocopy;
-      if (d.moved && !d.on) {
+      if (d.told) { /* (locked: it was a drag, not a click) */ } else if (d.moved && !d.on) {
         rerender(page);
-        showNotes([masterMode ? 'That was not on the page, so it is back where it was.' : 'That was not on a page, so it is back where it was. Let go of it over a page, or over the grey beside one.'], 6000);
-      } else if (d.moved && (d.to !== page || isPark(page))) {
+        showNotes([sel.inside ? 'Something in a group stays on the page of its group, so it is back where it was. Press Esc to select the whole group, and move that.' : masterMode ? 'That was not on the page, so it is back where it was.' : 'That was not on a page, so it is back where it was. Let go of it over a page, or over the grey beside one.'], 6000);
+      } else if (d.moved && !sel.inside && (d.to !== page || isPark(page))) {
         if (copy) rerender(page);
         carryToPage(d.to, d.on, copy, d.at);
       } else if (d.moved && copy) {
@@ -3011,14 +3164,15 @@
         duplicate(d.on);
       } else if (d.moved) {
         pushUndo(page);
-        for (const sh of sel.shapes) {
-          shift(sh, d.on[0], d.on[1]);
-          fixWraps(page, sh, d.on[0], d.on[1], false);
-        }
+        for (const sh of sel.shapes) moveOver(page, sh, d.on[0], d.on[1]);
         rerender(page);
       } else if (d.ask) { if (sel.shapes.length > 1) select(page, d.shape); pickPicture(page, d.ask); }
       else if (d.off) select(page, d.off, 'toggle');
       else if (d.collapse) select(page, d.shape);
+      else if (d.into && sel && sel.page === page && single() === d.shape) {
+        select(page, d.into);
+        if (d.intoAt >= 0) { editAt(page, d.into, d.intoAt, { clientX: d.x0, clientY: d.y0 }); return; }
+      }
       else if (d.typeAt && sel && sel.page === page && single() === d.shape) {
         editAt(page, d.shape, d.typeAt.at, { clientX: d.x0, clientY: d.y0 });
         return;
@@ -3033,9 +3187,10 @@
         groupFollows(d.pic, o);
       } else {
         (d.several ? sel.shapes : [sh]).forEach((s, i) => {
-          const n = d.several ? d.frames[i] : d.n, ddx = n.x - s.x, ddy = n.y - s.y;
+          const n = d.several ? d.frames[i] : frameIn(s, d.n), ddx = n.x - s.x, ddy = n.y - s.y, o = { x: s.x, y: s.y, w: s.w, h: s.h };
           setFrame(s, n);
           fixWraps(page, s, ddx, ddy, false);
+          if (sel.inside) sizedIn(s, o);
         });
       }
       rerender(page);
@@ -3043,7 +3198,7 @@
     } else if (d.kind === 'pan') {
       if (d.moved) panTo(d.pic, d.vc);
     } else if (d.kind === 'tip' && d.f) {
-      const s = sel.shape, f = d.f, ddx = f.x - s.x, ddy = f.y - s.y;
+      const s = sel.shape, f = frameOfEnds(s, ...d.pq.map((q) => pointIn(s, q))), ddx = f.x - s.x, ddy = f.y - s.y;
       // (its ends on top of each other: a line of no length could not be seen or picked again)
       if (Math.hypot(f.w, f.h) < 1) { rerender(page); showSel(); placeParks(); updateSelInfo(); syncToolbar(); return; }
       pushUndo(page);
@@ -3051,6 +3206,7 @@
       for (const key of ['flip_h', 'flip_v']) if (f[key]) s[key] = true; else delete s[key];
       setSeenTurn(s, f.turn);
       fixWraps(page, s, ddx, ddy, false);
+      fitRound(s, page);
       rerender(page);
       settlePlace();
     } else if (d.kind === 'adjust' && d.adjust) {
@@ -3059,7 +3215,8 @@
       rerender(page);
     } else if (d.kind === 'rot' && d.moved) {
       pushUndo(page);
-      setSeenTurn(d.shape, d.a);
+      setSeenTurn(d.shape, turnIn(d.shape, d.a));
+      fitRound(d.shape, page);
       rerender(page);
       settlePlace();
     } else if (d.kind === 'grid' && d.d) {
@@ -3067,7 +3224,7 @@
       const t = d.shape.table;
       if (d.axis === 'col') t.cols[d.i] = Math.max(4, t.cols[d.i] + d.d);
       else t.rows[d.i] = Math.max(4, d.size + d.d);
-      fitTable(d.shape);
+      fitTable(d.shape, page);
       rerender(page);
     } else if (d.kind === 'grid' && d.guide) {
       d.guide.remove();
@@ -3085,7 +3242,7 @@
   // the four arrows over other objects (they move), resize arrows on a selected table's lines
   // an object pointed at shows its edges (as in Publisher), so boxes without a border can be found
   let hoverBox = null;
-  function showHoverBox(sheetEl, shape) {
+  function showHoverBox(sheetEl, shape, page) {
     if (!sheetEl || !shape) {
       if (hoverBox) hoverBox.remove();
       return;
@@ -3094,8 +3251,9 @@
       hoverBox = document.createElement('div');
       hoverBox.className = 'hoverbox';
     }
-    hoverBox.classList.toggle('master', !!shape.from_master);
-    placeBox(hoverBox, shape.x, shape.y, shape.w, shape.h, seenTurn(shape));
+    const q = seenAs(shape, page), own = groupsRound(shape, page).pop() || shape;
+    hoverBox.classList.toggle('master', !!own.from_master);
+    placeBox(hoverBox, q.x, q.y, q.w, q.h, seenTurn(q));
     if (hoverBox.parentNode !== sheetEl) sheetEl.appendChild(hoverBox);
   }
   function hover(e) {
@@ -3104,8 +3262,8 @@
     let cur = '';
     let outline = null;
     if (live && !tool) {
-      const page = live.opSheet.index, shape = topShape(clicked(e, live), live);
-      if (shape && !(sel && sel.page === page && sel.shapes.includes(shape)) && !(editing && editing.shape === shape)) outline = shape;
+      const page = live.opSheet.index, { inner, shape } = hitAt(clicked(e, live), live, page), over = inner || shape; // (in the selected group: what a click would select)
+      if (over && !(sel && sel.page === page && sel.shapes.includes(over)) && !(editing && editing.shape === over)) outline = over;
       const tsh = selTable(), cut = cropMode && sel && sel.page === page && !e.target.closest('.h') ? cropPic() : null;
       if (cut && overWhole(cut, sheetPoint(live, e.clientX, e.clientY))) { cur = 'move'; outline = null; }
       else if (shape && shape === tsh && sel.page === page) {
@@ -3119,7 +3277,7 @@
     if (hoverSheet && hoverSheet !== live) hoverSheet.style.cursor = '';
     hoverSheet = live;
     if (hoverSheet && hoverSheet.style.cursor !== cur) hoverSheet.style.cursor = cur;
-    showHoverBox(live, outline);
+    showHoverBox(live, outline, live ? live.opSheet.index : 0);
   }
   pagesEl.addEventListener('pointerleave', () => {
     showHoverBox(null);
@@ -3134,7 +3292,7 @@
     const hit = e.target.closest('.sheet') ? e.target : document.elementFromPoint(e.clientX, e.clientY);
     const sheetEl = hit && hit.closest && hit.closest('.sheet');
     if (!sheetEl || !sheetEl.opSheet) return;
-    const target = clicked({ target: hit, clientX: e.clientX, clientY: e.clientY }, sheetEl), shape = topShape(target, sheetEl);
+    const target = clicked({ target: hit, clientX: e.clientX, clientY: e.clientY }, sheetEl), top = topShape(target, sheetEl), shape = top && top.kind === 'group' ? memberAt(target, top) || top : top; // (in a group: straight to what is under the pointer)
     if (!shape) return;
     const page = sheetEl.opSheet.index;
     if (cropMode) { setCropMode(false); return; }
@@ -3444,7 +3602,14 @@
     // (finishing other typing redraws its page: the text box is found again on the page)
     if (!flow.isConnected) flow = findFlow(page, shape, owner);
     if (!flow) return;
+    if (shape.kind === 'group') {
+      // (a box in a group is itself what is selected while its words are typed, 0.4.18)
+      const box = memberAt(flow, shape);
+      if (box) { shape = box; select(page, box); }
+    }
     cropMode = false; // (typing in a caption, or anywhere else: cropping is over)
+    // (lines drawn over the words being typed, as on a worksheet, don't take the clicks meant for them)
+    { const b = seenBox(shape, page); for (const l of sheets[page].clip.querySelectorAll('.op-kind-line')) { const q = l.opShape && seenBox(l.opShape, page); if (q && q.x < b.x + b.w && q.x + q.w > b.x && q.y < b.y + b.h && q.y + q.h > b.y) l.classList.add('op-give'); } }
     editing = { flow, owner: flow.opOwner, shape, page, before: JSON.stringify(flow.opOwner.paras), wasClean: !dirty };
     for (const e of flow.querySelectorAll('.op-empty')) {
       e.textContent = '';
@@ -4276,8 +4441,8 @@
       const at = caretNow(), linked = !!editing.owner._commit, shape = editing.shape, page = editing.page;
       const mark = linked ? null : editMark();
       commitEdit();
-      const sh = mark ? doc.pages[mark.page].shapes[mark.i] : shape;
-      const owner = mark ? sh && owners(sh)[mark.n] : liveOwner(page, shape, { _commit: true });
+      const top = mark && doc.pages[mark.page].shapes[mark.i], own1 = top && owners(top)[mark.n], sh = mark ? top && (leaves([top]).find((s) => owners(s).includes(own1)) || top) : shape;
+      const owner = mark ? own1 : liveOwner(page, shape, { _commit: true });
       if (at && owner && owner.paras) place = { page, shape: sh, owner, a: at.a, b: at.b, linked };
     } else if (sel && sel.shapes.length === 1 && takesFile(sel.shape) && !lockedSel()) {
       const chain = chainOf(sel.shape), owner = (chain ? chain[0].shape : sel.shape).text, end = { p: owner.paras.length - 1, o: 1e9 };
@@ -4326,7 +4491,7 @@
     showNotes(say, say.length > 1 ? 0 : 5000);
     // too long for its box (or the last of its linked boxes)?
     const chain = chainOf(shape), last = chain ? chain[chain.length - 1] : { page, shape };
-    if (linkable(last.shape) && !last.shape.text.fit && doc.pages[last.page].shapes.includes(last.shape) && spills(last)) {
+    if (linkable(last.shape) && !last.shape.text.fit && topOf(last.page, last.shape) && spills(last)) {
       flowFrom = last;
       $('flowask').hidden = false;
       $('flowyes').focus();
@@ -4356,7 +4521,7 @@
     const src = from.shape.text;
     let chain = chainOf(from.shape);
     if (!chain && (!src.story || countStory(src.story) > 1)) src.story = freshStory();
-    let n = chain ? Math.max(...chain.map((c) => c.shape.text.chain || 0)) : (src.chain = 1);
+    let n = chain ? Math.max(...chain.map((c) => c.shape.text.chain || 0)) : (delete src.chain, 0);
     let at = from.page;
     const box = () => {
       at++;
@@ -4433,9 +4598,10 @@
   }
   /** Starts typing at a mark; says whether it could. */
   function resumeEdit(m) {
-    const shape = m && doc.pages[m.page] && doc.pages[m.page].shapes[m.i];
-    const owner = shape && owners(shape)[m.n];
+    const top = m && doc.pages[m.page] && doc.pages[m.page].shapes[m.i];
+    const owner = top && owners(top)[m.n];
     if (!owner) return false;
+    const shape = leaves([top]).find((s) => owners(s).includes(owner)) || top;
     goToIfHidden(m.page);
     select(m.page, shape);
     const flow = findFlow(m.page, shape, owner);
@@ -4608,14 +4774,13 @@
   /** Tab in a table: on to the next cell (back for -1) with its words selected, as in Word. Tab
    * in the last cell adds a row. */
   function nextCell(sh, dir) {
-    const ed = editing, page = ed.page, top = ed.shape, t = sh.table;
+    const ed = editing, page = ed.page, t = sh.table;
     const inOrder = () => t.cells.slice().sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0);
     const at = inOrder().indexOf(ed.owner) + dir;
     if (at < 0) return;
     commitEdit();
     let cell = inOrder()[at];
     if (!cell) {
-      if (top !== sh) return; // (a table inside a group: no row is added)
       const last = t.rows.length - 1;
       select(page, sh);
       const end = cellAt(t, last, 0);
@@ -4625,8 +4790,8 @@
       cell = cellAt(t, last + 1, 0);
       if (!cell) return;
     }
-    const flow = findFlow(page, top, cell);
-    if (flow) startEdit(page, top, flow, null, { a: { p: 0, o: 0 }, b: { p: 1e6, o: 1e9 } });
+    const flow = findFlow(page, sh, cell);
+    if (flow) startEdit(page, sh, flow, null, { a: { p: 0, o: 0 }, b: { p: 1e6, o: 1e9 } });
   }
 
   function commitEdit() {
@@ -5156,7 +5321,8 @@
   // web/calendar.js knows a calendar by what it says: OpenPub's own and Publisher's.
   function calendarHere(shape, page) {
     const s = shape || single(), at = page == null ? sel && sel.page : page;
-    if (!s || at == null || !doc.pages[at] || !inMode(s) || s.locked) return null;
+    const top = s && at != null ? topOf(at, s) : null; // (locked, hidden and on the master page: said of the group)
+    if (!top || !inMode(top) || top.locked) return null;
     return OpenPubCalendar.read(doc.pages[at].shapes.filter((x) => inMode(x) && !x.hidden), s);
   }
   /** The calendar to change: the selected one, or else the first on this page. */
@@ -5175,7 +5341,7 @@
     if (n && (want.year < 1900 || want.year > 2200)) return false;
     pushUndo(page);
     const { notes } = OpenPubCalendar.change(cal, want);
-    for (const b of cal.blocks) if (b.kind === 'table') fitTable(b.shape);
+    for (const b of cal.blocks) if (b.kind === 'table') fitTable(b.shape, page);
     cellSel = null;
     textSel = null;
     rerender(page);
@@ -5977,7 +6143,7 @@
     const edges = (s) => { const r = aabb(s); return { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }; };
     const marked = own.find((s) => s.merge_area && on(s));
     let list = marked ? [marked] : null;
-    if (!list && sel && sel.page === pi && sel.shapes.some(on)) list = own.filter((s) => sel.shapes.includes(s));
+    if (!list && sel && sel.page === pi && selTops().some(on)) list = own.filter((s) => selTops().includes(s));
     if (!list) list = own.filter(on);
     if (!list.length) return null;
     const box = (l) => { const b = l.map(edges); return { x0: Math.min(...b.map((r) => r.x0)), y0: Math.min(...b.map((r) => r.y0)), x1: Math.max(...b.map((r) => r.x1)), y1: Math.max(...b.map((r) => r.y1)) }; };
@@ -6004,7 +6170,7 @@
     // (person: which row a field's nth place takes)
     const filled = (pi, list, person) => {
       const src = doc.pages[pi], shapes = clone(list), hit = new Set();
-      for (const s of shapes) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
+      for (const s of leaves(shapes)) OpenPubMerge.eachField([s], owners, () => hit.add(s.seq));
       // (lines of nothing but words from the list: gone from a copy that has none of them)
       const lines = [], there = (name) => (mergeColumn(name) >= 0 ? '' : undefined);
       for (const s of inTree(shapes)) for (const o of owners(s)) for (const p of o.paras) if (OpenPub.emptyLine(p, there)) lines.push([o, p, p.runs.filter((r) => OpenPubMerge.nameOf(r.field) != null)]);
@@ -6027,12 +6193,13 @@
         delete s.merge_picture;
       });
       // boxes whose text keeps fitting are fitted to the person's own words
-      for (const s of shapes) {
-        if (!hit.has(s.seq) || !s.text || !s.text.fit || s.wordart || s.kind === 'table' || live.has(s.text.story)) continue;
-        const at = src.shapes.findIndex((x) => x.seq === s.seq), keep = src.shapes[at];
-        src.shapes[at] = s;
+      for (const t of shapes) {
+        const fit = leaves([t]).filter((s) => hit.has(s.seq) && s.text && s.text.fit && !s.wordart && s.kind !== 'table' && !live.has(s.text.story));
+        if (!fit.length) continue;
+        const at = src.shapes.findIndex((x) => x.seq === t.seq), keep = src.shapes[at];
+        src.shapes[at] = t;
         fitting = true;
-        try { layoutAgain(pi); fitOne(pi, s); } finally { src.shapes[at] = keep; fitting = false; fitExact.delete(s.seq); }
+        try { layoutAgain(pi); for (const s of fit) fitOne(pi, s); } finally { src.shapes[at] = keep; fitting = false; for (const s of fit) fitExact.delete(s.seq); }
         layoutAgain(pi);
       }
       return shapes;
@@ -7029,6 +7196,7 @@
       if (on) s.wordart.vertical = true; else delete s.wordart.vertical;
       setSeenTurn(s, seenTurn(s) + (on ? 90 : -90));
       // (it must not stick out of the page because of it)
+      if (sel.inside) { fitRound(s); return; }
       if (isPark(sel.page)) return;
       const b = aabb(s), into = (at, size, room) => (size <= room ? Math.max(0, Math.min(room - size, at)) : (room - size) / 2) - at;
       if (b.y < 0 || b.y + b.h > doc.height) shift(s, 0, into(b.y, b.h, doc.height));
@@ -7088,9 +7256,9 @@
    * page's. (x, y) of object `s` as it is seen on the page, and back (0.4.13). */
   const spin = ([x, y], a) => [x * Math.cos(rad(a)) - y * Math.sin(rad(a)), x * Math.sin(rad(a)) + y * Math.cos(rad(a))];
   const mirrored = ([x, y], g) => [g.flip_h ? -x : x, g.flip_v ? -y : y];
-  function groupsRound(s) {
-    const out = [], find = (list) => list.some((x) => x === s || (!!x.children && find(x.children) && !!out.push(x)));
-    if (sel) find(sel.shapes);
+  function groupsRound(s, page) {
+    const pg = doc && doc.pages[page != null ? page : sel ? sel.page : current], out = [], find = (list) => list.some((x) => x === s || (!!x.children && find(x.children) && !!out.push(x)));
+    if (pg) find(pg.shapes);
     return out; // (the nearest first)
   }
   const onPage = (s, x, y) => groupsRound(s).reduce((v, g) => spin(mirrored(v, g), g.rotation || 0), spin([x || 0, y || 0], seenTurn(s)));
@@ -7556,7 +7724,6 @@
     closeMenus();
     if (!p) { showNotes(['Select one picture first.'], 5000); return; }
     if (lockedSel()) return;
-    if (p !== single() && !straight(p)) { showNotes(['This picture is in a group that is turned or flipped. Ungroup it first.'], 6000); return; }
     commitEdit();
     cancelTool();
     if (cropMode) setCropMode(false);
@@ -7742,8 +7909,7 @@
   function describeAt(at) {
     if (masterMode) setMasterMode(false);
     goTo(at.page);
-    const top = doc.pages[at.page].shapes.find((t) => leaves([t]).includes(at.shape));
-    if (top) select(at.page, top);
+    if (topOf(at.page, at.shape)) select(at.page, at.shape);
     altOpen(at);
   }
   function altOpen(at) {
@@ -7979,7 +8145,7 @@
     pushUndo(sel.page);
     for (const s of sel.shapes) {
       // (the edges of a turned object are those that are seen)
-      const b = aabb(s);
+      const b = seenBox(s);
       let dx = 0, dy = 0;
       if (mode === 'left') dx = x0 - b.x;
       else if (mode === 'center') dx = (x0 + x1) / 2 - (b.x + b.w / 2);
@@ -7988,8 +8154,8 @@
       else if (mode === 'middle') dy = (y0 + y1) / 2 - (b.y + b.h / 2);
       else if (mode === 'bottom') dy = y1 - (b.y + b.h);
       if (!dx && !dy) continue;
-      shift(s, dx, dy);
-      fixWraps(sel.page, s, dx, dy, false);
+      // (from beside the page the whole group comes along)
+      moveOver(sel.page, sel.inside && isPark(sel.page) ? sel.inside : s, dx, dy);
     }
     rerender(sel.page);
     settlePlace(); // (one from beside the page is on it now)
@@ -8033,7 +8199,13 @@
     const key = axis === 'h' ? 'flip_h' : 'flip_v';
     // (what is turned is mirrored as it is seen on the page, as in Publisher: it leans the other way
     // after; a line does so by itself - seenTurn)
-    editShapes((s) => { if (s[key]) delete s[key]; else s[key] = true; if (s.kind !== 'line') setRot(s, -(s.rotation || 0)); }, true);
+    editShapes((s) => {
+      const see = seenAs(s), a = -seenTurn(see);
+      if (s[key]) delete s[key]; else s[key] = true;
+      if (see !== s) setSeenTurn(s, turnIn(s, a));
+      else if (s.kind !== 'line') setRot(s, -(s.rotation || 0));
+      fitRound(s);
+    }, true);
   }
 
   const PAGE_SIZES = { a4: [210 * 72 / 25.4, 297 * 72 / 25.4], a5: [148 * 72 / 25.4, 210 * 72 / 25.4], a3: [297 * 72 / 25.4, 420 * 72 / 25.4], letter: [612, 792], legal: [612, 1008], tabloid: [792, 1224], a2: [420 * 72 / 25.4, 594 * 72 / 25.4], a6: [105 * 72 / 25.4, 148 * 72 / 25.4], dl: [99 * 72 / 25.4, 210 * 72 / 25.4], bizcard: [55 * 72 / 25.4, 85 * 72 / 25.4] };
@@ -8132,7 +8304,7 @@
     relayout(false);
     goTo(page);
     // (what was selected still is, unless it has gone beside the page or come back)
-    if (held && held.shapes.every((s) => ((doc.pages[held.page] || {}).shapes || []).includes(s))) { sel = held; showSel(); updateButtons(); }
+    if (held && (held.inside ? [held.inside] : held.shapes).every((s) => ((doc.pages[held.page] || {}).shapes || []).includes(s))) { sel = held; showSel(); updateButtons(); }
     syncToolbar();
     if (off) showNotes([`${off === 1 ? '1 object was' : off + ' objects were'} outside the smaller page, and ${off === 1 ? 'is' : 'are'} beside it now, on the grey. Drag ${off === 1 ? 'it' : 'them'} back to where you want ${off === 1 ? 'it' : 'them'}.`], 9000);
   }
@@ -8415,7 +8587,7 @@
   }
   /** What was selected may have gone with its border. */
   function borderDone() {
-    if (!sel || !doc.pages[sel.page] || sel.shapes.every((s) => doc.pages[sel.page].shapes.includes(s))) return;
+    if (!sel || !doc.pages[sel.page] || selTops().every((s) => doc.pages[sel.page].shapes.includes(s))) return;
     sel = null;
     textSel = null;
     cellSel = null;
@@ -8933,7 +9105,7 @@
     ta.spellcheck = prefs.spelltype;
     ta.value = shape.wordart.text;
     // under the WordArt (above it near the bottom of the page), as wide as it
-    const b = aabb(shape);
+    const b = seenBox(shape);
     const w = Math.max(b.w, 150 / k());
     const lines = Math.max(1, ta.value.split('\n').length);
     const h = (Math.min(4, lines) * 26 + 16) / k();
@@ -9023,9 +9195,9 @@
       m.title = "Some of the text doesn't fit in this box. Click to choose how to fix it.";
       m.setAttribute('aria-label', "Text doesn't fit");
       // at the bottom right corner of the box (turned with it)
-      const a = (sh.rotation || 0) * Math.PI / 180;
-      const cx = sh.x + sh.w / 2 + (sh.w / 2) * Math.cos(a) - (sh.h / 2) * Math.sin(a);
-      const cy = sh.y + sh.h / 2 + (sh.w / 2) * Math.sin(a) + (sh.h / 2) * Math.cos(a);
+      const q = seenAs(sh, s.index), a = (q.rotation || 0) * Math.PI / 180;
+      const cx = q.x + q.w / 2 + (q.w / 2) * Math.cos(a) - (q.h / 2) * Math.sin(a);
+      const cy = q.y + q.h / 2 + (q.w / 2) * Math.sin(a) + (q.h / 2) * Math.cos(a);
       m.style.left = cx * k() + 'px';
       m.style.top = cy * k() + 'px';
       m.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -9071,15 +9243,15 @@
     // (text turned on its side has no bottom to grow the box to)
     if (el.querySelector(':scope > .op-turn')) return null;
     // (measured unturned)
-    const turn = el.style.transform;
-    if (turn) el.style.transform = 'none';
+    const turned = []; // (nor by the groups it is in)
+    for (let n = el; n; n = n.parentElement && n.parentElement.closest('.op-shape')) if (n.style.transform) { turned.push([n, n.style.transform]); n.style.transform = 'none'; }
     const top = el.getBoundingClientRect().top;
     let bottom = null;
     for (const span of flow.querySelectorAll('span')) {
       if (span.classList.contains('op-wrap') || !/\S/.test(span.textContent.replace(/[\u00AD\u2060\u200B]/g, ''))) continue;
       for (const r of span.getClientRects()) if (r.height) bottom = Math.max(bottom == null ? -Infinity : bottom, r.bottom);
     }
-    if (turn) el.style.transform = turn;
+    for (const [n, was] of turned) n.style.transform = was;
     return bottom == null ? null : (bottom - top) / k();
   }
   // ---- text that keeps fitting its box (Text fit, 0.3.80)
@@ -9093,12 +9265,12 @@
   const fitSig = (sh) => sh.text.fit + '|' + Math.round(sh.w * 100) + '|' + (sh.text.fit === 'grow' ? '' : Math.round(sh.h * 100)) + '|' + JSON.stringify([sh.text.paras, sh.text.margins, sh.text.columns, sh.text.column_gap, sh.text.rotate]);
   function noteFits(page) {
     fitWas = new Map();
-    for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of p.shapes) if (sh.text && sh.text.fit) fitWas.set(sh.seq, fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
+    for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of leaves(p.shapes)) if (sh.text && sh.text.fit) fitWas.set(sh.seq, fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
   }
   function keepFits(i) {
     if (!fitWas || fitting || editing || masterMode) return;
     const chains = OpenPub.storyChains(doc);
-    const list = doc.pages[i].shapes.filter((sh) => sh.text && sh.text.fit && sh.kind !== 'table' && !sh.wordart && !chains.has(sh.text.story)
+    const list = leaves(doc.pages[i].shapes).filter((sh) => sh.text && sh.text.fit && sh.kind !== 'table' && !sh.wordart && !chains.has(sh.text.story)
       && fitWas.has(sh.seq) && fitWas.get(sh.seq) !== fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
     if (!list.length) return;
     fitting = true;
@@ -9111,7 +9283,7 @@
   }
   /** Fits one box by its `text.fit`. */
   function fitOne(page, sh) {
-    if (sh.text.fit === 'grow') growBox(page, sh);
+    if (sh.text.fit === 'grow') growIn(page, sh);
     else if (sh.text.fit === 'shrink') { if (overflowing(page, sh)) shrinkOne(page, sh); }
     else bestFit(page, sh);
   }
@@ -9180,6 +9352,17 @@
     runs(sh.text.paras).forEach((r, j) => { now[r.size] = Math.max(6, exact[j] * lo / max / 2); });
     fitExact.set(sh.seq, now);
   }
+  /** The same for a box that may be in a group: the group gets as big as what is in it. */
+  function growIn(page, sh) {
+    const h = sh.h;
+    growBox(page, sh);
+    const to = sh.h, a = seenTurn(sh), inG = groupsRound(sh, page).length > 0;
+    if (to === h || !(a || inG)) return;
+    // (a turned box keeps the corner where its words start, as a table does)
+    if (a) Object.assign(sh, reframe({ x: sh.x, y: sh.y, w: sh.w, h }, [0, 0, 0, to - h], a));
+    if (inG) fitRound(sh, page);
+    layoutAgain(page);
+  }
   /** Makes a box as tall as its text. */
   function growBox(page, sh) {
     const keep = { h: sh.h, valign: sh.text.valign };
@@ -9226,7 +9409,7 @@
     pushUndo(page);
     let off = false;
     for (const sh of list) {
-      growBox(page, sh);
+      growIn(page, sh);
       if (sh.y + sh.h > doc.height + 0.5) off = true;
     }
     rerender(page);
@@ -9320,7 +9503,7 @@
   function linkTo(page, target, p) {
     const from = tool && tool.kind === 'link' ? tool.from : null;
     cancelTool();
-    if (!from || !doc.pages[from.page] || !doc.pages[from.page].shapes.includes(from.shape)) return 'The box to link from has gone.';
+    if (!from || !doc.pages[from.page] || !topOf(from.page, from.shape)) return 'The box to link from has gone.';
     if (target === from.shape) return "That's the box the text comes from: click another text box.";
     const inPage = (list) => list.some((s) => s === target || (s.children && inPage(s.children)));
     if (target && !inPage(doc.pages[page].shapes)) return 'That box is on the master page: choose a text box on the page itself.';
@@ -9471,9 +9654,11 @@
     if (guidesOn() && snapTo.guides) for (const g of [shownGuides(page), columnGuides(page)]) { xs.push(...g.v); ys.push(...g.h); }
     if (snapTo.objects) for (const s of doc.pages[page].shapes) {
       if ((skip && skip.includes(s)) || !inMode(s)) continue;
-      const b = aabb(s);
-      xs.push(b.x, b.x + b.w / 2, b.x + b.w);
-      ys.push(b.y, b.y + b.h / 2, b.y + b.h);
+      // (something in a group lines up with the rest of the group, not with the box round it)
+      for (const b of skip && sel && s === sel.inside ? leaves([s]).filter((m) => !skip.includes(m) && !m.hidden).map((m) => seenBox(m)) : [aabb(s)]) {
+        xs.push(b.x, b.x + b.w / 2, b.x + b.w);
+        ys.push(b.y, b.y + b.h / 2, b.y + b.h);
+      }
     }
     return { xs, ys };
   }
@@ -9579,7 +9764,7 @@
       if (one && fxShapes().length) add(ctxItem('Soft edges, glow, bevel, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
       if (one) add(ctxItem('Alternative text…', '', altCommand));
       if (swapPair()) add(ctxItem('Swap the two pictures', '', swapPictures));
-      if (pic) add(ctxItem('Caption…', '', () => { openRibbonMenu('picture', 'capbtn'); }));
+      if (one && picIn(captioned())) add(ctxItem('Caption…', '', () => { openRibbonMenu('picture', 'capbtn'); }));
       if (one && (shape.kind === 'text' || shape.text) && !shape.wordart) add(ctxItem('Make box fit text', '', fitBoxToText, fitTargets().length > 0));
       // linked text boxes
       if (one && linkable(shape)) {
@@ -9597,17 +9782,19 @@
       if (reshapable().length) add(ctxItem('Change shape…', '', () => { openRibbonMenu('shape', 'chshbtn'); }));
       if (one) add(ctxItem('Format painter', '', () => armPainter()));
       if (sel && sel.shapes.length > 1) add(ctxItem('Group', '', groupSel));
-      if (one && shape.kind === 'group') add(ctxItem('Ungroup', '', ungroupSel));
+      const inside = one && sel.inside;
+      if (inside) add(ctxItem('Select the whole group', 'Esc', () => select(sel.page, sel.inside)));
+      if (one && (shape.kind === 'group' || inside)) add(ctxItem('Ungroup', '', ungroupSel));
       add(ctxItem('Link…', 'Ctrl+K', linkCommand));
       add(ctxItem('Save as a page part…', '', partAsk));
       sep();
-      if (sel && isPark(sel.page)) add(ctxItem('Put on this page', '', unparkSelected));
-      else if (sel && !masterMode) add(ctxItem('Put beside the page', '', parkSelected));
+      if (sel && isPark(sel.page)) add(ctxItem(inside ? 'Put the group on this page' : 'Put on this page', '', unparkSelected));
+      else if (sel && !masterMode) add(ctxItem(inside ? 'Put the group beside the page' : 'Put beside the page', '', parkSelected));
       if (sel) {
-        const n = sel.shapes.length, shut = sel.shapes.some((s) => s.locked);
-        add(ctxItem((shut ? 'Unlock' : 'Lock in place') + (n > 1 ? ` (all ${n})` : ''), '', () => lockSelected(!shut)));
+        const n = sel.shapes.length, shut = selTops().some((s) => s.locked);
+        add(ctxItem((shut ? (inside ? 'Unlock the group' : 'Unlock') : inside ? 'Lock the group in place' : 'Lock in place') + (n > 1 ? ` (all ${n})` : ''), '', () => lockSelected(!shut)));
       }
-      if (one) add(ctxItem('Hide', '', () => { hideObject(shape, true); if (!objOpen()) showObjects(true); }));
+      if (one) add(ctxItem(inside ? 'Hide the group' : 'Hide', '', () => { hideObject(inside || shape, true); if (!objOpen()) showObjects(true); }));
       add(ctxItem('Objects list', 'Alt+F10', () => showObjects(true)));
     } else {
       add(ctxItem('Paste', 'Ctrl+V', pasteButton));
@@ -9642,7 +9829,7 @@
   let menuKey = -1e9; // when the Menu key last opened a menu: the event Windows sends after it is ignored
   function menuFromKeys() {
     const v = view.getBoundingClientRect(), into = (n, a, b) => Math.max(a, Math.min(b, n));
-    const b = sel && selBoxes.length ? selBoxes[selBoxes.length - 1].getBoundingClientRect() : null;
+    const b = sel && selBoxes.length ? selBoxes[sel.inside ? 0 : selBoxes.length - 1].getBoundingClientRect() : null;
     if (b) { showCtx(into(b.left + Math.min(40, b.width / 2), v.left, v.right - 40), into(b.top + Math.min(30, b.height / 2), v.top, v.bottom - 40), sel.page, sel.shape); return; }
     if (!sheets[current]) return;
     const s = sheets[current].el.getBoundingClientRect(), x = into(s.left + s.width / 3, v.left, v.right - 40), y = into(s.top + s.height / 4, v.top, v.bottom - 40);
@@ -9695,7 +9882,7 @@
       showGuideCtx(e.clientX, e.clientY, line.dataset.axis, +line.dataset.i);
       return;
     }
-    const shape = topShape(clicked(e, sheetEl), sheetEl);
+    const shape = hitAt(clicked(e, sheetEl), sheetEl, page).shape;
     if (current !== page) setCurrent(page, true);
     if (shape && !(sel && sel.page === page && sel.shapes.includes(shape))) select(page, shape);
     if (!shape) select(page, null);
@@ -9925,7 +10112,7 @@
         last = tops.find((t) => leaves([t]).includes(f)) || last;
       }
       if (!list.length) {
-        sel = last ? { page, shape: last, shapes: [last] } : null;
+        if (!(last && sel && sel.page === page && sel.inside === last)) sel = last ? { page, shape: last, shapes: [last] } : null;
         textSel = null;
         cellSel = null;
         cropMode = false;
@@ -10256,7 +10443,7 @@
     return out;
   }
 
-  /** Every match in the publication, in reading order: { page, shape, oi, owner, p, o, len };
+  /** Every match in the publication, in reading order: { page, shape, box (the object itself, when `shape` is its group), oi, owner, p, o, len };
    * in WordArt `wa` is set, and `owner` the WordArt itself. `whole`: whole words only. `passed`:
    * those that are left out, for being on the master page (or not on it) or hidden (0.4.15). */
   function findMatches(q, matchCase, whole, passed) {
@@ -10268,17 +10455,17 @@
       for (const shape of pg.shapes) {
         // master-page items are edited on the master page
         const skip = !!shape.from_master !== !!masterMode || !!shape.hidden;
-        const look = (owner, p, t, wa) => {
+        const look = (box, owner, p, t, wa) => {
           const hay = matchCase ? t : lower(t);
           for (let o = hay.indexOf(needle); o >= 0;) {
             const hit = !whole || wholeWord(t, o, needle.length);
-            if (hit) out.push({ page, shape, oi, owner, p, o, len: needle.length, wa: !!wa });
+            if (hit) out.push({ page, shape, box, oi, owner, p, o, len: needle.length, wa: !!wa });
             o = hay.indexOf(needle, o + (hit ? needle.length : 1));
           }
         };
         const walk = (s) => {
-          if (s.wordart) { look(s, 0, String(s.wordart.text || ''), true); oi++; }
-          for (const owner of [...(s.text ? [s.text] : []), ...(s.table ? s.table.cells : [])]) { owner.paras.forEach((para, p) => look(owner, p, paraText(para))); oi++; }
+          if (s.wordart) { look(s, s, 0, String(s.wordart.text || ''), true); oi++; }
+          for (const owner of [...(s.text ? [s.text] : []), ...(s.table ? s.table.cells : [])]) { owner.paras.forEach((para, p) => look(s, owner, p, paraText(para))); oi++; }
           (s.children || []).forEach(walk);
         };
         if (skip === !!passed) walk(shape); else oi++;
@@ -10324,7 +10511,7 @@
   /** Shows a match: its page, its text box selected, the text marked. */
   /** Where a match in a story of linked boxes is shown: the box, page, stand-in and position. */
   function chainSpot(m) {
-    const frames = m.shape.text && m.owner === m.shape.text ? OpenPub.storyChains(doc).get(m.shape.text.story) : null;
+    const box = m.box || m.shape, frames = box.text && m.owner === box.text ? OpenPub.storyChains(doc).get(box.text.story) : null;
     if (!frames) return null;
     const before = (x, y) => x.p < y.p || (x.p === y.p && x.o <= y.o);
     for (const f of frames) {
@@ -10342,14 +10529,14 @@
   function showArt(m) {
     if (current !== m.page) goTo(m.page);
     clearFindMark();
-    select(m.page, m.shape);
-    const el = shapeEl(m.page, m.shape);
+    select(m.page, m.box || m.shape);
+    const el = shapeEl(m.page, m.box || m.shape);
     if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   function showMatch(match) {
     commitEdit();
     if (match.wa) { showArt(match); findLast = match; return; }
-    const m = Object.assign({}, match, chainSpot(match) || {});
+    const m = Object.assign({}, match, { shape: match.box || match.shape }, chainSpot(match) || {});
     if (current !== m.page) goTo(m.page);
     const sheet = sheets[m.page];
     if (sheet) renderSheet(sheet);
@@ -10486,7 +10673,7 @@
     const pages = new Set(all.map((m) => m.page));
     for (const pg of storyPagesOf(all.map((m) => m.shape)) || []) pages.add(pg);
     // (boxes whose text is made to fit are fitted again)
-    for (const pg of pages) if (doc.pages[pg].shapes.some((s) => s.text && s.text.fit)) rerender(pg); else redraw(pg);
+    for (const pg of pages) if (leaves(doc.pages[pg].shapes).some((s) => s.text && s.text.fit)) rerender(pg); else redraw(pg);
     updateButtons();
     syncToolbar();
     $('findmsg').textContent = `Replaced ${all.length} ${all.length === 1 ? 'match' : 'matches'}`;
@@ -10515,17 +10702,17 @@
         const walk = (s) => {
           n++;
           if (skip) return;
-          if (s.wordart) out.push({ page, shape, owner: s, wa: true, n, p: 0, at: 0, text: String(s.wordart.text || '') });
+          if (s.wordart) out.push({ page, shape, box: s, owner: s, wa: true, n, p: 0, at: 0, text: String(s.wordart.text || '') });
         };
         const all = (s) => { walk(s); (s.children || []).forEach(all); };
         all(shape);
-        for (const owner of owners(shape)) {
+        for (const [box, owner] of leaves([shape]).flatMap((s) => owners(s).map((o) => [s, o]))) {
           n++;
           if (skip) continue;
           owner.paras.forEach((para, p) => {
             for (const it of OpenPubSpelling.pieces(para, (l) => (l ? OpenPub.langTag(l) || 'x-none' : ''))) {
               if (!/\S/.test(it.text)) continue;
-              out.push({ page, shape, owner, n, p, at: it.o, text: it.text, lang: it.lang });
+              out.push({ page, shape, box, owner, n, p, at: it.o, text: it.text, lang: it.lang });
               letters.set(it.lang, (letters.get(it.lang) || 0) + it.text.length);
             }
           });
@@ -10591,13 +10778,16 @@
       const word = it.text.substr(e.at, e.len);
       if (e.twice ? !prefs.repeats : !OpenPubSpelling.worth(it.text, e.at, e.len, prefs)) continue;
       if (e.twice && !/\p{L}/u.test(word)) continue;
-      found.push({ page: it.page, shape: it.shape, owner: it.owner, wa: it.wa, n: it.n, p: it.p, o: it.at + e.at, len: e.len, word, lang: it.lang, text: it.text, at: e.at, twice: !!e.twice, put: e.put || null });
+      found.push({ page: it.page, shape: it.shape, box: it.box, owner: it.owner, wa: it.wa, n: it.n, p: it.p, o: it.at + e.at, len: e.len, word, lang: it.lang, text: it.text, at: e.at, twice: !!e.twice, put: e.put || null });
     }
     found.sort((a, b) => (keyLess(spellKey(a), spellKey(b)) ? -1 : 1));
     // from where the person is, round to it again
     const f = spell.from || { page: 0 };
-    let k = found.findIndex((m) => (f.shape ? m.page === f.page && m.shape === f.shape : f.key ? !keyLess(spellKey(m), f.key) : m.page >= f.page));
-    if (k < 0 && f.shape) k = found.findIndex((m) => m.page > f.page || (m.page === f.page && doc.pages[m.page].shapes.indexOf(m.shape) > doc.pages[m.page].shapes.indexOf(f.shape)));
+    let k = found.findIndex((m) => (f.shape ? m.page === f.page && (m.shape === f.shape || m.box === f.shape) : f.key ? !keyLess(spellKey(m), f.key) : m.page >= f.page));
+    if (k < 0 && f.shape) {
+      const all = doc.pages[f.page] ? leaves(doc.pages[f.page].shapes) : [], at = all.indexOf(leaves([f.shape]).pop());
+      k = found.findIndex((m) => m.page > f.page || (m.page === f.page && all.indexOf(m.box) > at));
+    }
     spell.list = k > 0 ? found.slice(k).concat(found.slice(0, k)) : found;
     spellNext();
   }
@@ -10651,7 +10841,7 @@
     }
     // not on top of the word
     const mark = window.CSS && CSS.highlights && CSS.highlights.get('op-find');
-    const what = !m.wa && mark ? [...mark][0] : shapeEl(m.page, m.shape), pane = $('spellpane');
+    const what = !m.wa && mark ? [...mark][0] : shapeEl(m.page, m.box || m.shape), pane = $('spellpane');
     pane.classList.remove('left');
     if (what) {
       const x = what.getBoundingClientRect(), y = pane.getBoundingClientRect();
@@ -10977,11 +11167,11 @@
   }
   function fillObjects() {
     if (!objOpen()) return;
-    const list = objShapes(), on = new Set(sel && sel.page === current ? sel.shapes : []);
+    const list = objShapes(), on = new Set(sel && sel.page === current ? selTops() : []);
     const rows = list.map((s) => [s.seq, objName(s), !!s.hidden, !!s.locked, on.has(s)]);
     const sig = JSON.stringify([current, masterMode, rows]);
-    $('objup').disabled = !stepPast(true);
-    $('objdown').disabled = !stepPast(false);
+    $('objup').disabled = !stepPast(true, true); // (the list is of whole objects)
+    $('objdown').disabled = !stepPast(false, true);
     $('objall').disabled = !list.some((s) => s.hidden);
     if (sig === objSig) return;
     objSig = sig;
@@ -11039,7 +11229,7 @@
     showSel();
   }
   function hideObject(s, hide) {
-    if (hide && sel && sel.shapes.includes(s)) select(0, null);
+    if (hide && selTops().includes(s)) select(0, null);
     changeObject(s, (o) => { if (hide) o.hidden = true; else delete o.hidden; });
   }
   function lockObject(s, lock) {
@@ -11047,7 +11237,8 @@
   }
   function lockSelected(lock) {
     if (!sel) return;
-    editShapes((s) => { if (lock) s.locked = true; else delete s.locked; }, true);
+    const g = sel.inside; // (a group is locked as a whole)
+    editShapes((s) => { const t = g || s; if (lock) t.locked = true; else delete t.locked; }, true);
     showSel();
     updateButtons();
   }
@@ -11057,8 +11248,8 @@
   }
   /** Whether something selected is locked - and then says why nothing happens. */
   function lockedSel(quietly) {
-    if (!sel || !sel.shapes.some((s) => s.locked)) return false;
-    if (!quietly) showNotes([sel.shapes.length > 1 ? 'Something you selected is locked. Right-click it and choose Unlock first.' : 'This is locked in place. Right-click it and choose Unlock first.'], 5000);
+    if (!sel || !selTops().some((s) => s.locked)) return false;
+    if (!quietly) showNotes([sel.inside ? 'The group this is in is locked in place. Right-click it and choose Unlock the group first.' : sel.shapes.length > 1 ? 'Something you selected is locked. Right-click it and choose Unlock first.' : 'This is locked in place. Right-click it and choose Unlock first.'], 5000);
     return true;
   }
 
@@ -11677,22 +11868,25 @@
     if (shd && isHex(shd.shadow.color)) $('shadowcolor').value = shd.shadow.color;
     const linked = sel && sel.shapes.find((s) => s.link);
     $('linkbtn').classList.toggle('has', !!linked);
-    $('linkopen').disabled = $('linkdel').disabled = !linked;
+    const round = sel && sel.inside && !linked ? groupsRound(sel.shape).find((g) => g.link) : null; // (the link of the group it is in)
+    $('linkopen').disabled = !linked && !round;
+    $('linkdel').disabled = !linked;
+    $('linkgroup').hidden = !round;
     {
       // the wrapping of the selection, when it's all the same
-      const modes = sel ? [...new Set(sel.shapes.map((x) => wrapModeOf(sel.page, x)))] : [];
+      const modes = sel ? [...new Set(selTops().map((x) => wrapModeOf(sel.page, x)))] : [];
       for (const b of document.querySelectorAll('#wrappop [data-wrap]')) {
         const on = modes.length === 1 && modes[0] === b.dataset.wrap;
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', String(on));
       }
-      const sides = sel ? [...new Set(sel.shapes.map((x) => x.wrap_side || ''))] : [], round = modes.length > 0 && modes.every((m) => m === 'square' || m === 'tight');
+      const sides = sel ? [...new Set(selTops().map((x) => x.wrap_side || ''))] : [], round = modes.length > 0 && modes.every((m) => m === 'square' || m === 'tight');
       for (const b of document.querySelectorAll('#wrappop [data-side]')) {
         const on = round && sides.length === 1 && sides[0] === b.dataset.side;
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', String(on));
       }
-      const gaps = sel ? sel.shapes.map((x) => x.wrap_dist || [9, 0, 9, 0]) : [], beside = modes.some((m) => m !== 'topbottom') ? 0 : 1;
+      const gaps = sel ? selTops().map((x) => x.wrap_dist || [9, 0, 9, 0]) : [], beside = modes.some((m) => m !== 'topbottom') ? 0 : 1;
       setv('wrapgap', gaps.length && gaps.every((g) => Math.abs(g[beside] - gaps[0][beside]) < 0.05 && Math.abs(g[beside + 2] - gaps[0][beside]) < 0.05) ? fmtLen(gaps[0][beside]) : '');
       $('wrapgap').disabled = !modes.some((m) => m !== 'front' && m !== 'behind');
     }
@@ -11753,11 +11947,12 @@
     const one = single();
     tog('gkeep', keepsShape());
     if (one) {
-      setv('gx', fmtLen(one.x));
-      setv('gy', fmtLen(one.y));
+      const see = seenAs(one);
+      setv('gx', fmtLen(see.x));
+      setv('gy', fmtLen(see.y));
       setv('gw', fmtLen(one.w));
       setv('gh', fmtLen(one.h));
-      setv('grot', fmtPt(seenTurn(one)));
+      setv('grot', fmtPt(seenTurn(see)));
     } else if (sel) {
       const u = union(sel.shapes.map(aabb));
       setv('gx', fmtLen(u.x));
@@ -11836,7 +12031,8 @@
     // picture
     const frame = selFrame(), empty = !!frame && frame.image == null, group = !!sel && sel.shape.kind === 'group';
     $('replacelab').textContent = empty ? 'Add a picture…' : 'Change picture…';
-    en(['replacepic', 'capbtn'], !!frame && !busy);
+    en(['replacepic'], !!frame && !busy);
+    en(['capbtn'], !!picIn(captioned()) && !busy);
     en(['altbtn'], !!frame && !empty && !busy);
     en(['swappic'], !!swapPair() && !busy);
     en(['takepic'], !!frame && !empty && !busy);
@@ -11876,7 +12072,7 @@
     en(['pagedown'], has && current < doc.pages.length - 1);
     en(['front', 'back', 'fwd', 'bwd', 'fwd1', 'bwd1', 'fwdmenu', 'bwdmenu', 'dup', 'del', 'cut', 'copy', 'h-align', 'h-rot', 'vzsel'], s);
     en(['group'], s && n > 1);
-    en(['ungroup'], s && sel.shapes.some((x) => x.kind === 'group'));
+    en(['ungroup'], s && selTops().some((x) => x.kind === 'group'));
     const text = !busy && (!!textSel || (s && targetOwners().length > 0)), art = s && lettering().length > 0;
     en(['font', 'bold', 'italic', 'casebtn'], text || art);
     en(['size', 'grow', 'shrink', 'underline', 'strike', 'super', 'sub', 'color', 'clearfmt', 'textfx', 'al', 'ac', 'ar', 'aj', 'bul', 'bulmenu', 'num', 'nummenu', 'indl', 'indr', 'spbtn', 'dropbtn', 'stylebtn'], text);
@@ -12047,7 +12243,7 @@
     $('t-shape').hidden = !sel;
     $('t-textbox').hidden = !lv.some((x) => x.text && x.kind !== 'table');
     $('t-table').hidden = !selTable();
-    $('t-picture').hidden = !selFrame() && !swapPair() && !selPics().length;
+    $('t-picture').hidden = !selFrame() && !swapPair() && !selPics().length && !picIn(captioned());
     if ($('t-' + activeTab).hidden) showTab('home');
   }
   for (const t of TABS) $('t-' + t).addEventListener('click', () => showTab(t));
@@ -12086,8 +12282,8 @@
   function insertShapes(page, list) {
     const shapes = doc.pages[page].shapes;
     for (const c of list) {
-      if (masterMode) c.from_master = true;
-      else delete c.from_master;
+      // (also what is in a group: it may be taken out of it later, 0.4.18)
+      for (const s of inTree([c])) if (masterMode) s.from_master = true; else delete s.from_master;
       delete c.locked; // (a copy can be moved to its place)
     }
     if (masterMode) {
@@ -12119,15 +12315,32 @@
   }
   /** The cells selected in the one table that is, if any are. */
   const cellsHere = () => (cellSel && sel && single() === cellSel.shape ? cellSel : null);
+  /** Linked text whose first box is among `gone` goes on in the boxes that stay (it is kept in the
+   * first one: without this all of it went, 0.4.18). Says which other pages show it. */
+  function storiesOf(gone) {
+    const out = [];
+    for (const frames of OpenPub.storyChains(doc).values()) {
+      const rest = frames.filter((f) => !gone.includes(f.shape));
+      if (rest.length && gone.includes(frames[0].shape)) out.push({ first: frames[0].shape, rest });
+    }
+    return out;
+  }
+  function passStories(list) {
+    for (const { first, rest } of list) {
+      rest[0].shape.text.paras = first.text.paras;
+      rest.forEach((f, i) => { if (i) f.shape.text.chain = i; else delete f.shape.text.chain; });
+    }
+  }
   function removeSelected() {
     if (!sel || lockedSel()) return;
     commitEdit();
-    const page = sel.page;
-    pushUndo(page);
+    const page = sel.page, stories = masterMode ? [] : storiesOf(leaves(sel.shapes)), far = new Set(((!masterMode && storyPagesOf(sel.shapes)) || []).filter((p) => p !== page));
+    pushUndo(far.size ? null : page);
+    passStories(stories);
     const list = doc.pages[page].shapes;
     for (const sh of sel.shapes) {
       const i = list.indexOf(sh);
-      if (i >= 0) list.splice(i, 1);
+      if (i >= 0) list.splice(i, 1); else if (sel.inside) takeOut(page, sh);
       fixWraps(page, sh, 0, 0, true);
     }
     sel = null;
@@ -12136,6 +12349,7 @@
     cropMode = false;
     hideSel();
     rerender(page);
+    for (const p of far) redraw(p);
     updateButtons();
     syncToolbar();
   }
@@ -12156,7 +12370,7 @@
     pushUndo(page);
     const origs = selOrdered();
     const copies = origs.map((s) => {
-      const c = clone(s);
+      const c = loose(s);
       reseq(c);
       shift(c, ox, oy);
       return c;
@@ -12171,6 +12385,12 @@
     syncToolbar();
   }
 
+  /** The list whose order is changed, and what of it is selected: something in a group goes in
+   * front of or behind the rest of the group (`whole`: the group itself, on its page). */
+  function stackOf(whole) {
+    const round = sel.inside && !whole ? groupsRound(sel.shape) : [];
+    return round.length ? { list: round[0].children, items: [sel.shape], inner: true } : { list: doc.pages[sel.page].shapes, items: sel.inside ? [sel.inside] : selOrdered(), inner: false };
+  }
   function reorder(front) {
     if (!sel) return;
     commitEdit();
@@ -12182,12 +12402,12 @@
   /** The selected objects one step forward or backward: past the next object that they overlap
    * (so that something is seen to happen), or one place when they overlap nothing that way.
    * Says whether they moved. */
-  function stepStack(up) {
+  function stepStack(up, whole) {
     if (!sel) return false;
     commitEdit();
-    const past = stepPast(up);
+    const past = stepPast(up, whole);
     if (!past) return false;
-    const page = sel.page, list = doc.pages[page].shapes, items = selOrdered();
+    const page = sel.page, { list, items } = stackOf(whole);
     pushUndo(page);
     for (const s of items) list.splice(list.indexOf(s), 1);
     list.splice(list.indexOf(past) + (up ? 1 : 0), 0, ...items);
@@ -12195,15 +12415,14 @@
     return true;
   }
   /** The object the selected ones would go past, or null when they are in front (or at the back) already. */
-  function stepPast(up) {
+  function stepPast(up, whole) {
     if (!sel || !doc.pages[sel.page]) return null;
-    const list = doc.pages[sel.page].shapes;
-    const items = selOrdered();
+    const { list, items, inner } = stackOf(whole);
     const mine = new Set(items);
     const at = items.map((s) => list.indexOf(s));
     const others = [];
     for (let i = up ? Math.max(...at) + 1 : Math.min(...at) - 1; i >= 0 && i < list.length; i += up ? 1 : -1) {
-      if (!mine.has(list[i]) && inMode(list[i])) others.push(list[i]);
+      if (!mine.has(list[i]) && (inner ? !list[i].hidden : inMode(list[i]))) others.push(list[i]);
     }
     if (!others.length) return null;
     const b = union(items.map(aabb));
@@ -12211,13 +12430,12 @@
     return others.find(touches) || others[0];
   }
   /** The selected objects to the front or the back of their page (no undo step, no redraw). */
-  function stackSel(front) {
-    const page = sel.page;
-    const list = doc.pages[page].shapes;
-    const items = selOrdered();
+  function stackSel(front, whole) {
+    const { list, items, inner } = stackOf(whole);
     for (const s of items) list.splice(list.indexOf(s), 1);
     let j = 0;
-    if (masterMode) {
+    if (inner) j = front ? list.length : 0;
+    else if (masterMode) {
       // master items stay under the page's own items
       if (front) list.forEach((s, i) => { if (s.from_master) j = i + 1; });
     } else if (front) j = list.length;
@@ -12251,7 +12469,7 @@
   /** What is selected and lies under all the text boxes it meets, whatever its wrapping says. */
   const behindText = (page) => {
     const all = doc.pages[page].shapes;
-    return sel.shapes.filter((s) => { const o = wordsAt(page, s); return o.length && o.every((x) => all.indexOf(x) > all.indexOf(s)); });
+    return selTops().filter((s) => { const o = wordsAt(page, s); return o.length && o.every((x) => all.indexOf(x) > all.indexOf(s)); });
   };
   /** Whether `s` covers all the words of the text box `f`: they can't go round it (as computeWraps
    * in render.js has it, WordArt wrapped tightly included). */
@@ -12283,7 +12501,7 @@
       const met = wordsAt(page, s), covered = met.filter((x) => coversWords(s, x));
       return covered.length && !met.some((x) => !covered.includes(x) && all.indexOf(x) < all.indexOf(s));
     };
-    if (sel.shapes.some(stuck)) showNotes(['There is no room for the words to go round this: it covers the whole text box. Make it smaller first.'], 6000);
+    if (selTops().some(stuck)) showNotes(['There is no room for the words to go round this: it covers the whole text box. Make it smaller first.'], 6000);
   }
   /** A Publisher file says for each text box which objects its words go round (`wrap_with`): those
    * of `list` are among them from now on (0.4.13). */
@@ -12301,11 +12519,11 @@
     commitEdit();
     const page = sel.page, plain = mode === 'front' || mode === 'behind', under = plain ? [] : behindText(page);
     pushUndo(page);
-    for (const s of sel.shapes) s.wrap = plain ? 'none' : mode;
+    for (const s of selTops()) s.wrap = plain ? 'none' : mode; // (the words go round the whole group)
     // (in front: above the text; behind: under it)
-    if (plain) stackSel(mode === 'front');
+    if (plain) stackSel(mode === 'front', true);
     overText(page, under);
-    letWrap(page, sel.shapes);
+    letWrap(page, selTops());
     rerender(page);
     showSel();
     syncToolbar();
@@ -12318,13 +12536,13 @@
     commitEdit();
     const page = sel.page, under = behindText(page);
     pushUndo(page);
-    for (const s of sel.shapes) {
+    for (const s of selTops()) {
       if (side) s.wrap_side = side; else delete s.wrap_side;
       // (chosen for something the words don't go round: they go round it from now on)
       if (['none', 'topbottom'].includes(s.wrap)) s.wrap = 'square';
     }
     overText(page, under);
-    letWrap(page, sel.shapes);
+    letWrap(page, selTops());
     rerender(page);
     showSel();
     syncToolbar();
@@ -12334,7 +12552,8 @@
     if (!sel || v == null || !(v >= 0)) { syncToolbar(); return; }
     v = Math.min(v, 144);
     const page = sel.page, named = (s) => doc.pages[page].shapes.some((f) => f.text && (f.text.wrap_with || []).includes(s.seq));
-    editShapes((s) => { s.wrap_dist = [v, v, v, v]; if (!named(s)) letWrap(page, [s]); }, true);
+    const g = sel.inside;
+    editShapes((x) => { const s = g || x; s.wrap_dist = [v, v, v, v]; if (!named(s)) letWrap(page, [s]); }, true);
     showSel();
   }
 
@@ -12379,12 +12598,12 @@
   }
   function ungroupSel() {
     if (!sel) return;
-    const groups = sel.shapes.filter((s) => s.kind === 'group');
+    const tops = selTops(), groups = tops.filter((s) => s.kind === 'group');
     if (!groups.length) return;
     commitEdit();
     const page = sel.page, list = doc.pages[page].shapes;
     pushUndo(page);
-    const out = sel.shapes.filter((s) => s.kind !== 'group');
+    const out = tops.filter((s) => s.kind !== 'group');
     for (const g of groups) {
       ungroupTransform(g);
       const kids = g.children || [];
@@ -12408,10 +12627,7 @@
     const top = undoStack[undoStack.length - 1], on = held && nudged && nudged.step === top && !(top.more && !isPark(sel.page)) && nudged.page === sel.page && nudged.shapes === sel.shapes;
     pushUndo(sel.page);
     if (on) { undoStack.pop(); if (undoStack[undoStack.length - 1] !== top) undoStack.push(top); } // (a key held down is one step, 0.4.12)
-    for (const sh of sel.shapes) {
-      shift(sh, dx, dy);
-      fixWraps(sel.page, sh, dx, dy, false);
-    }
+    for (const sh of sel.shapes) moveOver(sel.page, sh, dx, dy);
     rerender(sel.page);
     settlePlace();
     nudged = sel && { step: undoStack[undoStack.length - 1], page: sel.page, shapes: sel.shapes };
@@ -12421,7 +12637,7 @@
    * beside it, where it can be seen; and back. (One step to undo, with the move itself.) */
   function settlePlace() {
     if (!sel || masterMode || !undoStack.length) return;
-    const page = sel.page, u = union(sel.shapes.map(aabb)), W = doc.width, H = doc.height;
+    const page = sel.page, u = union(selTops().map(aabb)), W = doc.width, H = doc.height; // (something in a group: only when all of the group is)
     // (a line along the very edge of the page is on it; what comes from the grey has to reach over)
     const t = isPark(page) ? 0 : 0.5, off = u.x + u.w <= -t || u.x >= W + t || u.y + u.h <= -t || u.y >= H + t;
     if (off === isPark(page)) { if (off) placeParks(); return; }
@@ -12451,14 +12667,23 @@
     const page = sel.page, keep = keepsShape();
     pushUndo(page);
     if (key === 'x' || key === 'y') {
-      const u = sel.shapes.length > 1 ? union(sel.shapes.map(aabb)) : sel.shape;
-      for (const s of sel.shapes) shift(s, key === 'x' ? v - u.x : 0, key === 'y' ? v - u.y : 0);
+      const u = sel.shapes.length > 1 ? union(sel.shapes.map(aabb)) : seenAs(sel.shape);
+      const dx = key === 'x' ? v - u.x : 0, dy = key === 'y' ? v - u.y : 0;
+      // (something in a group beside the page, now on it: the whole group comes along)
+      const b = sel.inside && isPark(page) ? seenBox(sel.shape) : null, on = b && b.x + dx < doc.width && b.x + b.w + dx > 0 && b.y + dy < doc.height && b.y + b.h + dy > 0;
+      if (on) shift(sel.inside, dx, dy);
+      else for (const s of sel.shapes) { shift(s, ...inGroups(s, dx, dy)); fitRound(s); }
     } else for (const sh of sel.shapes) {
       // (several: each gets this width or height, and stays where it is, 0.4.13)
       const to = Math.max(sh.kind === 'line' ? 0 : 1, v), o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
       let nw = key === 'w' ? to : o.w, nh = key === 'h' ? to : o.h;
       if (o.w > 0 && o.h > 0 && keep) { if (key === 'w') nh = o.h * to / o.w; else nw = o.w * to / o.h; }
-      setFrame(sh, reframe(o, [0, 0, nw - o.w, nh - o.h], seenTurn(sh)));
+      if (sel.inside) {
+        // (it keeps the top left corner that is seen)
+        const see = seenAs(sh);
+        setFrame(sh, frameIn(sh, reframe({ x: see.x, y: see.y, w: o.w, h: o.h }, [0, 0, nw - o.w, nh - o.h], seenTurn(see))));
+        sizedIn(sh, o);
+      } else setFrame(sh, reframe(o, [0, 0, nw - o.w, nh - o.h], seenTurn(sh)));
     }
     rerender(page);
     settlePlace();
@@ -12467,11 +12692,11 @@
   function setRotation(v) {
     if (v == null || !isFinite(v)) return;
     if (lockedSel()) { syncToolbar(); return; }
-    editShapes((s) => setSeenTurn(s, v), true);
+    editShapes((s) => { setSeenTurn(s, turnIn(s, v)); fitRound(s); }, true);
   }
   function rotateBy(d) {
     if (lockedSel()) return;
-    editShapes((s) => setSeenTurn(s, seenTurn(s) + d), true);
+    editShapes((s) => { setSeenTurn(s, turnIn(s, seenTurn(seenAs(s)) + d)); fitRound(s); }, true);
   }
   /** Fill `was` in another colour: how see-through it is, its blend and its pattern stay. */
   function recoloured(was, color) {
@@ -12633,12 +12858,13 @@
     }
     return best;
   }
-  function fitTable(sh) {
+  function fitTable(sh, page) {
     const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h }, turn = seenTurn(sh);
     sh.w = sh.table.cols.reduce((a, b) => a + b, 0);
     sh.h = sh.table.rows.reduce((a, b) => a + b, 0);
     // (a turned one keeps its top left corner where it is, 0.4.14)
     if (turn) Object.assign(sh, reframe(o, [0, 0, sh.w - o.w, sh.h - o.h], turn));
+    if (page != null && Math.abs(sh.w - o.w) + Math.abs(sh.h - o.h) > 0.01) fitRound(sh, page);
   }
   function emptyPara(p) {
     const q = clone(p || DEFAULT_PARA);
@@ -12678,7 +12904,7 @@
     const rg = tableRange();
     pushUndo(page);
     fn(sh.table, rg, sh);
-    fitTable(sh);
+    fitTable(sh, page);
     rerender(page);
     updateButtons();
     syncToolbar();
@@ -12848,7 +13074,7 @@
     if (!sure) { tableEdit(put); return; }
     const rg = tableRange(); // (the same step to undo)
     put(rg.shape.table, rg);
-    fitTable(rg.shape);
+    fitTable(rg.shape, rg.page);
     if (masterMode) masterBase = { page: rg.page, peers: masterPeers(rg.page) }; // (the other pages get these too)
     rerender(rg.page);
     syncToolbar();
@@ -12877,7 +13103,7 @@
     const cut = cropPic(), many = selPics(), n = sel ? sel.shapes.length : 0;
     en(['crop', 'crl', 'crt', 'crr', 'crb'], !!cut && !busy);
     $('crop').title = cut || !many.length ? 'Crop: drag the black handles to cut off edges, or drag the picture to choose the part that shows (Esc to finish)'
-      : n > 1 ? 'Crop works on one picture at a time: select just one' : many.length > 1 ? 'Crop works on one picture at a time: ungroup these first (Shape Format > Ungroup)'
+      : n > 1 ? 'Crop works on one picture at a time: select just one' : many.length > 1 ? 'Crop works on one picture at a time: click the one in the group first'
         : 'This picture is in a group that is turned or flipped. Turn the group straight, or ungroup it, to crop the picture';
   }
   function selectLines(axis, a, b) {
@@ -12935,7 +13161,7 @@
   function linesAt(page, shape, sheetEl, e) {
     const t = selTable();
     if (!t || sel.page !== page || shape === t) return null;
-    if (shape) { const a = aabb(shape), b = aabb(t), list = doc.pages[page].shapes; if (!(a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h && list.indexOf(shape) < list.indexOf(t))) return null; }
+    if (shape) { const a = seenBox(shape), b = seenBox(t), all = leaves(doc.pages[page].shapes), at = (s) => all.indexOf(leaves([s]).pop()); if (!(a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h && at(shape) < at(t))) return null; }
     return besideTable(page, t, toLocal(t, sheetPoint(sheetEl, e.clientX, e.clientY)));
   }
   const arrowPointer = (d, x, y, or) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><path d="${d}" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`)}") ${x} ${y}, ${or}`;
@@ -13201,16 +13427,21 @@
     dressPart(back ? [back, text] : [text], o);
     return { back, text };
   }
+  /** The picture with its caption that is selected, or that the selected object is part of; else what is selected. */
+  function captioned() {
+    const s = single(), g = s && sel.inside ? groupsRound(s)[0] : null;
+    return g && (g.children || []).some(isCaption) && picIn(g) ? g : s;
+  }
   /** Gives the selected picture a caption (a style of web/captions.js), changes the one it has,
    * or takes it off ('none'). The picture stays where it is. Returns what is then selected. */
   function setCaption(id) {
-    const top = single(), pic = picIn(top);
+    const top = captioned(), pic = picIn(top);
     if (!pic || !doc || lockedSel() || (id !== 'none' && !OpenPubCaptions.find(id))) return null;
     const had = top.kind === 'group' ? (top.children || []).filter(isCaption) : [];
     if (id === 'none' && !had.length) return top;
     commitEdit();
     cropMode = false;
-    const page = sel.page, list = doc.pages[page].shapes, at = list.indexOf(top);
+    const page = sel.page, within = !!sel.inside, round = groupsRound(top), list = round.length ? round[0].children : doc.pages[page].shapes, at = list.indexOf(top);
     if (at < 0) return null;
     pushUndo(page);
     let g = top;
@@ -13222,7 +13453,7 @@
     }
     const old = had.find((c) => c.text);
     // where the picture is now, on the page
-    const spin = (cx, cy) => { const a = rad(g.rotation || 0), dx = pic.x + pic.w / 2 - cx, dy = pic.y + pic.h / 2 - cy; return { x: cx + dx * Math.cos(a) - dy * Math.sin(a), y: cy + dx * Math.sin(a) + dy * Math.cos(a) }; };
+    const spin = (cx, cy) => { const a = rad(g.rotation || 0), [dx, dy] = mirrored([pic.x + pic.w / 2 - cx, pic.y + pic.h / 2 - cy], g); return { x: cx + dx * Math.cos(a) - dy * Math.sin(a), y: cy + dx * Math.sin(a) + dy * Math.cos(a) }; };
     const was = spin(g.x + g.w / 2, g.y + g.h / 2);
     let kids = g.children.filter((c) => !isCaption(c));
     if (id !== 'none') {
@@ -13239,15 +13470,17 @@
     if (kids.length === 1) {
       ungroupTransform(g);
       out = kids[0];
-      for (const k of ['wrap', 'wrap_side', 'wrap_dist', 'from_master']) if (g[k] != null) out[k] = g[k];
-    } else if (id !== 'none') {
+      for (const k of ['wrap', 'wrap_side', 'wrap_dist']) if (g[k] != null) out[k] = g[k];
+      if (g.from_master) out.from_master = true; else delete out.from_master;
+    } else if (id !== 'none' && !round.length) {
       // a caption that would hang off the page takes the picture up (or along) with it
       const b = aabb(g);
       const over = (p, len, room) => (p < 0 && p + len <= room ? -p : p + len > room && len <= room ? room - p - len : 0);
       shift(g, over(b.x, b.w, doc.width), over(b.y, b.h, doc.height));
     }
     list.splice(at, 1, out);
-    sel = { page, shape: out, shapes: [out] };
+    fitRound(out, page);
+    sel = within ? oneSel(page, pic) : { page, shape: out, shapes: [out] };
     textSel = null;
     cellSel = null;
     rerender(page);
@@ -13257,7 +13490,7 @@
   }
   /** Fills the Caption menu: a small picture of each. */
   function fillCaptions() {
-    const pop = $('cappop'), top = single(), has = !!top && top.kind === 'group' && (top.children || []).some(isCaption);
+    const pop = $('cappop'), top = captioned(), has = !!top && top.kind === 'group' && (top.children || []).some(isCaption);
     pop.textContent = '';
     pop.appendChild(mk('h3', '', 'Words that go with the picture'));
     const cells = mk('div', 'partcells');
@@ -13667,7 +13900,7 @@
   }
   function savePart(name, school) {
     if (!doc || !sel) return false;
-    const list = selOrdered(), shapes = clone(list);
+    const list = selOrdered(), shapes = list.map(loose);
     unlinkCopies(list, shapes, sel.page);
     for (const s of shapes) { delete s.from_master; delete s.locked; delete s.hidden; }
     send({ cmd: 'partSave', name, school: !!school, doc: JSON.stringify({ width: doc.width, height: doc.height, pages: [{ shapes }] }) });
@@ -13953,7 +14186,7 @@
       return true;
     }
     const list = selOrdered();
-    clip = { shapes: clone(list), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId(), pub: pubMark };
+    clip = { shapes: list.map(loose), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId(), pub: pubMark };
     unlinkCopies(list, clip.shapes, sel.page);
     shareClip();
     if (cut) removeSelected();
@@ -14324,6 +14557,7 @@
     settleMasters();
     keepMasters([current]);
     passSection(current);
+    passStories(storiesOf(leaves(doc.pages[current].shapes)));
     doc.pages.splice(current, 1);
     settleSides(sides);
     afterPages(Math.min(current, doc.pages.length - 1));
@@ -15397,8 +15631,8 @@
           if (sh.children) walk(sh.children, false);
           // off the page: text cut off at the edge, or an object mostly hanging off it (a background
           // or a banner running a little past the edge is how designs bleed to the edge: fine)
-          if (top && sh.kind !== 'group') {
-            const b = aabb(sh), tol = 2;
+          if (sh.kind !== 'group') {
+            const b = seenBox(sh, page), tol = 2;
             const outside = b.x + b.w < 0 || b.y + b.h < 0 || b.x > doc.width || b.y > doc.height;
             const ix = Math.max(0, Math.min(b.x + b.w, doc.width) - Math.max(b.x, 0)), iy = Math.max(0, Math.min(b.y + b.h, doc.height) - Math.max(b.y, 0));
             const shown = b.w * b.h > 0 ? (ix * iy) / (b.w * b.h) : 1;
@@ -15459,10 +15693,11 @@
     // many pages and is changed in the master-page view
     for (const f of found) {
       const sh = f.shape;
-      if (!sh || sh.from_master || !doc.pages[f.page].shapes.includes(sh)) continue;
+      const top = sh && topOf(f.page, sh);
+      if (!top || top.from_master) continue;
       if (f.what === "Text doesn't fit" && sh.kind === 'text' && sh.text && !sh.text.rotate && !chains.has(sh.text.story)) f.fix = { label: 'Make the box fit', title: 'Make the box as tall as its text', kind: 'fit' };
       else if (f.what === 'Off the page' || f.what === 'Partly off the page') {
-        const b = aabb(sh);
+        const b = seenBox(sh, f.page);
         if (b.w <= doc.width + 0.5 && b.h <= doc.height + 0.5) f.fix = { label: 'Move onto the page', title: 'Move it just inside the edge of the page', kind: 'onpage' };
       } else if (f.what === 'Words hard to read') f.fix = { label: 'Make them clear', title: 'Soften the edges less, so that the words can be read', kind: 'soft' };
       else if (f.what === 'Empty text box' || f.what === 'Empty picture frame') f.fix = { label: 'Delete it', title: f.what === 'Empty text box' ? 'Take the empty box off the page' : 'Take the empty frame off the page', kind: 'delete' };
@@ -15471,7 +15706,7 @@
   }
   /** Puts right what a finding of checkPublication offers to (its `fix`); says whether it did. Undo takes it back. */
   function fixFinding(f) {
-    if (!f || !f.fix || !doc || !doc.pages[f.page] || !doc.pages[f.page].shapes.includes(f.shape)) return false;
+    if (!f || !f.fix || !doc || !doc.pages[f.page] || !topOf(f.page, f.shape)) return false;
     commitEdit();
     if (masterMode) setMasterMode(false);
     if (current !== f.page) goTo(f.page);
@@ -15482,23 +15717,24 @@
     else if (f.fix.kind === 'soft') setSoftEdge(f.shape.soft_edge);
     else if (f.fix.kind === 'onpage') {
       editShapes((s) => {
-        const b = aabb(s);
-        s.x += Math.max(0, -b.x) - Math.max(0, b.x + b.w - doc.width);
-        s.y += Math.max(0, -b.y) - Math.max(0, b.y + b.h - doc.height);
+        // (something in a group: all of the group, if there is room for it)
+        const g = sel.inside;
+        if (g) fitRound(s, sel.page);
+        const q = g && union(leaves([g]).filter((c) => !c.hidden).map((c) => seenBox(c))), whole = !!q && q.w <= doc.width + 0.5 && q.h <= doc.height + 0.5, b = whole ? q : seenBox(s);
+        moveOver(sel.page, whole ? g : s, Math.max(0, -b.x) - Math.max(0, b.x + b.w - doc.width), Math.max(0, -b.y) - Math.max(0, b.y + b.h - doc.height));
       }, true);
       showSel();
     } else return false;
     return true;
   }
   /** File > Info > Check: runs the check and lists what it found. */
-  /** Goes to something the check found: on the master page if it is there, and to the group it is in. */
+  /** Goes to something the check found: on the master page if it is there. */
   function showFound(it) {
     const there = !!it.master;
     goTo(it.page);
     if (there !== masterMode) setMasterMode(there);
     if (current !== it.page) goTo(it.page);
-    const top = it.shape && topOf(it.page, it.shape);
-    if (top) select(it.page, top);
+    if (it.shape && topOf(it.page, it.shape)) select(it.page, it.shape);
   }
   async function showCheck() {
     const box = $('checklist');
@@ -16180,9 +16416,10 @@
       a.href = href;
       a.className = 'op-printlink';
       // (a group's element has no size of its own: its objects are placed on the page)
-      a.style.cssText = `position:absolute;z-index:5;${g.kind === 'group' ? `left:${g.x}pt;top:${g.y}pt;width:${g.w}pt;height:${g.h}pt` : 'left:0;top:0;width:100%;height:100%'}`;
+      a.style.cssText = `position:absolute;${g.kind === 'group' ? `left:${g.x}pt;top:${g.y}pt;width:${g.w}pt;height:${g.h}pt` : 'z-index:5;left:0;top:0;width:100%;height:100%'}`;
       a.addEventListener('click', (e) => e.preventDefault());
-      el.appendChild(a);
+      // (under what is in the group: that may have a link of its own)
+      if (g.kind === 'group') el.prepend(a); else el.appendChild(a);
     }
     // linked words: each run's letters go inside a link of their own (the look doesn't change)
     for (const sp of root.querySelectorAll('.op-flow span')) {
@@ -16860,7 +17097,7 @@
   onChange('linkurlto', () => { linkWhy(); linkRow('linkurl'); if ($('linkurlto').value === 'web') $('linkurl').focus(); });
   onChange('linkaddrto', () => { linkRow('linkaddr'); if ($('linkaddrto').value === 'web') $('linkaddr').focus(); });
   on('linkdel', () => { setLink(null); closeMenus(); });
-  on('linkopen', () => { const u = linkIn('linkurl'); if (!u) return; if (isPageLink(u)) closeMenus(); followLink(u, sel ? sel.page : current); });
+  on('linkopen', () => { const round = sel && sel.inside && !sel.shape.link ? groupsRound(sel.shape).find((g) => g.link) : null, u = round ? round.link : linkIn('linkurl'); if (!u) return; if (isPageLink(u)) closeMenus(); followLink(u, sel ? sel.page : current); });
   $('linkurl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); linkFromMenu(); } });
   onChange('tblhead', (v) => setTableStyle({ head: v }));
   onChange('tblband', (v) => setTableStyle({ band: v }));
@@ -16900,8 +17137,8 @@
   on('addqr', qrCommand);
   on('objbtn', () => showObjects(!objOpen()));
   on('objclose', () => { showObjects(false); view.focus(); });
-  on('objup', () => stepStack(true));
-  on('objdown', () => stepStack(false));
+  on('objup', () => stepStack(true, true));
+  on('objdown', () => stepStack(false, true));
   on('objall', showAllObjects);
   $('objlist').addEventListener('click', (e) => {
     const b = e.target.closest('button'), li = b && b.closest('li');
@@ -17778,7 +18015,8 @@
     // go of an object, the next Tab leaves the page area as usual.
     if (e.key === 'Tab' && !ctrl && !e.altKey && doc && (t === view || t === document.body) && !(tabOut && !sel)) {
       const page = sel ? sel.page : current;
-      const list = (doc.pages[page] ? doc.pages[page].shapes : []).filter(inMode);
+      // (with something in a group selected: through what is in the group; Esc goes back to the whole of it)
+      const group = sel && sel.inside, list = group ? leaves([group]).filter((s) => !s.hidden) : (doc.pages[page] ? doc.pages[page].shapes : []).filter(inMode);
       if (list.length) {
         e.preventDefault();
         const i = sel ? list.indexOf(sel.shape) : -1;
@@ -17786,7 +18024,7 @@
         const next = list[i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + n) % n];
         select(page, next);
         view.focus({ preventScroll: true });
-        announce(`${describeShape(next)}. ${list.indexOf(next) + 1} of ${n} ${isPark(page) ? 'beside the page' : 'on page ' + (page + 1)}.`);
+        announce(`${describeShape(next)}. ${list.indexOf(next) + 1} of ${n} ${group ? 'in the group' : isPark(page) ? 'beside the page' : 'on page ' + (page + 1)}.${next.kind === 'group' ? ' Enter goes into the group.' : ''}`);
         return;
       }
     }
@@ -17802,11 +18040,18 @@
       if (cancelTool()) return;
       if (cropMode) setCropMode(false);
       else if (cellSel) { cellSel = null; showSel(); updateButtons(); syncToolbar(); }
+      else if (sel && sel.inside) { select(sel.page, sel.inside); announce(describeShape(sel.shape) + '. The whole group is selected.'); }
       else if (sel) { select(0, null); tabOut = true; announce('Nothing selected.'); }
       else if (masterMode) setMasterMode(false);
     } else if (cropMode && (e.key === 'Enter' || e.key === 'F2')) { e.preventDefault(); setCropMode(false);
     } else if (cellSel && sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); clearCells(); }
     else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeSelected(); }
+    else if (sel && (e.key === 'Enter' || e.key === 'F2') && single() && sel.shape.kind === 'group') {
+      // (into the group: its first object; Tab goes on to the next, 0.4.18)
+      e.preventDefault();
+      const s = leaves([sel.shape]).find((x) => !x.hidden);
+      if (s) { select(sel.page, s); announce(describeShape(s) + ', in the group. Tab goes to the next, Esc back to the whole group.'); }
+    }
     else if (sel && (e.key === 'Enter' || e.key === 'F2') && single() && sel.shape.wordart) { e.preventDefault(); editWordArt(sel.page, sel.shape); }
     else if (sel && e.key === 'F2' && single() && !cellSel) {
       // F2 (as in Office): type in the selected object, the cursor at the end of its text

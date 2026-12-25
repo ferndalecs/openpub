@@ -552,6 +552,7 @@ body.master-mode .sheet.park { display: none; }
 .sheet .op-hollow { pointer-events: none; }
 .sheet .op-hollow > .op-hit { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .sheet .op-hollow > .op-hit > * { pointer-events: stroke; }
+.sheet .op-hollow.op-give > .op-hit > * { pointer-events: none !important; }
 .sheet .op-hollow .op-flow[contenteditable="true"] { pointer-events: auto; }
 .selbox { position: absolute; border: 1.5px solid var(--sel); pointer-events: none; z-index: 5; }
 .selbox.editing { border-style: dashed; }
@@ -572,6 +573,8 @@ body.master-mode .sheet.park { display: none; }
 .hoverbox.master { border-color: var(--master); }
 .selbox.multi { border-width: 1px; box-shadow: 0 0 0 1px rgba(255,255,255,.8); }
 .selbox.union { border: 1px dashed var(--sel); background: rgba(26,115,232,.04); }
+/* the group that the selected object is in (0.4.18) */
+.selbox.around { border: 1px dashed var(--sel); opacity: .75; }
 .selbox.master { border-color: var(--master); }
 .selbox .h { position: absolute; width: 10px; height: 10px; background: #fff; border: 1.5px solid var(--sel); border-radius: 2px; pointer-events: auto; margin: -5px 0 0 -5px; touch-action: none; }
 .selbox.master .h { border-color: var(--master); }
@@ -636,6 +639,7 @@ body.drawing .guideline, .guideline.fixed { pointer-events: none; }
 #bar #masterrenbox .popfield input { width: 100%; margin: 0; box-sizing: border-box; }
 #bar #masterpop #masterrenok { margin: 0 8px; border-radius: 4px; justify-content: center; }
 .popwhy { margin: 2px 8px 4px 27px; font-size: 12px; color: #a3261b; max-width: 215px; white-space: normal; }
+#linkgroup { color: #5b554b; }
 .askwhy { margin: 6px 0 0; font-size: 13px; color: #a3261b; }
 /* schemes of one's own, each with a button that forgets it */
 .schmine { position: relative; display: flex; }

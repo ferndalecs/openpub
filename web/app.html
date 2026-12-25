@@ -970,6 +970,7 @@
               <label class="popfield wide">Link to <select id="linkurlto" aria-label="What to link to"><option value="web">A web page or e-mail address</option></select></label>
               <label class="popfield wide">Address <input id="linkurl" type="text" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Link address"></label>
               <p id="linkurlwhy" class="popwhy" role="alert" hidden></p>
+              <p id="linkgroup" class="popwhy" hidden>The whole group has a link. To change that one, press Esc first.</p>
               <button id="linkset" class="primary" title="Make the link on the selected object">Set link</button>
               <button id="linkopen" title="Go there now: a web address opens in the web browser (after asking)">Open link…</button>
               <button id="linkdel" title="Take the link off the selected object">Remove link</button>
@@ -1726,6 +1727,7 @@
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
         <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly. <b>File</b> &gt; <b>Open</b> &gt; <b>Work that wasn't saved</b> lists the copies.</p></div>
         <div><h3>Make a PDF or print</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>PDF</b> to hand in or share; <b>File</b> &gt; <b>Print</b> (<kbd>Ctrl+P</kbd>) to print. For only some pages, choose <b>These pages</b> first and type them, such as 2-4. If the file is too big to e-mail, choose <b>Smaller file</b> under <b>Pictures</b>.</p></div>
+        <div><h3>Change something in a group</h3><p>Click the group, then click the thing in it that you want to change: a picture, a table, a text box or a shape. Its tools work as usual, and you can move it, size it or delete it by itself. <kbd>Esc</kbd> goes back to the whole group. Without a mouse: <kbd>Enter</kbd> goes into the group, and <kbd>Tab</kbd> to the next thing in it. <b>Home</b> &gt; <b>Ungroup</b> takes the group apart.</p></div>
         <div><h3>Right-click</h3><p>Right-click an object for copy, paste, delete, bring to front and more; right-click an empty part of the page to add a text box there.</p></div>
       </div>
       <h2>Words and typing</h2>
@@ -1843,7 +1845,7 @@
         <tr><th>Find / Replace</th><td><kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd></td><th>Delete what's selected</th><td><kbd>Delete</kbd></td></tr>
         <tr><th>Check spelling</th><td><kbd>F7</kbd></td><th>Capitals / small letters</th><td><kbd>Shift+F3</kbd></td></tr>
         <tr><th>Bold / Italic / Underline</th><td><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd> / <kbd>Ctrl+U</kbd></td><th>Move a little / more / very little</th><td>arrow keys / with <kbd>Shift</kbd> / with <kbd>Alt</kbd></td></tr>
-        <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box</th><td><kbd>F2</kbd> or <kbd>Enter</kbd> (or just type)</td></tr>
+        <tr><th>Left / Centre / Right / Justify</th><td><kbd>Ctrl+L</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+R</kbd> <kbd>Ctrl+J</kbd></td><th>Type in the selected box, or go into a group</th><td><kbd>F2</kbd> or <kbd>Enter</kbd> (or just type)</td></tr>
         <tr><th>Bigger / smaller text</th><td><kbd>Ctrl+Shift+&gt;</kbd> / <kbd>Ctrl+Shift+&lt;</kbd></td><th>Stop typing, or put a tool down</th><td><kbd>Esc</kbd></td></tr>
         <tr><th>Zoom in / out</th><td><kbd>Ctrl++</kbd> / <kbd>Ctrl+-</kbd> (or <kbd>Ctrl</kbd>+wheel)</td><th>Next / previous page</th><td><kbd>Page Down</kbd> / <kbd>Page Up</kbd></td></tr>
         <tr><th>Real size, and back</th><td><kbd>F9</kbd></td><th>Paragraph marks, spaces and tabs</th><td><kbd>Ctrl+Shift+8</kbd></td></tr>
