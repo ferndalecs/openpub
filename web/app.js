@@ -5388,6 +5388,188 @@
     } else if ((e.ctrlKey || e.metaKey) && !['a', 'c', 'v', 'x', 'z', 'y'].includes(e.key.toLowerCase())) e.preventDefault();
   }
 
+  // ---- making pictures smaller (0.4.17) ------------------------------------------------------
+  // Publisher's Compress Pictures. A photo from a phone has many times the dots a page can show; the
+  // program makes copies with as many as are needed (core/src/images.rs `shrink`), and says how
+  // much room they take before anything changes. The old ones stay in memory until OpenPub closes,
+  // so that Undo works; a saved file holds only the pictures that are used.
+  const SHRINK_FOR = { best: [300, 92], usual: [220, 88], small: [150, 80] }; // dots an inch, JPEG quality
+  let shrinkNow = null; // { token, uses, from, made, go, asked }: what the box is showing
+  let shrinkCount = 0;
+  const smallTold = new WeakSet(); // (publications whose size has been mentioned)
+  const shrinkAskOpen = () => !$('shrinkask').hidden;
+  const roomOf = (n) => (n >= 1e6 ? (n >= 1e7 ? Math.round(n / 1e6) : (n / 1e6).toFixed(1)) + ' MB' : Math.max(1, Math.round(n / 1000)) + ' KB');
+
+  /** Every picture the publication uses: Map of its number -> { w, h: the size of the whole picture where
+   * it is largest (points), cut: what is hidden everywhere it is shown, shapes: the pictures on the
+   * pages, fills: what else shows it, keep: it must stay as it is }. */
+  function pictureUses() {
+    const uses = new Map();
+    const of = (i) => { if (!uses.has(i)) uses.set(i, { w: 0, h: 0, cut: null, shapes: [], fills: [], keep: false, seen: 0 }); const u = uses.get(i); u.seen++; return u; };
+    const shown = (u, w, h, c) => {
+      u.w = Math.max(u.w, w / Math.max(0.01, 1 - c[0] - c[2]));
+      u.h = Math.max(u.h, h / Math.max(0.01, 1 - c[1] - c[3]));
+    };
+    const NONE = [0, 0, 0, 0];
+    const fill = (f, w, h) => {
+      if (!f || !Number.isInteger(f.image)) return;
+      const u = of(f.image);
+      u.fills.push(f);
+      u.cut = NONE; // (not cut: a background is cut to another page again from the whole of it)
+      if (f.tile) u.keep = true; else shown(u, w, h, f.crop || NONE); // (a tile is as large as its dots say)
+    };
+    const paras = (list) => { for (const p of list || []) for (const r of p.runs || []) if (r.object) walk([r.object]); };
+    const walk = (list) => {
+      for (const s of list || []) {
+        if (Number.isInteger(s.image)) {
+          const u = of(s.image), c = s.crop || NONE;
+          u.shapes.push(s);
+          shown(u, s.w, s.h, c);
+          u.cut = c.map((v, n) => Math.max(0, Math.min(v, u.cut ? u.cut[n] : 1)));
+          if (s.qr) u.keep = true;
+        }
+        fill(s.fill, s.w, s.h);
+        walk(s.children);
+        if (s.text) paras(s.text.paras);
+        if (s.table) for (const c of s.table.cells) { fill(c.fill, s.w, s.h); paras(c.paras); }
+      }
+    };
+    for (const p of everyPage().concat(doc.masters || [])) {
+      walk(p.shapes);
+      fill(p.background_fill, doc.width, doc.height);
+    }
+    // whatever this doesn't know of (the pictures of a border, say) keeps its picture as it is
+    const all = new Map();
+    const count = (x) => {
+      if (Array.isArray(x)) { for (const y of x) if (y && typeof y === 'object') count(y); return; }
+      for (const key in x) {
+        const v = x[key];
+        if (key === 'image' && Number.isInteger(v)) all.set(v, (all.get(v) || 0) + 1);
+        else if (key === 'tiles' && Array.isArray(v)) { for (const t of v) if (Number.isInteger(t)) all.set(t, Infinity); }
+        else if (v && typeof v === 'object') count(v);
+      }
+    };
+    count(everyPage());
+    count(doc.masters || []);
+    for (const [i, n] of all) { const u = uses.get(i) || of(i); if (u.seen !== n) u.keep = true; }
+    return uses;
+  }
+
+  function shrinkCommand() {
+    if (!doc) return;
+    if (busy) { stillBusy(); return; }
+    commitEdit();
+    closeMenus();
+    hideCtx();
+    cropMode = false;
+    showSel();
+    const uses = pictureUses();
+    if (!uses.size) { showNotes(['There are no pictures in this publication.'], 5000); return; }
+    const chosen = fileOpen() ? [] : [...new Set(selPics().map((s) => s.image))];
+    shrinkNow = { uses, chosen, from: document.activeElement };
+    $('shronlybox').hidden = !chosen.length || uses.size < 2;
+    $('shronly').checked = false;
+    $('shronlysay').textContent = chosen.length > 1 ? `Only the ${chosen.length} pictures selected` : 'Only the picture selected';
+    $('shrcut').checked = true;
+    $('shrfor').value = 'usual';
+    $('shrinkask').hidden = false;
+    $('shrfor').focus();
+    shrinkAsk();
+  }
+  /** Has the program make them as the box says, to see how much room they take. */
+  function shrinkAsk() {
+    const n = shrinkNow, [dpi, quality] = SHRINK_FOR[$('shrfor').value], cut = $('shrcut').checked, only = !$('shronlybox').hidden && $('shronly').checked;
+    const jobs = [];
+    for (const [i, u] of n.uses) {
+      if (u.keep || !(u.w > 0 && u.h > 0) || (only && !n.chosen.includes(i))) continue;
+      jobs.push([i, u.w / 72 * dpi, u.h / 72 * dpi, cut && u.cut ? u.cut : [0, 0, 0, 0]]);
+    }
+    n.token = 's' + (++shrinkCount);
+    n.made = null;
+    n.go = false;
+    $('shrok').disabled = false;
+    $('shrsay').textContent = 'Working out how small they can be…';
+    send({ cmd: 'shrink', token: n.token, quality, jobs, used: [...n.uses.keys()] });
+  }
+  function shrinkAt(token, done, all) {
+    if (shrinkNow && shrinkNow.token === token && !shrinkNow.asked && all > 3) $('shrsay').textContent = `${shrinkNow.go ? 'Making them smaller' : 'Working out how small they can be'}: ${done} of ${all}…`;
+  }
+  /** `now`, `then`: the room all the pictures take in the file; `count`: how many there are copies of. */
+  function shrunk(token, now, then, count) {
+    if (infoRoom && infoRoom.token === token) { infoRoom.say(now); infoRoom = null; return; }
+    const n = shrinkNow;
+    if (!n || n.token !== token) return;
+    n.made = { now, then };
+    if (!count || then >= now) {
+      $('shrsay').textContent = `The pictures take ${roomOf(now)}. They can't be made much smaller this way.`;
+      $('shrok').disabled = true;
+      if (document.activeElement === document.body || document.activeElement === $('shrok')) $('shrcancel').focus();
+      n.go = false;
+      return;
+    }
+    $('shrsay').textContent = `The pictures take ${roomOf(now)} now. They will take ${roomOf(then)}.`;
+    if (n.go) answerShrink('ok');
+  }
+  function answerShrink(what) {
+    const n = shrinkNow;
+    if (!n || n.asked) return;
+    if (what === 'ok') {
+      if ($('shrok').disabled) return;
+      if (!n.made) { n.go = true; $('shrsay').textContent = 'Making them smaller…'; return; }
+      n.asked = true;
+      send({ cmd: 'useShrunk', token: n.token, wanted: true });
+      return;
+    }
+    send({ cmd: 'useShrunk', token: n.token, wanted: false });
+    closeShrink();
+  }
+  function closeShrink() {
+    const from = shrinkNow && shrinkNow.from;
+    shrinkNow = null;
+    $('shrinkask').hidden = true;
+    if (fileOpen()) { if (from && from.isConnected) from.focus(); } else view.focus();
+  }
+  /** The smaller ones are there: [which, its new number, what it is, the parts really cut away]. */
+  function smaller(token, list) {
+    const n = shrinkNow;
+    if (!n || n.token !== token || !doc) return;
+    closeShrink();
+    if (!list.length) return;
+    pushUndo(null);
+    for (const [old, now, mime, cut] of list) {
+      for (let i = 0; i < now; i++) if (!doc.images[i]) doc.images[i] = { mime: 'image/png', orientation: 1 };
+      doc.images[now] = { mime, orientation: 1 };
+      const u = n.uses.get(old), [l, t, r, b] = cut, w = 1 - l - r, h = 1 - t - b;
+      for (const f of u.fills) f.image = now;
+      for (const s of u.shapes) {
+        s.image = now;
+        if (!(l || t || r || b) || !s.crop) continue;
+        const c = [(s.crop[0] - l) / w, (s.crop[1] - t) / h, (s.crop[2] - r) / w, (s.crop[3] - b) / h];
+        // (what is left of a crop is less than a dot: none)
+        const pw = s.w / Math.max(0.01, 1 - c[0] - c[2]), ph = s.h / Math.max(0.01, 1 - c[1] - c[3]);
+        if (Math.max(Math.abs(c[0] * pw), Math.abs(c[2] * pw), Math.abs(c[1] * ph), Math.abs(c[3] * ph)) < 0.2) delete s.crop; else s.crop = c;
+      }
+    }
+    smallTold.add(doc);
+    version++;
+    buildThumbs();
+    relayout(true);
+    showSel();
+    syncToolbar();
+    updateSelInfo();
+    if (fileOpen()) fillInfo();
+    const { now, then } = n.made;
+    showNotes([`The pictures take ${roomOf(then)} now, instead of ${roomOf(now)}. If you don't like how they look, press Undo before you close the publication.`], 9000);
+  }
+  /** File > Info: how much room the pictures take. */
+  let infoRoom = null;
+  function pictureRoom(say) {
+    const used = [...pictureUses().keys()];
+    if (!used.length || shrinkNow) return;
+    infoRoom = { token: 'r' + (++shrinkCount), say };
+    send({ cmd: 'shrink', token: infoRoom.token, quality: 88, jobs: [], used });
+  }
+
   // ---- mail merge (0.3.80) -------------------------------------------------------------------
   // The Mailings tab: a list of people (web/merge.js reads it), fields in the text that take
   // words from it, a preview of each person's page, and the finished copies, which open in a
@@ -6531,7 +6713,7 @@
   // lowered, colour) and, from a selected object, its fill, outline and shadow. Then selecting
   // text (or clicking a word) gives it the text's look; clicking an object gives it all of it.
   const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'underline_style', 'strike', 'script', 'color', 'caps', 'effect', 'tracking', 'highlight', 'letters'];
-  const shapeLook = (s) => ({ fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, glow: s.glow ? clone(s.glow) : null, bevel: s.bevel ? clone(s.bevel) : null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind });
+  const shapeLook = (s) => ({ fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, soft_fit: !!s.soft_fit, glow: s.glow ? clone(s.glow) : null, bevel: s.bevel ? clone(s.bevel) : null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind });
   /** Gives a paragraph the look of another: its lines, indents, list and style. */
   function paraLook(p, q) {
     for (const k of PARA_KEYS) if (q[k] != null) p[k] = q[k]; else delete p[k];
@@ -6574,6 +6756,8 @@
       if (t.look.line) shape.line = clone(t.look.line); else if (shape.kind !== 'line') delete shape.line;
       if (t.look.shadow) shape.shadow = clone(t.look.shadow); else delete shape.shadow;
       if (t.look.soft_edge) shape.soft_edge = t.look.soft_edge; else delete shape.soft_edge;
+      // (on letters or a box thinner than the one it was copied from)
+      if (t.look.soft_edge) shape.soft_fit = true; else delete shape.soft_fit;
       if (t.look.reflection) shape.reflection = clone(t.look.reflection); else delete shape.reflection;
       if (t.look.glow) shape.glow = clone(t.look.glow); else delete shape.glow;
       if (t.look.bevel && OpenPub.canBeBevelled(shape)) shape.bevel = clone(t.look.bevel); else delete shape.bevel;
@@ -6770,7 +6954,7 @@
   // The looks of Insert > WordArt (0.4.10): name, shape, height, font, and the rest made from the
   // dark, middle and pale colour chosen. The first is what the button used to make.
   const blendOf = (a, b, angle) => ({ color: a, color2: b, angle, blend: 'soft' });
-  const deep = (i, depth) => ({ dx: 0, dy: 0, view: Object.assign(clone(SOLIDS[i].view), { depth, light_face: false }) });
+  const deep = (i, depth) => ({ dx: 0, dy: 0, set_off: true, view: Object.assign(clone(SOLIDS[i].view), { depth, light_face: false }) });
   const WA_LOOKS = [
     ['Plain', 136, 70, 'Arial Black', () => ({ fill: { color: '#0f6e5f' } })],
     ['Two colours', 136, 70, 'Arial Black', (C) => ({ fill: blendOf(C.m, C.d, 180) })],
@@ -6981,7 +7165,11 @@
       if (s.wordart) {
         // (its letters keep their own colour in front: `deep`)
         const v = depthOf(s) && depthOf(s).view, d = v && v.depth;
-        s.wordart.extrude = { dx: 0, dy: 0, view: Object.assign(clone(view), { light_face: false }, d > 0 && d <= 400 ? { depth: d } : {}) };
+        // (0.4.17: as deep as suits the letters, and sides they stand out from)
+        const rows = String(s.wordart.text || '').split(/\r?\n/).filter((t) => t.trim()), lines = Math.max(1, rows.length);
+        // (upright letters stand one above the other along the width)
+        const tall = s.wordart.vertical ? Math.min(s.w / Math.max(1, ...rows.map((t) => [...t].length)), s.h / lines) : s.h / lines;
+        s.wordart.extrude = { dx: 0, dy: 0, set_off: true, view: Object.assign(clone(view), { light_face: false, depth: d > 0 && d <= 400 ? d : Math.round(Math.max(3, Math.min(36, tall * 0.3))) }) };
         delete s.shadow;
         delete s.extrude;
         return;
@@ -6999,9 +7187,38 @@
   }
   /** The objects the Effects menu is for: not tables, nor the empty box round a group. */
   const fxShapes = () => (sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : []);
+  /** The most soft edges an object can have, in points to a tenth. */
+  const softMost = (s) => (nothingToSoften(s) ? 100 : Math.floor(OpenPub.softLimit(s) * 10 + 0.001) / 10);
+  /** (a plain text box: its words stay sharp, and it has nothing else until it is given a colour) */
+  const nothingToSoften = (s) => !s.wordart && !s.border_art && s.image == null && s.kind !== 'line' && !s.fill && !s.line;
+  /** Why an object can't have softer edges. */
+  const softWhy = (s) => (OpenPub.wordLimit(s) <= OpenPub.softLimit(s) + 0.01 ? 'the words would be hard to read' : 'too little of it would be left');
+  /** The soft edges on offer for an object: Publisher's, and where those are too much, smaller ones. */
+  function softChoices(p) {
+    const most = softMost(p), list = SOFT_EDGES.filter((v) => v <= most + 0.05);
+    if (list.length >= 3 || most < 0.1) return list;
+    const tenth = (v) => Math.max(0.1, Math.round(v * 10) / 10);
+    return [...new Set([tenth(most / 3), tenth(most * 2 / 3), most])];
+  }
   function setSoftEdge(r) {
     const v = Math.max(0, Math.min(100, Number(r) || 0));
-    editShapes((s) => { if (v > 0.05) s.soft_edge = v; else delete s.soft_edge; });
+    let least = null, why = '', given = 0, held = 0;
+    editShapes((s) => {
+      delete s.soft_edge;
+      delete s.soft_fit;
+      if (!(v > 0.05)) return;
+      // (0.4.17: no more than leaves the words readable; and never more than that later, if they change)
+      const most = softMost(s);
+      given++;
+      if (most < v - 0.05) { held++; if (least == null || most < least) { least = most; why = softWhy(s); } }
+      if (most < 0.1) return;
+      s.soft_edge = Math.min(v, most);
+      s.soft_fit = true;
+    });
+    if (least == null) return;
+    const some = held < given;
+    showNotes([least < 0.1 ? (some ? `Some of the objects are too thin for soft edges: ${why}.` : `Soft edges can't be used here: ${why}. Make it larger or bolder first.`)
+      : some ? `Some of the objects have softer edges than others (${least} pt at least). With more than that, ${why}.` : `The soft edges are ${least} pt. With more than that, ${why}.`], 7000);
   }
   function setReflection(look) {
     editShapes((s) => { if (look) s.reflection = clone(look); else delete s.reflection; });
@@ -7108,7 +7325,7 @@
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
         if (s.wordart) delete s.wordart.extrude;
-        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'reflection', 'border_art', 'extrude', 'glow', 'bevel']) delete s[k];
+        for (const k of ['shadow', 'rotation', 'hidden', 'link', 'text', 'soft_edge', 'soft_fit', 'reflection', 'border_art', 'extrude', 'glow', 'bevel']) delete s[k];
         Object.assign(s, { x: 4, y: 4, w, h, seq: 1, rotation: 0 }, c.show(z, s));
         if (bare || p.border_art) s.fill = { color: '#9aa5b1', opacity: 1 };
         if (s.line && s.line.width) s.line.width = Math.max(0.5, s.line.width * z);
@@ -7122,9 +7339,10 @@
       pop.appendChild(cells);
     };
     fillShadows(pop, p, group);
-    const soft = p.soft_edge || 0, r = p.reflection;
-    group('Soft edges', 34, [{ key: 's0', name: 'None', title: 'No soft edges', value: 0, show: () => ({}) }].concat(SOFT_EDGES.map((v) => (
-      { key: 's' + v, name: v + ' pt', title: `Soft edges, ${v} pt`, value: v, show: (z) => ({ soft_edge: v * z }) }))), [0, ...SOFT_EDGES].findIndex((v) => Math.abs(v - soft) < 0.05), setSoftEdge);
+    const soft = p.soft_edge ? (p.soft_fit ? Math.min(p.soft_edge, softMost(p)) : p.soft_edge) : 0, r = p.reflection, softs = softChoices(p);
+    group('Soft edges', 34, [{ key: 's0', name: 'None', title: 'No soft edges', value: 0, show: () => ({}) }].concat(softs.map((v) => (
+      { key: 's' + v, name: v + ' pt', title: `Soft edges, ${v} pt`, value: v, show: (z) => ({ soft_edge: v * z }) }))), [0, ...softs].findIndex((v) => Math.abs(v - soft) < 0.06), setSoftEdge);
+    if (softs.length < SOFT_EDGES.length) pop.appendChild(mk('p', 'popnote', softs.length ? (softWhy(p).startsWith('the') ? 'With more than this, the words would be hard to read.' : 'With more than this, too little of it would be left.') : 'These are too thin for soft edges: they would disappear.'));
     const l = mk('label', 'popfield', 'Another amount (pt) '), n = mk('input', '');
     Object.assign(n, { type: 'number', min: 0, max: 100, step: 0.5, id: 'fxsoft', value: soft ? Math.round(soft * 10) / 10 : 0 });
     n.setAttribute('aria-label', 'Soft edges in points');
@@ -7153,7 +7371,7 @@
     if (!OpenPub.canBeSolid(p) && !p.wordart) return;
     const x = depthOf(p) && depthOf(p).view, off = (a, b) => ['ox', 'oy', 'rot_x', 'rot_y'].reduce((t, k) => t + Math.abs((a[k] || 0) - (b[k] || 0)), 0);
     // (WordArt from older files has depth with no view of its own: none of these is it)
-    const plain = !x && depthOf(p), thick = (z, q) => ({ dx: 0, dy: 0, view: Object.assign({}, q.view, { depth: 14, vx: q.view.vx * z, vy: q.view.vy * z, vz: 180, light_face: !p.wordart }) });
+    const plain = !x && depthOf(p), thick = (z, q) => ({ dx: 0, dy: 0, set_off: !!p.wordart, view: Object.assign({}, q.view, { depth: 14, vx: q.view.vx * z, vy: q.view.vy * z, vz: 180, light_face: !p.wordart }) });
     group('3-D', 34, [{ key: 'd0', name: 'None', title: 'Flat', value: null, show: () => ({}) }].concat(SOLIDS.map((q, i) => (
       { key: 'd' + (i + 1), name: q.name, title: q.title, value: q.view, show: (z, s) => (p.wordart ? { wordart: Object.assign({}, s.wordart, { extrude: thick(z, q) }) } : { extrude: thick(z, q) }) }))),
     plain ? -1 : x ? (x.parallel ? -1 : 1 + SOLIDS.findIndex((q) => off(q.view, x) < 0.5) || -1) : 0, setSolid);
@@ -7259,7 +7477,7 @@
     });
   }
   // ---- picture styles (0.4.14; Publisher's gallery of the same name): [name, what it looks like]
-  const LOOK_KEYS = ['line', 'shadow', 'soft_edge', 'reflection', 'glow', 'bevel', 'extrude', 'border_art', 'adjust', 'path'];
+  const LOOK_KEYS = ['line', 'shadow', 'soft_edge', 'soft_fit', 'reflection', 'glow', 'bevel', 'extrude', 'border_art', 'adjust', 'path'];
   const DROP = { color: '#808080', dx: 3, dy: 3, blur: 6, opacity: 0.6 }, ROUND = { color: '#808080', dx: 0, dy: 0, blur: 10, opacity: 0.7 };
   const PIC_LOOKS = [
     ['Plain', () => ({})],
@@ -7272,9 +7490,9 @@
     ['Rounded, shadow', () => ({ shape: 2, shadow: DROP })],
     ['Rounded, colour', (C) => ({ shape: 2, line: { color: C.m, width: 4 } })],
     ['Shadow', () => ({ shadow: ROUND })],
-    ['Soft edges', () => ({ soft_edge: 10 })],
+    ['Soft edges', () => ({ soft_edge: 10, soft_fit: true })],
     ['Oval', () => ({ shape: 3 })],
-    ['Soft oval', () => ({ shape: 3, soft_edge: 10 })],
+    ['Soft oval', () => ({ shape: 3, soft_edge: 10, soft_fit: true })],
     ['Oval, colour', (C) => ({ shape: 3, line: { color: C.m, width: 4 } })],
     ['Reflection', () => ({ reflection: REFLECTIONS[0].look })],
     ['Raised edges', () => ({ bevel: { kind: 'circle', w: 6, h: 6 } })],
@@ -7545,7 +7763,7 @@
   /** A small drawing of a picture as it stands on the page, upright and without its frame. */
   function smallPicture(p, most, tall) {
     const z = Math.min((most * 0.75) / Math.max(1, p.w), (tall * 0.75) / Math.max(1, p.h)), w = Math.max(12, p.w * z), h = Math.max(8, p.h * z), s = clone(p);
-    for (const k of ['line', 'shadow', 'border_art', 'rotation', 'hidden', 'link', 'soft_edge', 'reflection', 'extrude', 'glow', 'bevel', 'text']) delete s[k];
+    for (const k of ['line', 'shadow', 'border_art', 'rotation', 'hidden', 'link', 'soft_edge', 'soft_fit', 'reflection', 'extrude', 'glow', 'bevel', 'text']) delete s[k];
     Object.assign(s, { x: 0, y: 0, w, h, seq: 1 });
     const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
     for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
@@ -11623,6 +11841,7 @@
     en(['swappic'], !!swapPair() && !busy);
     en(['takepic'], !!frame && !empty && !busy);
     en(['picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape', 'picstyle', 'picborder'], pics.length > 0 && !busy);
+    en(['picsmall'], !busy);
     en(['picreset'], !busy && pics.some((p) => p.brightness || p.contrast || p.lum_contrast || p.lum_bright || p.recolor || p.gray || p.transparency || picShapeOf(p) !== 1));
     en(['picfit'], fitable().length > 0 && !busy);
     const pic = cropPic();
@@ -13102,7 +13321,7 @@
         b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); recolourPicture(key === 'none' ? null : key); });
         cells.appendChild(b);
         const s = JSON.parse(JSON.stringify(p));
-        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'reflection', 'extrude', 'glow', 'bevel']) delete s[k];
+        for (const k of ['line', 'shadow', 'border', 'recolor', 'gray', 'rotation', 'hidden', 'link', 'transparency', 'soft_edge', 'soft_fit', 'reflection', 'extrude', 'glow', 'bevel']) delete s[k];
         Object.assign(s, { x: 0, y: 0, w, h, seq: 1, rotation: 0, line: null, gray: key === 'gray', recolor: isHex(key) ? { color: key } : undefined });
         const wrap = OpenPub.renderPage({ width: w, height: h, pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
         wrap.setAttribute('aria-hidden', 'true');
@@ -13780,6 +13999,8 @@
     clearTimeout(p.timer);
     clipAsk.pending = null;
     if (editing || !doc) return;
+    // (which way up its pictures are: photos in a Publisher file are shown as they are stored, 0.4.17)
+    if (res && Array.isArray(res.images) && doc.images) res.images.forEach((im, i) => { doc.images[res.offset + i] = im; });
     if (p.place && res && Array.isArray(res.shapes) && res.shapes.length) placeOwn(res);
     else if (res && res.local && clip) pasteClip();
     else if (res && Array.isArray(res.shapes) && res.shapes.length) pasteShapes(res);
@@ -13895,6 +14116,8 @@
     e.preventDefault();
     clearTimeout(pasteTimer);
     pasteTimer = 0;
+    // (not on the page behind a box)
+    if (document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) return;
     if (busy) { stillBusy(); return; }
     pasteOnPage(e.clipboardData || window.clipboardData);
   });
@@ -15079,6 +15302,9 @@
     const count = (list) => { for (const sh of list) { if (sh.image != null) pics++; if (sh.children) count(sh.children); } };
     for (const pg of doc.pages) count(pg.shapes);
     row('Pictures', String(pics));
+    const picsAt = grid.lastChild;
+    $('infosmallbox').hidden = !pictureUses().size;
+    pictureRoom((n) => { picsAt.textContent = `${pics} (${roomOf(n)} in the file)`; });
     // fonts
     const names = new Set();
     const walk = (sh) => {
@@ -15193,6 +15419,8 @@
           const words = sh.wordart ? [String(sh.wordart.text || '').trim()] : sh.text ? sh.text.paras.map((p) => p.runs.map((r) => r.text || '').join('').trim()) : [];
           const left = words.find((w) => w && ph.has(w));
           if (left) add(page, sh, 'Placeholder text', `"${snippet(left)}" – replace it with your own`);
+          // words lost in soft edges (from a Publisher file, or an older OpenPub)
+          if (sh.soft_edge > 0 && !sh.soft_fit && (sh.wordart || textOfShape(sh).trim() || (sh.text && sh.text.chain > 0)) && sh.soft_edge > OpenPub.wordLimit(sh) * 1.3) add(page, sh, 'Words hard to read', 'Their soft edges are too strong');
           // pictures too small for their printed size
           const nat = sh.image != null && natural.get(sh.image);
           if (nat && sh.w > 20 && sh.h > 20) {
@@ -15236,7 +15464,8 @@
       else if (f.what === 'Off the page' || f.what === 'Partly off the page') {
         const b = aabb(sh);
         if (b.w <= doc.width + 0.5 && b.h <= doc.height + 0.5) f.fix = { label: 'Move onto the page', title: 'Move it just inside the edge of the page', kind: 'onpage' };
-      } else if (f.what === 'Empty text box' || f.what === 'Empty picture frame') f.fix = { label: 'Delete it', title: f.what === 'Empty text box' ? 'Take the empty box off the page' : 'Take the empty frame off the page', kind: 'delete' };
+      } else if (f.what === 'Words hard to read') f.fix = { label: 'Make them clear', title: 'Soften the edges less, so that the words can be read', kind: 'soft' };
+      else if (f.what === 'Empty text box' || f.what === 'Empty picture frame') f.fix = { label: 'Delete it', title: f.what === 'Empty text box' ? 'Take the empty box off the page' : 'Take the empty frame off the page', kind: 'delete' };
     }
     return found;
   }
@@ -15250,6 +15479,7 @@
     if (!sel || sel.shape !== f.shape) return false;
     if (f.fix.kind === 'fit') fitBoxToText();
     else if (f.fix.kind === 'delete') removeSelected();
+    else if (f.fix.kind === 'soft') setSoftEdge(f.shape.soft_edge);
     else if (f.fix.kind === 'onpage') {
       editShapes((s) => {
         const b = aabb(s);
@@ -15359,6 +15589,9 @@
       showNotes([data.error]);
       return;
     }
+    // (the box was about the publication before)
+    shrinkNow = infoRoom = null;
+    $('shrinkask').hidden = true;
     if (!data.pages) {
       doc = null;
       document.body.classList.remove('has-doc');
@@ -15818,6 +16051,7 @@
     let some = false;
     const walk = (s) => {
       (s.children || []).forEach(walk);
+      if (s.soft_edge && s.soft_fit) { s.soft_edge = Math.min(s.soft_edge, OpenPub.softLimit(s)); some = true; }
       if (s.path || s.wordart || !NO_WORD_HANDLES.has(s.shape_type) || !(s.adjust || []).some((v) => v != null)) return;
       let g = null;
       try { g = OpenPubGeometry(s); } catch (e) { g = null; }
@@ -16781,6 +17015,11 @@
   on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, recolor: null, gray: false, transparency: 0, shape_type: 1 }));
   onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
   on('picmark', toggleWatermark);
+  on('picsmall', shrinkCommand);
+  on('infosmall', shrinkCommand);
+  on('shrok', () => answerShrink('ok'));
+  on('shrcancel', () => answerShrink('cancel'));
+  for (const id of ['shrfor', 'shrcut', 'shronly']) $(id).addEventListener('change', () => { if (shrinkNow && !shrinkNow.asked) shrinkAsk(); });
   on('picfit', () => fitPicture('fit'));
   on('picfill', () => fitPicture('fill'));
   onChange('textlang', (v) => setTextLang(v));
@@ -17444,6 +17683,7 @@
     if (gposAskOpen()) { askBoxKey('gposask', answerGuidePos, e); return; }
     if (altAskOpen()) { altKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
+    if (shrinkAskOpen()) { askBoxKey('shrinkask', answerShrink, e); return; }
     if (calAskOpen()) { calKey(e); return; }
     if (partAskOpen()) { partKey(e); return; }
     if (listAskOpen()) { listKey(e); return; }
@@ -17622,7 +17862,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || gposAskOpen() || tabAskOpen() || altAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || gposAskOpen() || tabAskOpen() || altAskOpen() || calAskOpen() || qrAskOpen() || shrinkAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     mergePictures,
@@ -17632,6 +17872,7 @@
     },
     picturesAdded,
     imagesAdded,
+    shrinkAt, shrunk, smaller,
     error: (msg) => showNotes([msg], 0, true),
     clipAnswer,
     ownParts,
@@ -17647,12 +17888,15 @@
     templateSaved,
     templatesChanged: fillSchool,
     recentChanged: fillRecent,
-    saved: (name, path) => {
+    saved: (name, path, size) => {
       if (doc) { doc.name = name; if (path) doc.path = path; delete doc.newer; }
       dirty = true; // force the title refresh below
       setDirty(false);
       if (savedAt != null && edits !== savedAt) { setDirty(true); edits--; }
-      showNotes(['Saved ' + name], 3000);
+      // (a file that is slow to open and too big to send: said once)
+      const big = size > 20e6 && doc && !smallTold.has(doc) && pictureUses().size > 0;
+      if (big) smallTold.add(doc);
+      showNotes([big ? `Saved ${name}. It is a big file (${roomOf(size)}). File > Info > Make pictures smaller can help.` : 'Saved ' + name], big ? 10000 : 3000);
     },
     printDone: (msg) => {
       if (printRestore) printRestore();
@@ -17674,6 +17918,7 @@
     pictureAdded: (index, w, h) => {
       if (!doc) return;
       version++;
+      if (doc.images && !doc.images[index]) doc.images[index] = { mime: 'image/png', orientation: 1 };
       if (replaceTarget) {
         const t = replaceTarget;
         replaceTarget = null;
@@ -17696,7 +17941,7 @@
     docJson,
     /** Internals for automated checks (see tools/apptest.js and tools/edittest.js). */
     test: {
-      addImages, newTextBody,
+      addImages, newTextBody, pictureUses, shrinkCommand, softMost,
       askNow: (q) => openAsk(q, (v) => { OpenPubApp.test.asked = v; }),
       doc: () => doc, sheets: () => sheets, select, selectMany, selectAll, startEdit, commitEdit, format, addText, addBasic, addTable, addPage, deletePage, duplicatePage, movePage, duplicate, removeSelected,
       showSpelling, hideSpelling, spell: () => spell, turnText, setDrop, dropNow, toggleContinued,

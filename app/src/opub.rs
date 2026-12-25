@@ -216,6 +216,50 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
     needed.min(OPUB_FORMAT)
 }
 
+/// Whether two pictures are one and the same, shown the same way.
+fn same_picture(a: &openpub_core::model::Image, b: &openpub_core::model::Image) -> bool {
+    a.orientation.max(1) == b.orientation.max(1) && a.mime == b.mime && a.bytes == b.bytes
+}
+
+/// How many bytes these pictures take in a saved publication.
+pub fn room(list: &[&openpub_core::model::Image]) -> u64 {
+    let mut seen: std::collections::HashMap<usize, Vec<&openpub_core::model::Image>> = std::collections::HashMap::new();
+    let mut sum = 0;
+    for img in list {
+        let same = seen.entry(img.bytes.len()).or_default();
+        if !same.iter().any(|s| same_picture(s, img)) {
+            same.push(img);
+            sum += img.bytes.len() as u64;
+        }
+    }
+    sum
+}
+
+/// The pictures a publication (as JSON) uses, by their numbers among `images`, each once: the JSON
+/// is changed to their places in this list. (A picture that was deleted or changed for another stays
+/// in memory for Undo, but until 0.4.17 it also stayed in every file saved.)
+pub fn used_pictures(doc: &mut serde_json::Value, images: &[openpub_core::model::Image]) -> Vec<usize> {
+    let mut kept: Vec<usize> = Vec::new();
+    let mut place: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut sized: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    crate::clip::each_image(doc, &mut |i| {
+        // (a number there is no picture for stays one)
+        let Some(img) = images.get(i) else { return Some(i) };
+        Some(*place.entry(i).or_insert_with(|| {
+            let same = sized.entry(img.bytes.len()).or_default();
+            // (the same picture put in twice)
+            if let Some(p) = same.iter().copied().find(|p| same_picture(&images[kept[*p]], img)) {
+                return p;
+            }
+            kept.push(i);
+            same.push(kept.len() - 1);
+            kept.len() - 1
+        }))
+    });
+    doc["images"] = serde_json::to_value(kept.iter().map(|i| &images[*i]).collect::<Vec<_>>()).unwrap_or_default();
+    kept
+}
+
 pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
     // write next to the target first so a failure can't destroy an existing file
     let tmp = path.with_extension("opub.tmp");
@@ -226,12 +270,13 @@ pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("document.json", deflate).map_err(|e| e.to_string())?;
         let mut value = serde_json::to_value(doc).map_err(|e| e.to_string())?;
+        let kept = used_pictures(&mut value, &doc.images);
         value["format"] = format_needed(&value).into();
         zip.write_all(value.to_string().as_bytes()).map_err(|e| e.to_string())?;
         // which OpenPub wrote it (files without this are from 0.3.14 or older: see `read`)
         zip.start_file(VERSION_FILE, deflate).map_err(|e| e.to_string())?;
         zip.write_all(format!("OpenPub {}\n", env!("CARGO_PKG_VERSION")).as_bytes()).map_err(|e| e.to_string())?;
-        for (i, img) in doc.images.iter().enumerate() {
+        for (i, img) in kept.iter().map(|i| &doc.images[*i]).enumerate() {
             // pictures are already compressed
             zip.start_file(format!("images/{i}.{}", image_ext(&img.mime)), stored).map_err(|e| e.to_string())?;
             zip.write_all(&img.bytes).map_err(|e| e.to_string())?;
@@ -733,5 +778,33 @@ mod tests {
         write(&doc, &copy).unwrap();
         assert_eq!(read(&copy).unwrap().newer.as_deref(), Some("9.8.7"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_pictures_in_use_are_saved() {
+        use openpub_core::model::*;
+        let pic = |b: &[u8], orientation| Image { mime: "image/png".into(), bytes: b.to_vec(), orientation };
+        // 0 was deleted, 1 and 3 are the same picture, 4 the same bytes but shown another way, 5 is a border's
+        let images = vec![pic(b"gone", 1), pic(b"cat", 1), pic(b"dog", 1), pic(b"cat", 1), pic(b"cat", 6), pic(b"tile", 1)];
+        let shape = |i| Shape { image: Some(i), ..Default::default() };
+        let mut art = shape(4);
+        art.children = vec![shape(2), shape(99)];
+        let mut doc = Document { width: 100.0, height: 100.0, images, ..Default::default() };
+        doc.pages.push(Page { shapes: vec![shape(3), art, shape(1)], background_fill: Some(Fill { image: Some(5), ..Default::default() }), ..Default::default() });
+        doc.masters.push(Master { shapes: vec![shape(2)], ..Default::default() });
+        let path = std::env::temp_dir().join(format!("openpub-used-{}.opub", std::process::id()));
+        write(&doc, &path).unwrap();
+        let back = read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.images.len(), 4);
+        let b = |i: Option<usize>| back.images[i.unwrap()].bytes.clone();
+        let s = &back.pages[0].shapes;
+        assert_eq!((b(s[0].image), b(s[1].image), b(s[2].image)), (b"cat".to_vec(), b"cat".to_vec(), b"cat".to_vec()));
+        assert!(s[0].image == s[2].image && s[0].image != s[1].image && back.images[s[1].image.unwrap()].orientation == 6);
+        assert_eq!((b(s[1].children[0].image), b(back.masters[0].shapes[0].image)), (b"dog".to_vec(), b"dog".to_vec()));
+        assert_eq!(b(back.pages[0].background_fill.as_ref().unwrap().image), b"tile".to_vec());
+        // (what is open keeps its numbers, for Undo)
+        assert_eq!(doc.images.len(), 6);
+        assert_eq!(room(&doc.images.iter().collect::<Vec<_>>()), 4 + 3 + 3 + 3 + 4);
     }
 }

@@ -42,6 +42,7 @@
     <symbol id="i-takeout" viewBox="0 0 16 16"><path d="M2.5 8.5v5h11v-5M8 10.5V2.5M5 5.5l3-3 3 3"/></symbol>
     <symbol id="i-exchange" viewBox="0 0 16 16"><path d="M2 2.5h5v5H2zM9 8.5h5v5H9zM9.5 5h3v2M6.5 11h-3V9"/></symbol>
     <symbol id="i-alt" viewBox="0 0 16 16"><path d="M2 3h12v8H7.5L4.5 13.5V11H2zM4.5 5.8h7M4.5 8.2h4.5"/></symbol>
+    <symbol id="i-smaller" viewBox="0 0 16 16"><path d="M1.5 6V1.5H6M14.5 10v4.5H10M2 2l4.8 4.8M6.8 3.6v3.2H3.6M14 14L9.2 9.2M9.2 12.4V9.2h3.2"/></symbol>
     <symbol id="i-fit" viewBox="0 0 16 16"><path d="M2 2.5h12v11H2zM4.5 5.2h7v5.6h-7z"/></symbol>
     <symbol id="i-fill" viewBox="0 0 16 16"><path d="M4.5 4.5h7v7h-7zM1.8 4.5V1.8h2.7M11.5 1.8h2.7v2.7M14.2 11.5v2.7h-2.7M4.5 14.2H1.8v-2.7"/></symbol>
     <symbol id="i-wdrop" viewBox="0 0 16 16"><path d="M8 2c2.6 3.2 4 5.1 4 7.2a4 4 0 0 1-8 0C4 7.1 5.4 5.2 8 2z"/></symbol>
@@ -1392,6 +1393,7 @@
             <div class="menu"><button id="p-fxbtn" class="ib" title="Shadows, soft edges, reflection, glow, bevelled edges and 3-D" aria-label="Effects: shadow, soft edges, reflection, glow, bevel and 3-D" aria-haspopup="true" aria-expanded="false" aria-controls="fxpop"><svg class="i"><use href="#i-fx"/></svg>Effects ▾</button></div>
             <button id="picmark" class="tog ib" title="Watermark: make the picture faint, for putting behind text (then Shape Format > Wrap text > Behind text)"><svg class="i"><use href="#i-wdrop"/></svg>Watermark</button>
             <button id="picreset" class="ib" title="Undo the adjustments and the shape"><svg class="i"><use href="#i-reset"/></svg>Reset picture</button>
+            <button id="picsmall" class="ib" title="Make pictures smaller: they take less room in the file, so it opens, saves and is sent faster"><svg class="i"><use href="#i-smaller"/></svg>Make smaller</button>
           </div>
         </div>
         <div class="gl">Adjust</div>
@@ -1686,6 +1688,7 @@
     <section id="fp-info" hidden>
       <h1>Info</h1>
       <dl id="infogrid"></dl>
+      <p id="infosmallbox"><button id="infosmall" title="Make the pictures take less room in the file, so it opens, saves and is sent faster">Make pictures smaller</button></p>
       <h2>Check before printing</h2>
       <p class="lead">Looks for things that spoil a printout or a piece of work: text that doesn't fit, objects off the page, blurry pictures, empty boxes, placeholder text left in and fonts this computer doesn't have.</p>
       <p><button id="checkpub" class="primary" title="Look through every page for things to fix before printing">Check the publication</button></p>
@@ -1759,6 +1762,7 @@
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background. The same menu has the side the words go on, and how much space is left.</p></div>
         <div><h3>Choose which part of a picture shows</h3><p>Select it and click <b>Picture</b> &gt; <b>Crop</b>. Drag a black handle to cut a side off, or drag the picture itself to move another part into view. <kbd>Enter</kbd> or <kbd>Esc</kbd> when done.</p></div>
         <div><h3>Frames, borders and shapes for a picture</h3><p><b>Picture</b> &gt; <b>Styles</b> has ready-made looks; <b>Border</b> puts a line round it, and <b>Shape</b> shows it in a circle, a star or a heart. Select several pictures (<kbd>Ctrl</kbd>+click) to give them all the same.</p></div>
+        <div><h3>The file is too big to send</h3><p><b>Picture</b> &gt; <b>Make smaller</b>, or <b>File</b> &gt; <b>Info</b> &gt; <b>Make pictures smaller</b>. It says how much room the pictures will take before anything changes. Keep <b>printing and sharing</b> if you may print it.</p></div>
         <div><h3>Take away a white background</h3><p>Select the picture, for example a logo, then <b>Picture</b> &gt; <b>Recolour</b> &gt; <b>Make one colour see-through</b>, and click the white in it. White inside the picture goes too.</p></div>
         <div><h3>A QR code</h3><p><b>Insert</b> &gt; <b>QR code</b>: type a web or e-mail address. To change it later, double-click the code. Try it with a phone before you print.</p></div>
         <div><h3>Recolour a picture</h3><p>Click the picture, then <b>Picture</b> &gt; <b>Recolour</b>: black and white, sepia, one of the publication's own colours, or <b>Another colour</b> - your school's, for example. <b>No recolour</b> puts its own colours back.</p></div>
@@ -1955,6 +1959,20 @@
     <div class="askbtns">
       <button id="qrok" class="primary" title="Add the code to the page (Enter)">Add</button>
       <button id="qrcancel" title="Add nothing (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
+<div id="shrinkask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="shrq" aria-describedby="shrd">
+    <h2 id="shrq">Make pictures smaller</h2>
+    <p id="shrd">Photos are often far sharper than a page can show. Making them smaller helps the file open, save and send faster. They stay the same size on the page.</p>
+    <label class="askfield">Sharp enough for <select id="shrfor"><option value="best">the best printing</option><option value="usual">printing and sharing</option><option value="small">e-mail and screens only</option></select></label>
+    <label class="askcheck"><input type="checkbox" id="shrcut" checked> Cut away the parts hidden by cropping</label>
+    <label class="askcheck" id="shronlybox"><input type="checkbox" id="shronly"> <span id="shronlysay">Only the picture selected</span></label>
+    <p id="shrsay" role="status" aria-live="polite"></p>
+    <div class="askbtns">
+      <button id="shrok" class="primary" title="Make them smaller (Enter)">Make smaller</button>
+      <button id="shrcancel" title="Leave them as they are (Esc)">Cancel</button>
     </div>
   </div>
 </div>

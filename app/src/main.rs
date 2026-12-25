@@ -112,6 +112,11 @@ struct State {
     autosaves: u32,
     /// The last file or folder exported, for the Open and Show in folder buttons (0.4.16).
     exported: Option<PathBuf>,
+    /// Smaller copies of pictures being made or waiting (see `UserEvent::Shrink`): for whom, and the copies.
+    shrinking: String,
+    shrunk: Vec<(usize, Option<openpub_core::images::Smaller>)>,
+    /// The pictures the publication uses, as the page said then.
+    shrink_used: Vec<usize>,
     /// While testing: what would have been started (other windows, exported files).
     started: Vec<String>,
 }
@@ -135,6 +140,8 @@ fn recover(state: &Mutex<State>, file: &Path) -> Result<String, String> {
     let mut st = state.lock().unwrap();
     st.json = Some(json);
     st.images = images;
+    st.shrinking.clear();
+    st.shrunk.clear();
     st.scaled.clear();
     st.split.clear();
     // (the changes are to the file as it was then: if it has been saved since, a save asks)
@@ -315,6 +322,15 @@ enum UserEvent {
     /// Pictures the page made itself (the tiles of a picture border): stored, then their numbers
     /// handed back with `token`.
     AddImages { token: String, list: Vec<Vec<u8>> },
+    /// Make the pictures of the open publication smaller (0.4.17): `jobs`, which and how; `used`, all
+    /// that it uses. The copies wait until the page asks for them.
+    Shrink { token: String, jobs: Vec<(usize, openpub_core::images::Wanted)>, used: Vec<usize> },
+    /// So many of them are done, of so many.
+    ShrinkAt { token: String, done: usize, all: usize },
+    /// They have been made (none: that one stays as it is).
+    Shrunk { token: String, made: Vec<(usize, Option<openpub_core::images::Smaller>)> },
+    /// The page takes them, or doesn't want them.
+    UseShrunk { token: String, wanted: bool },
     /// Objects were copied in the page (`doc`: a publication of one page holding them): they
     /// are also kept for other OpenPub windows (see clip.rs).
     ClipCopy { id: String, doc: String },
@@ -597,7 +613,13 @@ fn blank(width: f64, height: f64, name: &str, template: Option<&str>) -> String 
 
 /// The document the page sent, with the pictures put back.
 fn document_from(json: &str, images: &[Image]) -> Result<Document, String> {
-    let mut doc: Document = serde_json::from_str(json).map_err(|e| format!("The document couldn't be read back: {e}"))?;
+    let bad = |e| format!("The document couldn't be read back: {e}");
+    let mut value: serde_json::Value = serde_json::from_str(json).map_err(bad)?;
+    // (what the page knows of the pictures isn't needed, and it may not know of all of them)
+    if let Some(o) = value.as_object_mut() {
+        o.remove("images");
+    }
+    let mut doc: Document = serde_json::from_value(value).map_err(bad)?;
     doc.images = images.to_vec();
     Ok(doc)
 }
@@ -1069,6 +1091,8 @@ fn main() -> wry::Result<()> {
                             st.name = file_name(&path);
                             st.json = Some(json);
                             st.images = images;
+                            st.shrinking.clear();
+                            st.shrunk.clear();
                             st.scaled.clear();
                             st.split.clear();
                             st.path = Some(path.clone());
@@ -1112,6 +1136,8 @@ fn main() -> wry::Result<()> {
                         st.name = file_name(&path);
                         st.json = Some(json);
                         st.images = images;
+                        st.shrinking.clear();
+                        st.shrunk.clear();
                         st.scaled.clear();
                         st.split.clear();
                         st.stamp = file_stamp(&path);
@@ -1253,6 +1279,8 @@ fn main() -> wry::Result<()> {
                     st.name = name.clone();
                     st.json = Some(blank(width.clamp(28.0, 14400.0), height.clamp(28.0, 14400.0), &name, template.as_deref()));
                     st.images = Vec::new();
+                    st.shrinking.clear();
+                    st.shrunk.clear();
                     st.scaled.clear();
                     st.split.clear();
                     st.path = None;
@@ -1347,7 +1375,7 @@ fn main() -> wry::Result<()> {
                         if keep {
                             recent::add(&target);
                         }
-                        let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.saved({}, {})", js_string(&file_name(&target)), js_string(&target.to_string_lossy())));
+                        let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.saved({}, {}, {})", js_string(&file_name(&target)), js_string(&target.to_string_lossy()), std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0)));
                         if kept_both {
                             note(&webview, &format!("Saved your version as {} - the other one is kept as it was.", file_name(&target)));
                         }
@@ -1791,6 +1819,88 @@ fn main() -> wry::Result<()> {
                 let list: Vec<serde_json::Value> = out.iter().map(|i| if *i == usize::MAX { serde_json::Value::Null } else { (*i).into() }).collect();
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.imagesAdded({}, {})", js_string(&token), serde_json::Value::Array(list)));
             }
+            Event::UserEvent(UserEvent::Shrink { token, jobs, used }) => {
+                let list = {
+                    let mut st = state.lock().unwrap();
+                    st.shrinking = token.clone();
+                    st.shrunk = Vec::new();
+                    let used: std::collections::BTreeSet<usize> = used.into_iter().filter(|i| *i < st.images.len()).collect();
+                    st.shrink_used = used.iter().copied().collect();
+                    jobs.into_iter().filter(|(i, _)| used.contains(i) && st.images[*i].bytes.len() > 30_000).collect::<Vec<_>>()
+                };
+                let (proxy, state) = (proxy.clone(), state.clone());
+                std::thread::spawn(move || {
+                    // (a few at a time: a photo from a phone takes 50 MB or more while it is worked on)
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let made = Mutex::new(Vec::new());
+                    let hands = std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(1).clamp(1, 4).min(list.len().max(1));
+                    std::thread::scope(|s| {
+                        for _ in 0..hands {
+                            s.spawn(|| loop {
+                                let Some((i, want)) = list.get(next.fetch_add(1, Ordering::SeqCst)) else { return };
+                                let img = {
+                                    let st = state.lock().unwrap();
+                                    // (no longer wanted: something else was chosen, or another file opened)
+                                    if st.shrinking != token {
+                                        return;
+                                    }
+                                    st.images.get(*i).cloned()
+                                };
+                                let small = img.and_then(|img| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| openpub_core::images::shrink(&img, want))).ok().flatten());
+                                let done = {
+                                    let mut made = made.lock().unwrap();
+                                    made.push((*i, small));
+                                    made.len()
+                                };
+                                let _ = proxy.send_event(UserEvent::ShrinkAt { token: token.clone(), done, all: list.len() });
+                            });
+                        }
+                    });
+                    let made = made.into_inner().unwrap_or_default();
+                    let _ = proxy.send_event(UserEvent::Shrunk { token, made });
+                });
+            }
+            Event::UserEvent(UserEvent::ShrinkAt { token, done, all }) => {
+                if state.lock().unwrap().shrinking == token {
+                    let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.shrinkAt({}, {done}, {all})", js_string(&token)));
+                }
+            }
+            Event::UserEvent(UserEvent::Shrunk { token, made }) => {
+                let mut st = state.lock().unwrap();
+                if st.shrinking != token {
+                    return;
+                }
+                // (as they are saved: the same picture put in twice takes room once)
+                let copies: std::collections::HashMap<usize, &Image> = made.iter().filter_map(|(i, s)| Some((*i, &s.as_ref()?.image))).collect();
+                let count = copies.len();
+                let old: Vec<&Image> = st.shrink_used.iter().filter_map(|i| st.images.get(*i)).collect();
+                let new: Vec<&Image> = st.shrink_used.iter().filter_map(|i| copies.get(i).copied().or_else(|| st.images.get(*i))).collect();
+                let (now, then) = (opub::room(&old), opub::room(&new));
+                st.shrunk = made;
+                drop(st);
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.shrunk({}, {now}, {then}, {count})", js_string(&token)));
+            }
+            Event::UserEvent(UserEvent::UseShrunk { token, wanted }) => {
+                let mut st = state.lock().unwrap();
+                if st.shrinking != token {
+                    return;
+                }
+                st.shrinking = String::new();
+                let made = std::mem::take(&mut st.shrunk);
+                if !wanted {
+                    return;
+                }
+                let mut list = Vec::new();
+                for (i, s) in made {
+                    if let Some(s) = s {
+                        let mime = s.image.mime.clone();
+                        st.images.push(s.image);
+                        list.push(serde_json::json!([i, st.images.len() - 1, mime, s.cut]));
+                    }
+                }
+                drop(st);
+                let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.smaller({}, {})", js_string(&token), serde_json::Value::Array(list)));
+            }
             Event::UserEvent(UserEvent::ClipCopy { id, doc }) => {
                 let testing = state.lock().unwrap().testing;
                 let Some(dir) = clip::dir(testing) else { return };
@@ -1850,8 +1960,9 @@ fn main() -> wry::Result<()> {
                             // the copy's pictures join this publication's, after the ones it has
                             let offset = st.images.len();
                             let shapes = clip::shapes_json(&d, offset);
+                            let infos: Vec<serde_json::Value> = d.images.iter().map(|i| serde_json::json!({ "mime": i.mime, "orientation": i.orientation })).collect();
                             st.images.append(&mut d.images);
-                            serde_json::json!({ "id": id, "shapes": shapes, "fonts": clip::fonts_json(&d), "width": d.width, "height": d.height })
+                            serde_json::json!({ "id": id, "shapes": shapes, "offset": offset, "images": infos, "fonts": clip::fonts_json(&d), "width": d.width, "height": d.height })
                         }
                     }
                     Err(_) => serde_json::Value::Null,
@@ -2189,6 +2300,19 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             UserEvent::Ready
         }
         Some("autosave") => UserEvent::Autosave { doc: doc() },
+        // smaller copies of the publication's pictures: [[which, pixels across, down, [cut away]], ...]
+        Some("shrink") => {
+            let jobs = msg["jobs"].as_array().map(|a| {
+                a.iter().take(20_000).filter_map(|j| {
+                    let n = |k: usize| j[k].as_f64().filter(|v| v.is_finite());
+                    let cut = |k: usize| j[3][k].as_f64().unwrap_or(0.0);
+                    Some((j[0].as_u64()? as usize, openpub_core::images::Wanted { w: n(1)?, h: n(2)?, cut: [cut(0), cut(1), cut(2), cut(3)], quality: msg["quality"].as_u64().unwrap_or(88).min(100) as u8 }))
+                }).collect()
+            }).unwrap_or_default();
+            let used = msg["used"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as usize).collect()).unwrap_or_default();
+            UserEvent::Shrink { token: msg["token"].as_str().unwrap_or("").to_string(), jobs, used }
+        }
+        Some("useShrunk") => UserEvent::UseShrunk { token: msg["token"].as_str().unwrap_or("").to_string(), wanted: msg["wanted"] == true },
         Some("addImages") => {
             use base64::Engine;
             let token: String = msg["token"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
@@ -2438,5 +2562,14 @@ mod tests {
         let err = opub::read(&path).unwrap_err();
         assert!(err.contains("no pages"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pictures_the_page_does_not_know_of() {
+        // (a picture that came by the file window left a gap in the page's list: nothing could be saved)
+        let images = vec![Image { mime: "image/png".into(), bytes: vec![1, 2], orientation: 6 }; 2];
+        let doc = document_from(r#"{"width":100,"height":100,"pages":[{"shapes":[{"kind":"picture","image":1}]}],"images":[null,{"mime":"image/jpeg"}]}"#, &images).unwrap();
+        assert_eq!((doc.images.len(), doc.images[1].orientation, doc.pages[0].shapes[0].image), (2, 6, Some(1)));
+        assert!(document_from("{", &images).is_err());
     }
 }

@@ -129,7 +129,7 @@
             await face.load();
             document.fonts.add(face);
             // (anything measured in the stand-in font is measured again)
-            for (const c of [naturalCache, cssCache]) for (const k of [...c.keys()]) if (k.startsWith(n + '|')) c.delete(k);
+            for (const c of [naturalCache, cssCache, strokeSeen]) for (const k of [...c.keys()]) if (k.startsWith(n + '|')) c.delete(k);
             return n;
           } catch (e) {
             return null; // not installed under that full name either
@@ -3339,9 +3339,139 @@
     }
   }
 
+  // ---- how much an effect may take from words before they can't be read (0.4.17) ----
+  const strokeSeen = new Map();
+  let strokeCanvas = null;
+  /** Half the thickness of the thin strokes of a letter, as a part of `big`: the letter is drawn
+   * `sx` by `sy` points to the em, and `big` is the larger of the two. */
+  function thinStroke(ch, wa, sx, sy) {
+    const big = Math.max(sx, sy), key = [wa.font, ch, !!wa.bold, !!wa.italic, Math.round(sx / big * 20), Math.round(sy / big * 20)].join('|');
+    if (strokeSeen.has(key)) return strokeSeen.get(key);
+    if (!strokeCanvas) strokeCanvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    // (big enough that the narrow way has room too)
+    const g = strokeCanvas, dots = 90 * Math.min(4, Math.max(1, 0.6 * big / Math.max(0.01, Math.min(sx, sy)))), kx = sx / big * dots / 100, ky = sy / big * dots / 100;
+    const font = `${wa.italic ? 'italic ' : ''}${wa.bold ? 'bold ' : ''}100px ${fontFamily(wa.font)}`;
+    g.font = font;
+    const m = g.measureText(ch), l = m.actualBoundingBoxLeft || 0, t = m.actualBoundingBoxAscent || 0;
+    const W = Math.ceil((l + (m.actualBoundingBoxRight || 0)) * kx) + 4, H = Math.ceil((t + (m.actualBoundingBoxDescent || 0)) * ky) + 4;
+    let half = null;
+    if (W > 5 && H > 5 && W < 1600 && H < 1600) {
+      g.canvas.width = W;
+      g.canvas.height = H;
+      g.font = font;
+      g.fillStyle = '#000';
+      g.setTransform(kx, 0, 0, ky, 2 + l * kx, 2 + t * ky);
+      g.fillText(ch, 0, 0);
+      const px = g.getImageData(0, 0, W, H).data, far = new Float32Array(W * H);
+      for (let i = 0; i < far.length; i++) far[i] = px[i * 4 + 3] > 127 ? 1e6 : 0;
+      // how far each dot of the letter is from its edge
+      const D = Math.SQRT2;
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (far[i]) far[i] = Math.min(far[i], far[i - 1] + 1, far[i - W] + 1, far[i - W - 1] + D, far[i - W + 1] + D); }
+      for (let y = H - 2; y > 0; y--) for (let x = W - 2; x > 0; x--) { const i = y * W + x; if (far[i]) far[i] = Math.min(far[i], far[i + 1] + 1, far[i + W] + 1, far[i + W + 1] + D, far[i + W - 1] + D); }
+      // along the middle of the strokes, the thin parts (not the very thinnest: the tip of a stroke)
+      const ridge = [];
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x, v = far[i];
+        if (v && v >= far[i - 1] && v >= far[i + 1] && v >= far[i - W] && v >= far[i + W] && v >= far[i - W - 1] && v >= far[i - W + 1] && v >= far[i + W - 1] && v >= far[i + W + 1]) ridge.push(v);
+      }
+      ridge.sort((a, b) => a - b);
+      if (ridge.length) half = Math.max(0.25, ridge[Math.floor(ridge.length * 0.2)] - 0.5) / dots;
+    }
+    if (strokeSeen.size > 3000) strokeSeen.clear();
+    strokeSeen.set(key, half);
+    return half;
+  }
+  /** Half the thickness, in points, of the thinnest strokes of WordArt drawn in `svg`. */
+  function thinnest(shape, svg) {
+    const all = [...svg.querySelectorAll('text')], step = Math.max(1, Math.ceil(all.length / 80));
+    let least = Infinity;
+    for (let n = 0; n < all.length; n += step) {
+      const e = all[n];
+      let M = new DOMMatrix();
+      for (let q = e; q && q !== svg; q = q.parentNode) {
+        const list = q.transform && q.transform.baseVal;
+        for (let i = (list ? list.numberOfItems : 0) - 1; i >= 0; i--) M = DOMMatrix.fromMatrix(list.getItem(i).matrix).multiply(M);
+      }
+      const em = parseFloat(e.getAttribute('font-size')) || 0, sx = Math.hypot(M.a, M.b) * em, sy = Math.hypot(M.c, M.d) * em;
+      if (!(sx > 0 && sy > 0)) continue;
+      for (const ch of new Set(e.textContent || '')) {
+        const half = ch.trim() ? thinStroke(ch, shape.wordart, sx, sy) : null;
+        if (half) least = Math.min(least, half * Math.max(sx, sy));
+      }
+    }
+    return least;
+  }
+  const lightness = (hex) => { const n = parseInt(String(hex || '').slice(1), 16); return HEX6.test(hex || '') ? (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 : 0; };
+  /** The most soft edges (points) an object can have before its words are hard to read; Infinity where
+   * they don't touch the words (those in a box stay sharp). `svg`: its letters, if drawn already. */
+  function wordLimit(shape, svg) {
+    const l = shape.line, lw = l ? l.width || 0 : 0, f = shape.fill;
+    if (shape.wordart) {
+      // (pale letters are told by their outline)
+      if (lw && f && !f.color2 && f.image == null && lightness(f.color) > 0.8 && lightness(l.color) < 0.8) return lw * 0.4;
+      let half = Infinity;
+      try { half = thinnest(shape, svg || renderWordArt(shape, svgEl('svg', {}))); } catch (e) { /* (letters that can't be drawn) */ }
+      if (!isFinite(half)) half = shape.h * 0.05;
+      if (!f && lw) half = lw / 2;
+      return (half + (f ? lw / 2 : 0)) * SOFT_SHARE;
+    }
+    // words lighter than the page can only be read on the shape itself
+    const body = shape.text;
+    if (body && f && f.image == null && lightness(f.color) < 0.6 && (body.paras || []).some((p) => (p.runs || []).some((q) => (q.text || '').trim() && lightness(q.color) > 0.65))) return 2.5 + wordGap(shape, body);
+    // (a linked box: its words are kept with the first one, and on a dark box they are pale)
+    if (body && body.chain > 0 && f && f.image == null && lightness(f.color) < 0.6 && !(body.paras || []).some((p) => (p.runs || []).some((q) => (q.text || '').trim()))) return 2.5 + Math.min(...[0, 1, 2, 3].map((i) => (body.margins && body.margins[i] >= 0 ? body.margins[i] : 2.88)));
+    return Infinity;
+  }
+  /** How far the words of a shape are from its edge at least (points), as near as can be told
+   * without drawing them: never more than it is. */
+  function wordGap(shape, body) {
+    const m = [0, 1, 2, 3].map((i) => (body.margins && body.margins[i] >= 0 ? body.margins[i] : 2.88)), least = Math.min(...m);
+    const W = shape.w - m[0] - m[2], paras = body.paras || [];
+    if (!(W > 10) || body.columns > 1 || body.rotate || body._lead || (body.wrap || []).length) return least;
+    // (only in a box or an oval can it be told)
+    const flat = [0, 1, 75, 202].includes(shape.shape_type || 0);
+    if (!flat && shape.shape_type !== 3) return least;
+    let wide = 0, high = 0, left = Infinity, right = Infinity;
+    for (const p of paras) {
+      let w = 0, size = 0;
+      for (const q of p.runs || []) {
+        // (nor of words that are drawn otherwise than they are kept: dates and names, capitals, letters apart)
+        if (q.object || q.field || q.caps || q.tracking || q.kerning || (q.scale && q.scale !== 1 && q.scale !== 100) || q.letters || q.guide || /[\t\n\v]/.test(q.text || '')) return least;
+        size = Math.max(size, q.size || 10);
+        w += textWidth(q, q.text || '') * 1.05;
+      }
+      if (p.left || p.right || p.first || p.bullet || p.drop) return least;
+      const lines = Math.max(1, Math.ceil(w / W * 1.15)), row = Math.min(w, W);
+      if (lines > 1 || w > W * 0.95) { left = right = 0; }
+      const at = p.align === 'center' ? (W - row) / 2 : p.align === 'right' ? W - row : 0;
+      left = Math.min(left, at);
+      right = Math.min(right, W - row - at);
+      wide = Math.max(wide, row);
+      high += lines * (p.spacing_exact ? Math.max(p.spacing || 0, size || 10) : (size || 10) * 1.6 * Math.max(1, p.spacing || 1)) + (p.before || 0) + (p.after || 0);
+    }
+    const H = shape.h - m[1] - m[3];
+    if (!wide || high > H * 0.9) return least;
+    const top = body.valign === 'middle' ? (H - high) / 2 : body.valign === 'bottom' ? H - high : 0, box = [left + m[0], top + m[1], right + m[2], H - high - top + m[3]];
+    if (flat) return Math.max(least, Math.min(...box));
+    const a = shape.w / 2, b = shape.h / 2;
+    const x = Math.max(a - box[0], a - box[2]), y = Math.max(b - box[1], b - box[3]);
+    return Math.max(least, (1 - Math.hypot(x / a, y / b)) * Math.min(a, b));
+  }
+  /** The most soft edges an object can have with its words still easy to read and something of it left. */
+  function softLimit(shape, svg) {
+    const lw = shape.line ? shape.line.width || 0 : 0, words = wordLimit(shape, svg);
+    if (shape.wordart) return words;
+    if (shape.border_art) return Math.max(0.3, (shape.border_art.size || 0) * 0.35);
+    if (shape.kind === 'line' || (!shape.fill && shape.image == null)) return Math.max(0.2, lw * 0.4);
+    return Math.max(0.3, Math.min(words, Math.min(shape.w, shape.h) * ([0, 1, 2, 3, 75, 201, 202].includes(shape.shape_type || 0) ? 0.35 : 0.15)));
+  }
+  const SOFT_SHARE = 0.8; // (of half the thickness of the thin strokes: out/probe-fx3.js)
+
   /** A shape's soft edges and reflection as numbers to draw with, or null (they come from a file). */
-  function softEdge(shape) {
-    return typeof shape.soft_edge === 'number' && shape.soft_edge > 0.05 ? Math.min(400, shape.soft_edge) : 0;
+  function softEdge(shape, svg) {
+    const v = typeof shape.soft_edge === 'number' && shape.soft_edge > 0.05 ? Math.min(400, shape.soft_edge) : 0;
+    // (chosen in OpenPub: never so much that the words are lost, whatever has been done to them since)
+    return v && shape.soft_fit ? Math.min(v, softLimit(shape, svg)) : v;
   }
   function reflectionOf(shape) {
     const r = shape.reflection;
@@ -3363,7 +3493,7 @@
    * page: a turned shape is mirrored turned, about a level line. It fades evenly to nothing.
    */
   function addLooks(d, shape) {
-    const soft = softEdge(shape), mirror = reflectionOf(shape), glow = glowOf(shape);
+    const soft = softEdge(shape, shape.wordart && d.querySelector(':scope > .op-svg:not([width="0"])')), mirror = reflectionOf(shape), glow = glowOf(shape);
     if (!soft && !mirror && !glow) return;
     const shadow = d.querySelector(':scope > .op-shadow');
     const words = (e) => e.classList.contains('op-text') || e.classList.contains('op-turn') || !!e.querySelector('.op-flow');
@@ -3760,6 +3890,15 @@
     svg.appendChild(back);
   }
 
+  /** A colour for the sides of 3-D letters that the letters stand out from (0.4.17): paler than dark
+   * letters, darker than others. */
+  function besides(fill, hex) {
+    const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const all = [hex].concat(fill && fill.color2 && HEX6.test(fill.color2) ? [fill.color2] : []), c = [0, 1, 2].map((i) => all.reduce((t, h) => t + rgb(h)[i], 0) / all.length);
+    const light = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255, k = light < 0.36 ? 0.62 : 0.52;
+    return '#' + c.map((v) => Math.round(light < 0.36 ? v + (255 - v) * k : v * k).toString(16).padStart(2, '0')).join('');
+  }
+
   /**
    * 3-D WordArt as Office draws it (shape.wordart.extrude.view, from the 3-D properties): the
    * letters turned in depth (rot_x, rot_y round the middle), seen from the viewpoint in
@@ -3817,7 +3956,7 @@
     const cand = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]].map((q) => rot(...q)).filter((n) => n[0] * side[0] + n[1] * side[1] > -0.05);
     const sideK = Math.max(lit(side), ...cand.map((n) => lit([n[0], n[1], -n[2]])));
     const fillHex = shape.fill && /^#[0-9a-f]{6}$/i.test(shape.fill.color) ? shape.fill.color : '#808080';
-    const base = /^#[0-9a-f]{6}$/i.test(ex.color || '') ? ex.color : fillHex;
+    const base = /^#[0-9a-f]{6}$/i.test(ex.color || '') ? ex.color : ex.set_off ? besides(shape.fill, fillHex) : fillHex;
     const scale = (hex, k) => {
       const n = parseInt(hex.slice(1), 16);
       return '#' + [n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.max(0, Math.min(255, Math.round(c * k))).toString(16).padStart(2, '0')).join('');
@@ -5040,5 +5179,5 @@
     return span;
   }
 
-  window.OpenPub = { keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

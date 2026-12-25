@@ -455,6 +455,9 @@ pub struct Shape {
     /// stay sharp, as in Publisher.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub soft_edge: Option<f64>,
+    /// The soft edges were chosen in OpenPub (0.4.17): drawn no stronger than leaves its words readable.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub soft_fit: bool,
     /// A reflection under the shape (0.3.97).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reflection: Option<Reflection>,
@@ -640,6 +643,9 @@ pub struct Extrude {
     /// The sides take the second colour of the shape's colour blend, not the first (0.3.99).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub alt: bool,
+    /// The sides take a colour that the letters stand out from (0.4.17, 3-D letters chosen in OpenPub).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub set_off: bool,
 }
 
 /// Office 3-D (shape properties 0x280-0x2ff): depth, turn, how it is seen and lit. Distances in

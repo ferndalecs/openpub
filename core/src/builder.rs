@@ -1512,7 +1512,7 @@ impl<'a> Conv<'a> {
             metallic: b & 0x4_0000 != 0 && b & 0x4 != 0,
             wire: s.props.get(&0x2c9) == Some(&1),
         };
-        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), sc: s.props.get(&0x287).and_then(|v| scheme_slot(*v)), view: Some(view), alt: false })
+        Some(Extrude { dx, dy, color: s.props.get(&0x287).and_then(|v| self.color(*v)), sc: s.props.get(&0x287).and_then(|v| scheme_slot(*v)), view: Some(view), alt: false, set_off: false })
     }
 
     fn rect_pt(&self, r: [f64; 4]) -> [f64; 4] {

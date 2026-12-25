@@ -374,6 +374,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     open in a new window, *Your templates* (`%APPDATA%\OpenPub\Templates`), pinned recent files, and a
     list of work that wasn't saved. *Mailings*: sort, keep only or leave out the rows found, and
     take the list away. The file format stays at 22. Suites `controltest12` and `controltest13`.
+  * **Pictures made smaller, and words that stay readable** (0.4.17). *Picture > Make smaller* (also
+    *File > Info > Make pictures smaller*), as Publisher's Compress Pictures: copies with only the dots
+    the page needs (300, 220 or 150 to the inch), without the parts hidden by cropping. It says how much
+    room the pictures take before and after, for all of them or only those selected, and is one step for
+    Undo. Colour profiles, see-through parts and the way up are kept; moving GIFs, QR codes, press (CMYK)
+    photos and drawings kept as EMF/WMF are left alone. A saved file now holds only the pictures it uses:
+    one that was deleted used to stay inside. Soft edges on WordArt and words are never stronger than the
+    letters can take, and 3-D letters have sides that stand out from their front. Publications from
+    Publisher keep their own effects; *Check the publication* finds words made hard to read and puts them
+    right. The file format stays at 22. Suites `shrinktest` and `wordfxtest`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

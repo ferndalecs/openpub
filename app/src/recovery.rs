@@ -146,10 +146,12 @@ pub fn write_temp(doc: &Document, meta: &Meta, file: &Path) -> Result<PathBuf, S
         let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("document.json", deflate).map_err(|e| e.to_string())?;
-        zip.write_all(serde_json::to_string(doc).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
+        let mut value = serde_json::to_value(doc).map_err(|e| e.to_string())?;
+        let kept = crate::opub::used_pictures(&mut value, &doc.images);
+        zip.write_all(value.to_string().as_bytes()).map_err(|e| e.to_string())?;
         zip.start_file("recovery.json", deflate).map_err(|e| e.to_string())?;
         zip.write_all(serde_json::to_string(meta).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
-        for (i, img) in doc.images.iter().enumerate() {
+        for (i, img) in kept.iter().map(|i| &doc.images[*i]).enumerate() {
             zip.start_file(format!("images/{i}.{}", openpub_core::export::image_ext(&img.mime)), stored).map_err(|e| e.to_string())?;
             zip.write_all(&img.bytes).map_err(|e| e.to_string())?;
         }
