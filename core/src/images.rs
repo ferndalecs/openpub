@@ -842,6 +842,62 @@ pub fn rgba(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((img.into_raw(), w, h))
 }
 
+/// A picture as Windows' clipboard keeps bitmaps (`CF_DIB`: a header and rows from the bottom up),
+/// on white where it is see-through, `w` points wide (0.4.19).
+pub fn dib(bytes: &[u8], w: f64) -> Option<Vec<u8>> {
+    let (px, wide, high) = rgba(bytes)?;
+    if wide == 0 || high == 0 || w.is_nan() || w <= 0.0 {
+        return None;
+    }
+    let row = (wide as usize * 3).div_ceil(4) * 4;
+    let per_metre = (wide as f64 / (w / 72.0 * 0.0254)).round().clamp(1.0, 1e6) as i32;
+    let mut out = Vec::with_capacity(40 + row * high as usize);
+    out.extend(40u32.to_le_bytes());
+    out.extend((wide as i32).to_le_bytes());
+    out.extend((high as i32).to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(24u16.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(((row * high as usize) as u32).to_le_bytes());
+    out.extend(per_metre.to_le_bytes());
+    out.extend(per_metre.to_le_bytes());
+    out.extend([0u8; 8]);
+    for line in px.chunks_exact(wide as usize * 4).rev() {
+        let start = out.len();
+        for p in line.chunks_exact(4) {
+            let a = p[3] as u32;
+            let on = |c: u8| ((c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+            out.extend([on(p[2]), on(p[1]), on(p[0])]);
+        }
+        out.resize(start + row, 0);
+    }
+    Some(out)
+}
+
+/// A PNG that says how large it is: `w` points wide (0.4.19). One that says so already, or isn't a
+/// PNG, comes back as it was.
+pub fn png_sized(bytes: Vec<u8>, w: f64) -> Vec<u8> {
+    const HEAD: usize = 33; // (the signature and the IHDR chunk)
+    if bytes.len() < HEAD + 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" || w.is_nan() || w <= 0.0 || bytes[HEAD..].windows(4).take(4096).any(|c| c == b"pHYs") {
+        return bytes;
+    }
+    let wide = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let per_metre = (wide as f64 / (w / 72.0 * 0.0254)).round().clamp(1.0, 1e6) as u32;
+    let mut chunk = b"pHYs".to_vec();
+    chunk.extend(per_metre.to_be_bytes());
+    chunk.extend(per_metre.to_be_bytes());
+    chunk.push(1);
+    let mut sum = flate2::Crc::new();
+    sum.update(&chunk);
+    let mut out = Vec::with_capacity(bytes.len() + 21);
+    out.extend(&bytes[..HEAD]);
+    out.extend(9u32.to_be_bytes());
+    out.extend(&chunk);
+    out.extend(sum.sum().to_be_bytes());
+    out.extend(&bytes[HEAD..]);
+    out
+}
+
 /// A picture's size in points at the dots per inch it says it has (96 when it doesn't say).
 pub fn natural_size(b: &[u8]) -> Option<[f64; 2]> {
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok()?;

@@ -3746,13 +3746,33 @@
     try {
       const cut = copiedParas();
       if (cut) {
-        e.clipboardData.setData('text/html', OpenPubPaste.toHtml(cut.map((p) => Object.assign({}, p, { runs: p.runs.map((r) => (r.field ? Object.assign({}, r, { field: undefined, text: OpenPub.fieldText(r, OpenPub.pageText(doc, doc.pages[editing.page].number)) || r.text }) : r)) }))));
+        e.clipboardData.setData('text/html', OpenPubPaste.toHtml(shownFields(copiedLines(cut), editing.page)));
         const own = JSON.stringify({ v: 1, pub: pubMark, paras: cut });
         e.clipboardData.setData(TEXT_CLIP, own);
         textClip = { plain: plainOf(String(s)), own };
       }
     } catch (err) { /* the plain text is copied all the same */ }
     if (e.type === 'cut') deletePiece();
+  }
+  /** Copied words as other programs should get them: part of a line without the line's bullet or
+   * number, and a numbered line with the number it has here. */
+  function copiedLines(cut) {
+    const c = caretNow(), out = cut.map((p) => Object.assign({}, p)), all = readFlow(editing.flow, editing.owner.paras), nos = all.map(besidePara).map(OpenPubListCounter(editing.owner));
+    // (three clicks on a line select up to the start of the next one: nothing of that is copied)
+    if (out.length > 1 && c.b.o === 0) out.pop();
+    // (a linked box may begin with the rest of a line: that has no number there either)
+    const rest = all[c.a.p] && all[c.a.p]._cut;
+    if (c.a.o > 0 || c.a.p === c.b.p || (rest && 'first' in rest)) out[0].bullet = null;
+    out.forEach((p, i) => { const no = nos[c.a.p + i]; if (no && p.bullet && p.bullet.number != null) p.bullet = Object.assign({}, p.bullet, { start: no }); });
+    return out;
+  }
+  /** Paragraphs with their page numbers, dates and names from a list as plain words, as page `page` shows them. */
+  function shownFields(paras, page) {
+    const pg = doc.pages[page], no = pg ? OpenPub.pageText(doc, pg.number) : '', row = OpenPub.mergeRow;
+    const text = (r) => { const t = OpenPub.fieldText(r, no); return t != null ? t : r.text; };
+    // (a line the person being previewed has nothing for isn't on the page)
+    const kept = row ? paras.filter((p) => !OpenPub.emptyLine(p, (n) => row[n])) : paras;
+    return (kept.length ? kept : paras.slice(0, 1)).map((p) => (p.runs.some((r) => r.field) ? Object.assign({}, p, { runs: p.runs.map((r) => (r.field ? Object.assign({}, r, { field: undefined, text: text(r) }) : r)) }) : p));
   }
   const TEXT_CLIP = 'application/x-openpub-text';
   /** The words last copied here, exactly: the Paste button can't read OpenPub's own kind of
@@ -4189,9 +4209,12 @@
     if (plainOnly) { if (plain) insertPiece(plain); else showNotes(['There are no words in what was copied.'], 5000); return; }
     // (cells copied here: from the cell with the cursor on, not all in that one)
     if (clip && clip.cells && clip.shapes[0].table.cells.length > 1 && cellsHere() && (cd.getData(SHAPE_CLIP) === clip.id || clip.time > extClipTime)) { commitEdit(); pasteCells(); return; }
-    // with its look where the clipboard has one (text copied in OpenPub, Word, a web page)
+    // with its look where the clipboard has one (text copied in OpenPub, Word, a web page) - but
+    // of objects copied in OpenPub just the words, as they are (the rest is for other programs)
     let got = null;
-    try { got = pastedLook(cd); } catch (err) { got = null; }
+    const objects = !!cd.getData(SHAPE_CLIP) || !!(clip && clip.time > extClipTime && plain === clip.text.replace(/\r\n?/g, '\n'));
+    if (!objects) try { got = pastedLook(cd); } catch (err) { got = null; }
+    if (got && !String(got.plain || '').trim() && !cd.getData(TEXT_CLIP)) got = null; // (a picture, say)
     if (got && pasteFormatted(got, plain || got.plain)) return;
     if (plain) insertPiece(plain);
     else showNotes([cd.files && cd.files.length ? 'That is a picture. Press Esc to leave the text, then paste it.' : 'There are no words in what was copied.'], 6000);
@@ -14181,6 +14204,7 @@
       // (cells: a small table of just those, and Cut empties them, 0.4.12)
       const part = cellsTable(cellSel);
       clip = { shapes: [part], cells: true, page: sel.page, text: plainText([part]), n: 0, cut: false, time: Date.now(), id: newClipId(), pub: pubMark };
+      clip.html = clipHtml(clip);
       shareClip();
       if (cut) clearCells();
       return true;
@@ -14188,6 +14212,8 @@
     const list = selOrdered();
     clip = { shapes: list.map(loose), page: sel.page, text: plainText(list), n: 0, cut: !!cut, time: Date.now(), id: newClipId(), pub: pubMark };
     unlinkCopies(list, clip.shapes, sel.page);
+    const part = chainFlow(sel.page, list[0]);
+    clip.html = clipHtml(clip, part && part.opOwner);
     shareClip();
     if (cut) removeSelected();
     return true;
@@ -14211,8 +14237,113 @@
   /** Tells the program that the copy is on the clipboard now (a moment after the copy event,
    * when Windows has it). */
   function markClip() {
-    const id = clip && clip.id;
-    if (id) setTimeout(() => send({ cmd: 'clipMark', id }), 150);
+    const c = clip;
+    if (c) setTimeout(() => { send({ cmd: 'clipMark', id: c.id }); if (!c.html) givePicture(c); }, 150);
+  }
+
+  // ---- copies for other programs (0.4.19) ---------------------------------------------------------
+  // Word, PowerPoint and the rest know nothing of OpenPub's objects. They get what they can use:
+  // a plain text box as words with their look and a table as a table, both to go on working with,
+  // and anything else as a picture that looks as it does on the page. Words and tables go on the
+  // clipboard with the copy itself. A picture takes a moment to draw: the program adds it to
+  // what is on the clipboard, if that is still this copy (app/src/clip.rs, `give`).
+  /** A paragraph with something words in another program can't have. */
+  const fancy = (p) => !!p.drop || p.runs.some((r) => r.object || r.effect || (r.guide && r.guide.text) || (r.scale > 0 && Math.abs(r.scale - 1) > 0.005));
+  /** Whether an object is just words on the page: a text box with nothing round it or behind it. */
+  function onlyWords(s) {
+    const t = s.text;
+    if (s.kind !== 'text' || !t || s.wordart || !plainBox(s) || s.image != null || s.placeholder || s.qr) return false;
+    if (s.rotation || s.flip_h || s.flip_v || t.rotate || t.columns > 1) return false;
+    if (s.line || s.border_art || s.shadow || s.glow || s.bevel || s.soft_edge || s.reflection || s.extrude) return false;
+    if (s.fill && !(/^#ffffff$/i.test(s.fill.color || '') && !s.fill.color2 && !(s.fill.stops && s.fill.stops.length) && s.fill.image == null && !s.fill.pattern) && s.fill.opacity !== 0) return false;
+    return !t.paras.some(fancy) && t.paras.some((p) => p.runs.some((r) => r.text && r.text.trim()));
+  }
+  /** ...and whether a table can go as a table: with nothing in it only a picture can show. */
+  function onlyTable(s, cells) {
+    if (s.kind !== 'table' || !s.table || (!cells && (s.rotation || s.flip_h || s.flip_v))) return false;
+    return !s.table.cells.some((c) => (c.fill && (c.fill.image != null || c.fill.pattern || c.fill.color2 || (c.fill.stops && c.fill.stops.length))) || c.diagonal || c.paras.some(fancy));
+  }
+  /** What is copied as HTML, for other programs - null: it needs a picture. `owner`: the part of a
+   * linked story it was, for lists that go on counting from the box before. */
+  function clipHtml(c, owner) {
+    const s = c.shapes[0];
+    if (c.shapes.length !== 1) return null;
+    try {
+      if (onlyTable(s, c.cells)) return OpenPubPaste.tableHtml(Object.assign({}, s.table, { cells: s.table.cells.map((x) => Object.assign({}, x, { paras: shownFields(x.paras, c.page) })) }));
+      // (white words, from a coloured page, would be lost on white paper)
+      if (onlyWords(s)) return OpenPubPaste.toHtml(shownFields(s.text.paras, c.page), { room: true, onWhite: true, owner });
+    } catch (e) { /* (a picture will do) */ }
+    return null;
+  }
+  /** What a copy event puts on the clipboard for copied objects. */
+  function putClip(e) {
+    e.clipboardData.setData('text/plain', clip.text);
+    if (clip.html) e.clipboardData.setData('text/html', clip.html);
+    e.clipboardData.setData(SHAPE_CLIP, clip.id);
+    e.preventDefault();
+    markClip();
+  }
+  /** Copied objects as one picture on clear paper, no larger than what is seen of them: { png, jpg
+   * (when it is much smaller, and nothing is see-through), w, h (points) } - or null. */
+  async function clipPicture(c) {
+    const shapes = clone(c.shapes);
+    for (const s of shapes) for (const o of owners(s)) o.paras = shownFields(o.paras, c.page);
+    const flat = (s) => { if (s.kind !== 'group') return [s]; const g = clone(s); ungroupTransform(g); return g.children.flatMap(flat); };
+    const all = shapes.flatMap(flat);
+    if (!all.length) return null;
+    const alone = (b) => {
+      const list = clone(shapes);
+      for (const s of list) shift(s, -b.x, -b.y);
+      return Object.assign({}, doc, { width: b.w, height: b.h, pages: [{ name: '', number: 1, shapes: list }] });
+    };
+    // how far it all reaches: a speech bubble's tail, or words that run over, lie outside the frame
+    const fr = union(all.map(aabb));
+    let box = { x: fr.x, y: fr.y, w: Math.max(1, fr.w), h: Math.max(1, fr.h) };
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;';
+    document.body.appendChild(host);
+    try {
+      const wrap = OpenPub.renderPage(alone(box), 0, { scale: 1, imageUrl });
+      host.appendChild(wrap);
+      wrap.opFinish();
+      const o = wrap.getBoundingClientRect(), far = 1.5 * Math.max(box.w, box.h, 200), seen = [box];
+      for (const el of wrap.querySelectorAll('.op-page *')) {
+        const r = el.getBoundingClientRect();
+        if (!(r.width || r.height) || el.closest('.op-hit, defs, clipPath')) continue;
+        const x0 = Math.max(-far, (r.left - o.left) / PX), y0 = Math.max(-far, (r.top - o.top) / PX);
+        const x1 = Math.min(box.w + far, (r.right - o.left) / PX), y1 = Math.min(box.h + far, (r.bottom - o.top) / PX);
+        if (x1 >= x0 && y1 >= y0) seen.push({ x: box.x + x0, y: box.y + y0, w: x1 - x0, h: y1 - y0 });
+      }
+      box = union(seen);
+    } finally {
+      host.remove();
+    }
+    // (the sharp corners of an outline reach out by up to five times its width)
+    const m = Math.max(...all.map((s) => Math.max(roomRound(s), s.line ? 5 * (s.line.width || 0) + 2 : 0)));
+    box = { x: box.x - m, y: box.y - m, w: box.w + 2 * m, h: box.h + 2 * m };
+    // (as sharp as good printing needs, as far as there is room for it)
+    const dpi = Math.min(300, 10000 * 72 / Math.max(box.w, box.h), Math.sqrt(16e6 / (box.w * box.h)) * 72);
+    // (the frame's corner on a whole dot: a photo's edges are not half see-through)
+    const whole = (v) => Math.ceil(v * dpi / 72) * 72 / dpi, l = whole(fr.x - box.x), t = whole(fr.y - box.y);
+    box = { x: fr.x - l, y: fr.y - t, w: box.w + l - (fr.x - box.x), h: box.h + t - (fr.y - box.y) };
+    return pagePicture(0, dpi, 'png', { from: alone(box), clear: true, trim: true });
+  }
+  /** What the objects show, in words, for a screen reader in the other program. */
+  function clipAlt(c) {
+    const said = [];
+    const walk = (s) => { if (s.alt) said.push(s.alt); else if (s.wordart) said.push(s.wordart.text || ''); for (const x of s.children || []) walk(x); };
+    c.shapes.forEach(walk);
+    return [...said, c.text].join(' ').replace(/\s+/g, ' ').trim().slice(0, 500);
+  }
+  /** Draws a copy and hands the picture to the program, unless something else was copied meanwhile. */
+  async function givePicture(c) {
+    const d = doc, off = () => clip !== c || doc !== d || !d;
+    if (off()) return;
+    let pic = null;
+    try { pic = await clipPicture(c); } catch (e) { pic = null; }
+    if (!pic || off()) return;
+    c.given = { w: pic.w, h: pic.h };
+    send({ cmd: 'clipPicture', id: c.id, png: pic.png, jpg: pic.jpg || '', w: pic.w, h: pic.h, alt: clipAlt(c) });
   }
   const clipAsk = { n: 0, pending: null };
   /** Pastes the objects copied in an OpenPub window if that is what the clipboard holds - else
@@ -14326,21 +14457,14 @@
     const t = e.target;
     if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) { extClipTime = Date.now(); return; }
     if (clip && Date.now() - clip.time < 1000) {
-      // other programs get the text of the copied shapes; OpenPub's windows, which copy it is
-      e.clipboardData.setData('text/plain', clip.text);
-      e.clipboardData.setData(SHAPE_CLIP, clip.id);
-      e.preventDefault();
-      markClip();
+      putClip(e);
     }
   });
   window.addEventListener('cut', (e) => {
     const t = e.target;
     if (editing || (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) { extClipTime = Date.now(); return; }
     if (clip && Date.now() - clip.time < 1000) {
-      e.clipboardData.setData('text/plain', clip.text);
-      e.clipboardData.setData(SHAPE_CLIP, clip.id);
-      e.preventDefault();
-      markClip();
+      putClip(e);
     }
   });
   window.addEventListener('paste', (e) => {
@@ -15396,7 +15520,8 @@
         const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
         bg.style.backgroundImage = `url("${data}")`;
       }
-      const w = Math.round(doc.width * PX * scale), h = Math.round(doc.height * PX * scale);
+      const of = (part && part.from) || doc;
+      const w = Math.max(1, Math.round(of.width * PX * scale)), h = Math.max(1, Math.round(of.height * PX * scale));
       const css = (document.getElementById('op-css') || {}).textContent || '';
       const xml = new XMLSerializer().serializeToString(wrap);
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml"><style>${css.replace(/</g, '&lt;')}</style>${xml}</div></foreignObject></svg>`;
@@ -15413,6 +15538,7 @@
         c2.fillRect(0, 0, canvas.width, canvas.height);
       }
       c2.drawImage(img, crop ? -Math.round(crop.x * PX * scale) : 0, crop ? -Math.round(crop.y * PX * scale) : 0, w, h);
+      if (part && part.trim) return trimmed(canvas, scale);
       if (kind === 'jpg') return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
       const png = canvas.toDataURL('image/png').split(',')[1];
       if (kind !== 'auto' || png.length < AUTO_JPG) return png;
@@ -15422,6 +15548,34 @@
     } finally {
       host.remove();
     }
+  }
+  /** A drawing cut to the part that isn't empty: see clipPicture. Null: there is nothing on it. */
+  async function trimmed(canvas, scale) {
+    const w = canvas.width, h = canvas.height, px = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    let x0 = w, x1 = -1, y0 = h, y1 = -1;
+    for (let y = 0, i = 3; y < h; y++) for (let x = 0; x < w; x++, i += 4) if (px[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+    if (x1 < 0) return null;
+    // (the last dots of an edge that ends between two dots are left out if the rest is solid)
+    let solid = x1 - x0 > 8 && y1 - y0 > 8;
+    for (let y = y0 + 1; y < y1 && solid; y++) for (let x = x0 + 1, i = (y * w + x) * 4 + 3; x < x1; x++, i += 4) if (px[i] !== 255) { solid = false; break; }
+    if (solid) {
+      const part = (x, y) => px[(y * w + x) * 4 + 3] !== 255, across = (y) => { for (let x = x0 + 1; x < x1; x++) if (part(x, y)) return 1; return 0; }, down = (x) => { for (let y = y0 + 1; y < y1; y++) if (part(x, y)) return 1; return 0; };
+      const cut = [down(x0), across(y0), down(x1), across(y1)];
+      x0 += cut[0]; y0 += cut[1]; x1 -= cut[2]; y1 -= cut[3];
+      solid = ![[x0, y0], [x1, y0], [x0, y1], [x1, y1]].some(([x, y]) => part(x, y));
+    }
+    const out = document.createElement('canvas');
+    out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+    out.getContext('2d').drawImage(canvas, -x0, -y0);
+    const data = async (type, q) => {
+      const blob = await new Promise((res) => out.toBlob(res, type, q));
+      if (!blob) return null;
+      return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+    };
+    const png = await data('image/png');
+    if (!png) return null;
+    const jpg = solid && png.length > AUTO_JPG ? await data('image/jpeg', 0.92) : null;
+    return { png, jpg: jpg && jpg.length < png.length * 0.7 ? jpg : null, w: out.width / PX / scale, h: out.height / PX / scale };
   }
   // Every page as a picture: the program asks where, makes a folder there for them, and the
   // pages are drawn and handed over one at a time ("Poster - page 01.png", ...).
@@ -16210,6 +16364,17 @@
   /** A shape Word can't draw as OpenPub does: WordArt (Word has its own, flatter, kind), a shape
    * filled with a pattern (Word gets a plain colour), and a 3-D one (its words turn with it). */
   const needsPicture = (s) => !!s.wordart || !!(s.fill && s.fill.pattern) || !!(s.extrude && OpenPub.solidBox(s));
+  /** Room a picture of a shape needs round its frame (points). */
+  function roomRound(s) {
+    const b = aabb(s), solid = s.extrude && OpenPub.solidBox(s);
+    // room around it: a shadow, an outline, the depth of letters turned in space
+    const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + (s.shadow.blur > 0 && s.shadow.blur <= 200 ? s.shadow.blur / 2 : 0) + 6 : 0;
+    // (the lines of words round a circle lie outside and inside it; a reflection hangs below)
+    const round = s.wordart && s.shape_type >= 144 && s.shape_type <= 147 && /\n/.test(String(s.wordart.text || '').trim());
+    const mirror = s.reflection ? (s.reflection.size || 0) * b.h + (s.reflection.distance || 0) + 4 : 0;
+    return Math.ceil(Math.max(6, shadow, mirror, s.glow && s.glow.size > 0 ? Math.min(400, s.glow.size) + 4 : 0, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2,
+      ...(solid ? [b.x - solid[0], b.y - solid[1], solid[2] - b.x - b.w, solid[3] - b.y - b.h].map((v) => Math.min(1000, v + 2)) : [])));
+  }
   /**
    * For the Word export that looks the same: a picture of each such shape as the page draws
    * it - without its text, which is placed line by line over it - on clear paper. Returns the
@@ -16232,14 +16397,7 @@
         if (!copy.wordart) delete copy.text;
         delete copy.link;
         delete copy.as_picture;
-        const b = aabb(s), solid = s.extrude && OpenPub.solidBox(s);
-        // room around it: a shadow, an outline, the depth of letters turned in space
-        const shadow = s.shadow ? Math.max(Math.abs(s.shadow.dx || 0), Math.abs(s.shadow.dy || 0)) + (s.shadow.blur > 0 && s.shadow.blur <= 200 ? s.shadow.blur / 2 : 0) + 6 : 0;
-        // (the lines of words round a circle lie outside and inside it; a reflection hangs below)
-        const round = s.wordart && s.shape_type >= 144 && s.shape_type <= 147 && /\n/.test(String(s.wordart.text || '').trim());
-        const mirror = s.reflection ? (s.reflection.size || 0) * b.h + (s.reflection.distance || 0) + 4 : 0;
-        const m = Math.ceil(Math.max(6, shadow, mirror, s.glow && s.glow.size > 0 ? Math.min(400, s.glow.size) + 4 : 0, s.wordart ? Math.min(round ? 300 : 160, (round ? 0.6 : 0.35) * Math.max(b.w, b.h)) : (s.line ? s.line.width || 0 : 0) + 2,
-          ...(solid ? [b.x - solid[0], b.y - solid[1], solid[2] - b.x - b.w, solid[3] - b.y - b.h].map((v) => Math.min(1000, v + 2)) : [])));
+        const b = aabb(s), m = roomRound(s);
         const crop = { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m };
         const dpi = Math.max(72, Math.min(200, 4000 * 72 / Math.max(crop.w, crop.h)));
         const alone = Object.assign({}, doc, { pages: [Object.assign({}, doc.pages[i], { shapes: [copy], background: null, background_fill: null })] });
@@ -18200,7 +18358,7 @@
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
       swapPictures, undescribed, setTexture, setTableLook, altOpen: altCommand, askFill, exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
       fitPicture, toggleWatermark, setTextLang, exportPages, pagePicture, pagesBusy: () => !!pagesJob,
-      forgetClip: () => { clip = null; }, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton, prefsNow: () => prefs, offerMini, hideMini, miniBusy, syncView, setShown, shown: VIEW_OWN, setSpread, setPageList, setScratch, zoomToSel, flipZoom, drawMarks, setTestClip: (o) => { testClip = o && { getData: (t) => o[t] || '', files: o.files || [] }; }, testClip: () => testClip, zoomAnchor, setZoom, setPageBackground,
+      forgetClip: () => { clip = null; }, clipNow: () => clip, pasteTyped, clipPicture, clipAlt, givePicture, putClip, clipId: () => (clip ? clip.id : null), askClip, copyButton, pasteButton, prefsNow: () => prefs, offerMini, hideMini, miniBusy, syncView, setShown, shown: VIEW_OWN, setSpread, setPageList, setScratch, zoomToSel, flipZoom, drawMarks, setTestClip: (o) => { testClip = o && { getData: (t) => o[t] || '', files: o.files || [] }; }, testClip: () => testClip, zoomAnchor, setZoom, setPageBackground,
       insertDate, fillDates, setNumberStyle,
       posterPlan, posterSizes, posterInfo, preparePoster, doPoster,
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,

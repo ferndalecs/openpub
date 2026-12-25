@@ -384,6 +384,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     letters can take, and 3-D letters have sides that stand out from their front. Publications from
     Publisher keep their own effects; *Check the publication* finds words made hard to read and puts them
     right. The file format stays at 22. Suites `shrinktest` and `wordfxtest`.
+  * **Copies for Word, PowerPoint and other programs** (0.4.19). A plain text box is copied as words with
+    their look and a table as a table (`toHtml`, `tableHtml` in `web/paste.js`; `clipHtml` in
+    `web/app.js` decides); anything else, or several objects together, as a picture that looks as on the
+    page, at up to 300 dots per inch and see-through where the page would show (`clipPicture`). The
+    page draws it just after the copy, and the program adds it (as HTML, PNG and a bitmap) to what is on
+    the clipboard, if that is still the same copy (`give` in `app/src/clip.rs`). OpenPub's own paste
+    still takes the objects themselves. Desktop Word leaves out the picture's description.
+    `tools/copyouttest.js` checks what is made; `tools/givetest.ps1` pastes real copies into the real
+    Word and PowerPoint, in a window station of its own (`tools/clipstation.ps1`), so that the clipboard
+    of the person at the computer isn't touched. It isn't part of `suites.ps1`, as it needs Office.
   * **Working inside a group** (0.4.18). As in Publisher, the first click selects the group and the
     next one the object in it: its Picture, Table, Text and Shape tools work as usual, and it can be
     moved, sized, turned or deleted by itself, also in a group that is turned or flipped (`seenAs`,

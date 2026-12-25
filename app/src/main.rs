@@ -337,6 +337,8 @@ enum UserEvent {
     /// The page has put that copy on the clipboard: note the clipboard's state next to it
     /// (`seq`, tests only: a state to note instead of the real one).
     ClipMark { id: String, seq: Option<u32> },
+    /// The page has drawn the objects copied last, for other programs (0.4.19).
+    ClipPicture { id: String, picture: clip::Picture },
     /// The page is about to paste: is the clipboard a copy of objects from an OpenPub window?
     /// `have`: the copy the page has itself; `mark`: the id the paste brought with it, if any.
     ClipPaste { token: u64, have: String, mark: String },
@@ -1171,6 +1173,10 @@ fn main() -> wry::Result<()> {
                         // test scripts write their results to out/ under the current directory
                         let out = std::env::current_dir().map(|d| d.join("out").to_string_lossy().replace('\\', "/") + "/").unwrap_or_else(|_| "out/".into());
                         let _ = webview.evaluate_script(&format!("window.OPENPUB_OUT = {};", js_string(&out)));
+                        // (a clipboard of its own: only then may a test press Ctrl+C, tools/givetest.ps1)
+                        if !clip::at_the_screen() {
+                            let _ = webview.evaluate_script("window.OPENPUB_CLIP = true;");
+                        }
                         // (tools/screentest.js: the places on the screens to move the window to)
                         let _ = webview.evaluate_script(&format!("window.OPENPUB_SCREENS = {};", js_string(&std::env::var("OPENPUB_TEST_SCREENS").unwrap_or_default())));
                         let _ = webview.evaluate_script(&format!("setTimeout(async () => {{ try {{ {js} }} catch (e) {{ window.ipc.postMessage(JSON.stringify({{cmd:'log', text:'ERROR ' + e + ' ' + (e.stack || '')}})) }} }}, 1500)"));
@@ -1923,6 +1929,28 @@ fn main() -> wry::Result<()> {
                     }
                 }
             }
+            Event::UserEvent(UserEvent::ClipPicture { id, picture }) => {
+                let testing = state.lock().unwrap().testing;
+                let Some(dir) = clip::dir(testing) else { return };
+                std::thread::spawn(move || {
+                    let ours = || clip::current(&dir).filter(|m| m.id == id);
+                    let Some(list) = ours().and_then(|_| clip::formats(picture)) else { return };
+                    // (a test must not touch what the person at the computer has copied: it gets files)
+                    if testing && clip::at_the_screen() {
+                        for (name, bytes) in &list {
+                            let _ = std::fs::write(dir.join(match *name { "PNG" => "given.png", "8" => "given.dib", _ => "given.html" }), bytes);
+                        }
+                        return;
+                    }
+                    let Some(meta) = ours() else { return };
+                    if let Some(seq) = clip::give(meta.seq, &list) {
+                        // (still this copy's: OpenPub's own paste goes by the number)
+                        if ours().is_some() {
+                            clip::set_current(&dir, &id, seq);
+                        }
+                    }
+                });
+            }
             Event::UserEvent(UserEvent::ClipPaste { token, have, mark }) => {
                 let none = |webview: &wry::WebView| {
                     let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.clipAnswer({token}, null)"));
@@ -2371,6 +2399,17 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             Some(id) => UserEvent::ClipMark { id: id.to_string(), seq: if cfg!(debug_assertions) { msg["seq"].as_u64().map(|s| s as u32) } else { None } },
             None => return,
         },
+        Some("clipPicture") => {
+            use base64::Engine;
+            let bytes = |k: &str| msg[k].as_str().filter(|s| !s.is_empty()).and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok());
+            match (msg["id"].as_str().filter(|i| clip::good_id(i)), bytes("png")) {
+                (Some(id), Some(png)) => UserEvent::ClipPicture {
+                    id: id.to_string(),
+                    picture: clip::Picture { png, jpg: bytes("jpg"), w: msg["w"].as_f64().unwrap_or(0.0), h: msg["h"].as_f64().unwrap_or(0.0), alt: msg["alt"].as_str().unwrap_or("").to_string() },
+                },
+                _ => return,
+            }
+        }
         // (0.3.84) page parts of one's own (blocks.rs)
         Some("parts") => UserEvent::PartsList,
         Some("spell" | "spellSuggest" | "spellAdd" | "spellRemove") => UserEvent::Spell(msg.clone()),

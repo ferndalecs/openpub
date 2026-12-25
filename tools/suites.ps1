@@ -109,6 +109,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'shrinktest', 150),
   @('samples\Worksheet_8.pub', 'wordfxtest', 150),
   @('samples\Worksheet_8.pub', 'membertest', 150),
+  @('samples\Worksheet_8.pub', 'copyouttest', 150),
   @('samples\Worksheet_8.pub', 'handletest', 120),
   @('samples\Worksheet_8.pub', 'mail2test', 120),
   @('samples\Worksheet_8.pub', 'minitest', 150),
@@ -191,8 +192,10 @@ foreach ($t in $tests) {
     python tools\make-unsaved.py out\own-test
     $env:OPENPUB_TEST_OWN = "$PWD\out\own-test"
   }
+  # (copied objects: a folder for each suite - but cliptest2 pastes what cliptest copied)
+  if ($t[1] -like 'cliptest*') { Remove-Item env:OPENPUB_TEST_CLIP -ErrorAction SilentlyContinue } else { $env:OPENPUB_TEST_CLIP = $t[1] }
   & "$PSScriptRoot\runtest.ps1" -File $t[0] -Script "tools\$($t[1]).js" -Log "out\log-$($t[1])$small.txt" -Timeout $t[2] | Select-String 'FAIL|SUMMARY|TIMEOUT' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }
-  Remove-Item env:OPENPUB_TEMPLATES, env:OPENPUB_TEST_OWN -ErrorAction SilentlyContinue
+  Remove-Item env:OPENPUB_TEMPLATES, env:OPENPUB_TEST_OWN, env:OPENPUB_TEST_CLIP -ErrorAction SilentlyContinue
   if ($size) { $env:OPENPUB_TEST_SIZE = $size } else { Remove-Item env:OPENPUB_TEST_SIZE -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pdftest') {
     $f = Get-Item out\pdf-y7.pdf -ErrorAction SilentlyContinue

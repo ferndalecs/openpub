@@ -11,6 +11,10 @@
 //! copy just after the page has put the copied words on the clipboard; while the number is
 //! still the same, the clipboard still holds that copy. (The page also marks the clipboard
 //! with the copy's id, which settles it when a paste brings the mark with it.)
+//!
+//! Other programs can't use OpenPub's objects. Words and tables the page puts on the clipboard
+//! itself, as HTML; anything else goes as a picture, which takes a moment to draw: `give` adds it
+//! to what is on the clipboard when it is ready, as long as that is still the same copy (0.4.19).
 
 use std::path::{Path, PathBuf};
 
@@ -32,7 +36,9 @@ pub struct Meta {
 /// their own (so that a test never touches what the person at the computer has copied).
 pub fn dir(testing: bool) -> Option<PathBuf> {
     let d = if testing {
-        std::env::current_dir().ok()?.join("out").join("clipboard-test")
+        // (OPENPUB_TEST_CLIP: suites that run side by side have a folder each)
+        let own = std::env::var("OPENPUB_TEST_CLIP").ok().filter(|n| good_id(n)).unwrap_or_default();
+        std::env::current_dir().ok()?.join("out").join("clipboard-test").join(own)
     } else {
         crate::recent::app_dir()?.join("clipboard")
     };
@@ -81,6 +87,135 @@ pub fn clipboard_seq() -> u32 {
     {
         0
     }
+}
+
+/// A picture of copied objects, for other programs: `w` by `h` points, with what it shows in words.
+pub struct Picture {
+    pub png: Vec<u8>,
+    /// The same as a JPEG, when that is much smaller.
+    pub jpg: Option<Vec<u8>>,
+    pub w: f64,
+    pub h: f64,
+    pub alt: String,
+}
+
+/// HTML as Windows' clipboard keeps it ("HTML Format"): a header says at which byte what begins.
+fn html_format(fragment: &str) -> Vec<u8> {
+    let (before, after) = ("<html><body>\r\n<!--StartFragment-->", "<!--EndFragment-->\r\n</body></html>");
+    let head = |a: usize, b: usize, c: usize, d: usize| format!("Version:0.9\r\nStartHTML:{a:010}\r\nEndHTML:{b:010}\r\nStartFragment:{c:010}\r\nEndFragment:{d:010}\r\n");
+    let html = head(0, 0, 0, 0).len();
+    let start = html + before.len();
+    let end = start + fragment.len();
+    let mut out = head(html, end + after.len(), start, end).into_bytes();
+    for part in [before, fragment, after, "\0"] {
+        out.extend(part.as_bytes());
+    }
+    out
+}
+
+/// What goes on the clipboard for a picture: the names of the formats and their bytes. Word and
+/// PowerPoint take the HTML (PowerPoint takes a bare picture only when there are no words with
+/// it), painting programs the PNG or the bitmap ("8" is `CF_DIB`).
+pub fn formats(p: Picture) -> Option<Vec<(&'static str, Vec<u8>)>> {
+    use base64::Engine;
+    if !(p.w > 0.0 && p.h > 0.0 && p.w < 1e5 && p.h < 1e5) {
+        return None;
+    }
+    let dib = openpub_core::images::dib(&p.png, p.w)?;
+    let png = openpub_core::images::png_sized(p.png, p.w);
+    let (mime, data) = match &p.jpg {
+        Some(j) => ("image/jpeg", j),
+        None => ("image/png", &png),
+    };
+    let alt: String = p.alt.chars().filter(|c| !c.is_control()).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    // (PowerPoint reads only whole numbers of screen dots)
+    let dots = |v: f64| (v * 96.0 / 72.0).round().max(1.0) as u32;
+    let html = format!("<img width=\"{}\" height=\"{}\" alt=\"{alt}\" src=\"data:{mime};base64,{}\">", dots(p.w), dots(p.h), base64::engine::general_purpose::STANDARD.encode(data));
+    Some(vec![("HTML Format", html_format(&html)), ("PNG", png), ("8", dib)])
+}
+
+/// Whether this program runs where the person works - and not in a window station of its own, which
+/// has a clipboard of its own (tools/clipstation.ps1). A test run may use only the latter.
+pub fn at_the_screen() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::StationsAndDesktops::{GetProcessWindowStation, GetUserObjectInformationW, UOI_NAME};
+        let mut name = [0u16; 128];
+        let mut need = 0u32;
+        // SAFETY: the buffer is as large as is said, and outlives the call.
+        let ok = unsafe { GetUserObjectInformationW(GetProcessWindowStation() as _, UOI_NAME, name.as_mut_ptr().cast(), std::mem::size_of_val(&name) as u32, &mut need) };
+        ok == 0 || String::from_utf16_lossy(&name).trim_end_matches('\0').eq_ignore_ascii_case("WinSta0")
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+/// Adds formats to what the clipboard holds, if its sequence number is still `seq` (nothing has
+/// been copied since). Returns the number it has then.
+#[cfg(windows)]
+pub fn give(seq: u32, list: &[(&'static str, Vec<u8>)]) -> Option<u32> {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    if seq == 0 || clipboard_seq() != seq {
+        return None;
+    }
+    // (another program may be looking at it: it is asked for again for a second)
+    // SAFETY: no window is named, and it is closed below on every way out.
+    let open = (0..40).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        unsafe { OpenClipboard(std::ptr::null_mut()) != 0 }
+    });
+    if !open {
+        return None;
+    }
+    let mut given = false;
+    if clipboard_seq() == seq {
+        for (name, bytes) in list {
+            let format = name.parse::<u32>().unwrap_or_else(|_| {
+                let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                // SAFETY: a string that ends with a 0.
+                unsafe { RegisterClipboardFormatW(wide.as_ptr()) }
+            });
+            if format == 0 || bytes.is_empty() {
+                continue;
+            }
+            // SAFETY: the block is as large as what is copied into it; Windows owns it once it has
+            // been taken, and otherwise it is freed here.
+            unsafe {
+                let block = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+                if block.is_null() {
+                    continue;
+                }
+                let to = GlobalLock(block);
+                if to.is_null() {
+                    GlobalFree(block);
+                    continue;
+                }
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), to.cast::<u8>(), bytes.len());
+                GlobalUnlock(block);
+                if SetClipboardData(format, block as _).is_null() {
+                    GlobalFree(block);
+                } else {
+                    given = true;
+                }
+            }
+        }
+    }
+    // SAFETY: it was opened above.
+    unsafe { CloseClipboard() };
+    // (read now, not before: the number goes up once more as it closes, for the formats Windows
+    // makes itself from the bitmap)
+    given.then(clipboard_seq)
+}
+
+#[cfg(not(windows))]
+pub fn give(_seq: u32, _list: &[(&'static str, Vec<u8>)]) -> Option<u32> {
+    None
 }
 
 /// Calls `f` for every number in `v` that says which picture is meant (`image` of a shape or a
@@ -225,6 +360,28 @@ mod tests {
         assert!(!good_id("..\\..\\evil"));
         assert!(!good_id("a/b"));
         assert!(!good_id(&"a".repeat(49)));
+    }
+
+    #[test]
+    fn a_picture_for_other_programs() {
+        let png = openpub_core::images::squares_png(2, &[true, false, false, true], 10, 0).unwrap();
+        let list = formats(Picture { png: png.clone(), jpg: None, w: 72.0, h: 72.0, alt: "A \"red\" <b> caf\u{e9}".into() }).unwrap();
+        let html = String::from_utf8(list[0].1.clone()).unwrap();
+        let at = |k: &str| html.split(k).nth(1).unwrap()[..10].parse::<usize>().unwrap();
+        // (the offsets are bytes)
+        let bytes = &list[0].1;
+        let part = std::str::from_utf8(&bytes[at("StartFragment:")..at("EndFragment:")]).unwrap();
+        assert!(part.starts_with("<img width=\"96\" height=\"96\" alt=\"A &quot;red&quot; &lt;b&gt; caf\u{e9}\" src=\"data:image/png;base64,") && part.ends_with("\">"), "{part}");
+        assert!(bytes[at("StartHTML:")..].starts_with(b"<html>") && bytes[..at("EndHTML:")].ends_with(b"</html>"));
+        // the PNG says how large it is, and is still the same picture
+        assert_eq!(list[1].0, "PNG");
+        assert!(list[1].1.windows(4).any(|w| w == b"pHYs"));
+        assert_eq!(openpub_core::images::rgba(&list[1].1).unwrap(), openpub_core::images::rgba(&png).unwrap());
+        // the bitmap: 20 dots in an inch are 787 to the metre
+        let dib = &list[2].1;
+        assert_eq!((i32::from_le_bytes(dib[4..8].try_into().unwrap()), i32::from_le_bytes(dib[24..28].try_into().unwrap()), dib.len()), (20, 787, 40 + 60 * 20));
+        assert!(formats(Picture { png, jpg: None, w: 0.0, h: 72.0, alt: String::new() }).is_none());
+        assert!(formats(Picture { png: b"no picture".to_vec(), jpg: None, w: 72.0, h: 72.0, alt: String::new() }).is_none());
     }
 
     #[test]

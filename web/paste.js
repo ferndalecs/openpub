@@ -452,35 +452,112 @@
   }
 
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  /** OpenPub paragraphs as HTML for other programs (Word keeps the look of text pasted from it). */
-  function toHtml(paras) {
-    const out = [];
-    let list = null;
-    const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
+  const num = (v) => String(Math.round(v * 100) / 100);
+  /** OpenPub paragraphs as HTML for other programs (Word keeps the look of text pasted from it).
+   * `o.room`: with the space round the paragraphs and between their lines; `o.onWhite`: words too
+   * light to be read on white paper take the other program's own colour (0.4.19). */
+  function toHtml(paras, o) {
+    o = o || {};
+    const out = [], count = window.OpenPubListCounter ? window.OpenPubListCounter(o.owner || null) : () => 0;
+    let list = null, last = 0;
+    const close = () => { if (list) { out.push(list === 'ul' ? '</ul>' : '</ol>'); list = null; } };
+    const side = (v) => (v > 0 ? num(v) + 'pt' : '0'), fontOf = (r) => `font-family:'${String(r.font || 'Calibri').replace(/[^\w .-]/g, '')}'`;
+    // (a tab as Word writes it; other programs see a few spaces)
+    const TAB = '<span style="mso-tab-count:1">\u00a0\u00a0\u00a0 </span>';
     for (const p of paras) {
-      const want = p.bullet ? (p.bullet.number != null ? 'ol' : 'ul') : null;
-      if (want !== list) { close(); if (want) { out.push(`<${want}>`); list = want; } }
-      let inner = '';
-      for (const r of p.runs) {
-        if (r.object || r.field || !r.text) continue;
-        const css = [`font-family:'${String(r.font || 'Calibri').replace(/[^\w .-]/g, '')}'`, `font-size:${+r.size || 11}pt`];
-        if (/^#[0-9a-f]{6}$/i.test(r.color || '')) css.push('color:' + r.color);
+      const b = p.bullet, no = count(p), numbered = !!b && b.number != null;
+      // HTML has five kinds of number, all with a full stop: any other goes in front of the words
+      const type = numbered && (b.separator == null || b.separator === '.') ? { 0: '1', 2: 'a', 4: 'A', 6: 'i', 7: 'I' }[b.number] : null;
+      // (and one kind of bullet that every program shows: a tick or a cross goes there too)
+      const sign = !!b && !numbered && !!b.text && !/^[\u0000\u00b7\u2022\u25cf\u25e6\u25aa]$/.test(b.text) && !/^symbol\b|wingdings|webdings/i.test(b.font || '');
+      const label = sign ? b.text : numbered && !type && no ? window.OpenPubNumberLabel(b.number, no, b.separator) : '';
+      // (the first line starts no further left than the frame, as on the page)
+      const left = Math.max(0, p.left || 0), first = Math.max(-left, (p.left || 0) + (p.first || 0) - left);
+      const want = !b || label ? null : numbered ? 'ol' + (type || '1') + '|' + num(p.left || 0) : 'ul';
+      if (want !== list || (want && numbered && no !== last + 1)) {
+        close();
+        if (want) { out.push(numbered ? `<ol${type && type !== '1' ? ` type="${type}"` : ''}${no > 1 ? ` start="${no}"` : ''}>` : '<ul>'); list = want; }
+      }
+      if (numbered) last = no;
+      const runs = p.runs.filter((r) => !r.object && !r.field && r.text), whole = runs.map((r) => r.text.replace(/\u00ad/g, '')).join('');
+      let inner = '', at = 0;
+      for (const r of runs) {
+        const css = [fontOf(r), `font-size:${+r.size || 11}pt`];
+        if (hex(r.color) && !(o.onWhite && light(r.color) > 0.93 && !hex(r.highlight))) css.push('color:' + r.color);
         if (r.bold) css.push('font-weight:bold');
         if (r.italic) css.push('font-style:italic');
         if (r.underline || r.strike) css.push('text-decoration:' + [r.underline ? 'underline' : '', r.strike ? 'line-through' : ''].join(' ').trim());
         if (r.script) css.push('vertical-align:' + (r.script === 1 ? 'super' : 'sub'));
-        if (/^#[0-9a-f]{6}$/i.test(r.highlight || '')) css.push('background-color:' + r.highlight);
-        let t = esc(r.text.replace(/\u00ad/g, '')).replace(/\n/g, '<br>').replace(/\t/g, '&#9;');
+        if (hex(r.highlight)) css.push('background-color:' + r.highlight);
+        if (r.caps) css.push(r.caps === 1 ? 'font-variant:small-caps' : 'text-transform:uppercase');
+        if (r.kerning) css.push(`letter-spacing:${num(r.kerning)}pt`);
+        // (HTML makes one space of a row of them, and none at the ends of a line)
+        const own = r.text.replace(/\u00ad/g, ''), edge = (ch) => ch === undefined || ch === '\n' || ch === '\t';
+        const kept = own.replace(/ /g, (s, i) => { const q = whole[at + i - 1], n = whole[at + i + 1]; return n === ' ' || (edge(n) && (o.room || q === ' ')) || (o.room && edge(q)) ? '\u00a0' : ' '; });
+        at += own.length;
+        let t = esc(kept).replace(/\n/g, '<br>').replace(/\t/g, TAB);
         t = `<span style="${css.join(';')}">${t}</span>`;
         const u = linkOf(r.link);
         inner += u ? `<a href="${esc(u)}">${t}</a>` : t;
       }
+      if (label) {
+        const r = Object.assign({}, runs[0] || p.runs[0], sign && b.font ? { font: b.font } : {}, sign && b.size > 0 ? { size: b.size } : {});
+        inner = `<span style="${fontOf(r)};font-size:${+r.size || 11}pt${hex(r.color) && !(o.onWhite && light(r.color) > 0.93) ? ';color:' + r.color : ''}">${esc(label)}${first < 0 ? TAB : '\u00a0'}</span>` + inner;
+      }
       const align = /^(center|right|justify)$/.test(p.align || '') ? 'text-align:' + p.align : '';
-      out.push(list ? `<li${align ? ` style="${align}"` : ''}>${inner}</li>` : `<p style="margin:0${align ? ';' + align : ''}">${inner || '<br>'}</p>`);
+      const room = [];
+      if (o.room) {
+        room.push(list ? `margin-top:${side(p.before)};margin-bottom:${side(p.after)}` : `margin:${side(p.before)} ${side(p.right)} ${side(p.after)} ${side(p.left)}`);
+        if (p.spacing > 0 && (p.spacing_exact || Math.abs(p.spacing - 1) > 0.01)) room.push('line-height:' + (p.spacing_exact ? num(p.spacing) + 'pt' : num(p.spacing * 100) + '%'));
+      } else if (!list) room.push(label ? `margin:0 0 0 ${side(p.left)}` : 'margin:0');
+      if ((o.room || label) && !list && first) room.push(`text-indent:${num(first)}pt`);
+      if (/\t/.test(whole) && p.tabs && p.tabs.length) room.push('tab-stops:' + p.tabs.map((t) => `${{ center: 'center ', right: 'right ', decimal: 'decimal ' }[t.align] || ''}${t.leader ? ({ '-': 'dashed ', _: 'lined ' }[t.leader] || 'dotted ') : ''}${num(t.pos)}pt`).join(' '));
+      if (align) room.push(align);
+      // (an empty line is as high as it is here, and what is typed in it looks as it would here)
+      const empty = !inner && p.runs.find((r) => !r.object);
+      if (empty) room.push(fontOf(empty), `font-size:${+empty.size || 11}pt`);
+      const style = room.length ? ` style="${room.join(';')}"` : '';
+      out.push(list ? `<li${style}>${inner}</li>` : `<p${style}>${inner || '<br>'}</p>`);
     }
     close();
     return out.join('');
   }
 
-  window.OpenPubPaste = { fromHtml, tableOf, toHtml, linkOf };
+  /** A table as HTML for other programs (0.4.19): its sizes, colours, lines, merged cells and words. */
+  function tableHtml(t) {
+    const sum = (l, a, b) => l.slice(a, b + 1).reduce((x, y) => x + y, 0), px = (v) => Math.max(1, Math.round(v * 96 / 72));
+    const at = new Map(), under = new Set();
+    for (const c of t.cells) {
+      at.set(c.r0 + ',' + c.c0, c);
+      for (let r = c.r0; r <= c.r1; r++) for (let k = c.c0; k <= c.c1; k++) if (r !== c.r0 || k !== c.c0) under.add(r + ',' + k);
+    }
+    const line = (l) => (l && l.width > 0 && hex(l.color) ? `${num(l.compound ? Math.max(2.25, l.width) : l.width)}pt ${l.compound ? 'double' : l.dash === 2 || l.dash === 5 ? 'dotted' : l.dash ? 'dashed' : 'solid'} ${l.color}` : 'none');
+    const rows = [];
+    for (let r = 0; r < t.rows.length; r++) {
+      let tds = '';
+      for (let k = 0; k < t.cols.length; k++) {
+        if (under.has(r + ',' + k)) continue;
+        const c = at.get(r + ',' + k), w = sum(t.cols, k, c ? c.c1 : k);
+        if (!c) { tds += `<td width="${px(w)}"><p style="margin:0"><br></p></td>`; continue; }
+        const m = c.margins || [0, 0, 0, 0], b = c.borders || [], css = [`width:${num(w)}pt`, `padding:${[m[1], m[2], m[3], m[0]].map((v) => num(Math.max(0, v || 0)) + 'pt').join(' ')}`];
+        ['left', 'top', 'right', 'bottom'].forEach((side, i) => css.push(`border-${side}:${line(b[i])}`));
+        const back = c.fill && hex(c.fill.color) && c.fill.opacity !== 0 ? mixed(c.fill.color, c.fill.opacity) : '';
+        if (back) css.push('background:' + back);
+        const va = c.valign === 'middle' || c.valign === 'bottom' ? c.valign : 'top';
+        css.push('vertical-align:' + va);
+        tds += `<td width="${px(w)}" valign="${va}"${back ? ` bgcolor="${back}"` : ''}${c.c1 > k ? ` colspan="${c.c1 - k + 1}"` : ''}${c.r1 > r ? ` rowspan="${c.r1 - r + 1}"` : ''} style="${css.join(';')}">${toHtml(c.paras && c.paras.length ? c.paras : [{ runs: [] }], { room: true, onWhite: !back })}</td>`;
+      }
+      rows.push(`<tr height="${px(t.rows[r])}" style="height:${num(t.rows[r])}pt">${tds}</tr>`);
+    }
+    const all = sum(t.cols, 0, t.cols.length - 1);
+    return `<table border="0" cellspacing="0" cellpadding="0" width="${px(all)}" style="border-collapse:collapse;width:${num(all)}pt">${t.cols.map((w) => `<col width="${px(w)}" style="width:${num(w)}pt">`).join('')}${rows.join('')}</table>`;
+  }
+  /** A see-through colour as it looks on white paper. */
+  function mixed(c, opacity) {
+    const a = opacity == null ? 1 : Math.max(0, Math.min(1, opacity));
+    return '#' + [1, 3, 5].map((i) => Math.round(parseInt(c.slice(i, i + 2), 16) * a + 255 * (1 - a)).toString(16).padStart(2, '0')).join('');
+  }
+
+  window.OpenPubPaste = { fromHtml, tableOf, toHtml, tableHtml, linkOf };
 })();
