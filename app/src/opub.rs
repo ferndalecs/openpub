@@ -175,8 +175,20 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 24) a large first letter beside words that are centred or right-aligned
+    fn near_letter(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(near_letter),
+            serde_json::Value::Object(o) => {
+                (o.get("drop").and_then(|d| d.get("near")).and_then(|n| n.as_bool()) == Some(true) && matches!(o.get("align").and_then(|a| a.as_str()), Some("center" | "right"))) || o.values().any(near_letter)
+            }
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if turned_cells(doc, false) {
+    let needed = if near_letter(doc) {
+        24
+    } else if turned_cells(doc, false) {
         23
     } else if sized_bullet(doc) {
         22
@@ -540,6 +552,22 @@ mod tests {
         assert_eq!(format_needed(&doc), 22);
     }
 
+    /// 24 is only for a large first letter beside centred or right-aligned words: one beside
+    /// ordinary words, or at the edge of the box as in a Publisher file, looks the same in older versions.
+    #[test]
+    fn a_letter_beside_its_words_is_format_24() {
+        let doc = |align: &str, near: bool| {
+            let mut drop = serde_json::json!({ "lines": 3, "letters": 1 });
+            if near {
+                drop["near"] = true.into();
+            }
+            serde_json::json!({ "pages": [{ "shapes": [{ "kind": "text", "text": { "paras": [{ "align": align, "drop": drop, "runs": [{ "text": "Once" }] }] } }] }] })
+        };
+        assert_eq!(format_needed(&doc("center", true)), 24);
+        assert_eq!(format_needed(&doc("right", true)), 24);
+        assert_eq!(format_needed(&doc("left", true)), 10);
+        assert_eq!(format_needed(&doc("center", false)), 10);
+    }
     /// 23 is only for a table with words on their side in a cell, also inside a group.
     #[test]
     fn turned_words_in_a_cell_are_format_23() {

@@ -24,6 +24,7 @@
 .op-text.op-swash.op-whole { clip-path: none; }
 .op-turn { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .op-flow.op-cut { height: var(--op-cut); overflow: visible; overflow-y: clip; }
+.op-flow.op-cut.op-close { overflow: visible; clip-path: inset(-200pt -200pt 0 -200pt); }
 .op-para { margin: 0; font-size: 0; line-height: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .op-split::after { content: '-'; }
 .op-tab { display: inline-block; text-indent: 0; white-space: pre; }
@@ -563,6 +564,7 @@
     return {
       runs: looks, text: runs, rest, size, base: base - down * size, lines: dc.lines, up: Math.min(dc.up || 0, dc.lines - 1), lh, single,
       width: looks.reduce((w, r) => w + textWidth(r, r.text), 0) + 1,
+      near: !!dc.near && (p.align === 'center' || p.align === 'right'),
     };
   }
 
@@ -642,6 +644,10 @@
       s.textIndent = '';
       if (cap.up) s.paddingTop = pt(cap.up * cap.lh);
       w.style.cssText = `float:left;position:relative;width:${pt(cap.width)};height:${pt((cap.lines - 0.3) * cap.lh)};margin-top:${pt(-cap.up * cap.lh)};margin-left:${pt(indent1)}`;
+      // (for what is worked out once the text is laid out: `standBeside`, `capRoom`, app.js textBottom)
+      w.opCapBox = { near: cap.near, align: p.align, high: cap.lines * cap.lh, after: p.after || 0, wide: cap.width, tall: (cap.lines - 0.3) * cap.lh, up: cap.up * cap.lh, indent: indent1 };
+      w.style.setProperty('--op-under', pt(-0.3 * cap.lh));
+      w.style.setProperty('--op-beside', cap.runs.some((q) => q.italic) ? pt(-0.2 * cap.size) : '0pt'); // (.editing .op-drop: what the highlight covers)
       const box = el('span', 'op-dropin');
       const cm = cssMetrics(cap.runs[0].font, cap.runs[0].bold, cap.runs[0].italic, cap.size);
       box.style.cssText = `position:absolute;left:0;top:${pt(cap.base - (cm.asc - cm.desc) / 2 * cap.size)};white-space:pre;line-height:0`;
@@ -1316,7 +1322,7 @@
           if (!crossing) continue;
           if (n >= 2) continue;
           tried.set(key, n + 1);
-          if (placeGap(crossing, x0, x1, { left: line.left }, k, h.leftW, h.rightW)) { fixed = true; did = true; cursor = top; }
+          if (placeGap(crossing, x0, x1, { left: line.left, start: Math.min(...line.parts.map((q) => q.x0)) }, k, h.leftW, h.rightW)) { fixed = true; did = true; cursor = top; }
           break;
         }
         if (fixed) break;
@@ -1454,6 +1460,9 @@
     return true;
   }
 
+  // What a spacer at the start of a line holds: a line can end before it (also after a hyphen, as it
+  // couldn't before a word joiner) and after it. GAPHELD keeps the spacer and its word together.
+  const GAPTEXT = '\u2063\u200B', GAPHELD = '\u2063\u2060';
   function placeGap(part, x0, x1, fr, k, leftW, rightW) {
     const span = part.span;
     const tn = span.firstChild && span.firstChild.nodeType === 3 ? span.firstChild : null;
@@ -1537,6 +1546,9 @@
     }
     const gap = mkGap(x1 - startX);
     gap.opSeg = { x0, x1, R: x1 + rightW, left: fr.left };
+    // (a word that starts its line: an empty box would be left at the end of the line above, and
+    // the word behind the shape - 0.4.21, tools/makeprobe44.vbs. The word can still go on a line)
+    if (startX <= fr.start + 0.5 && (at > 0 || span.previousSibling)) gap.textContent = GAPTEXT;
     let moved = span;
     if (at > 0) {
       // split the piece of text in two: the same formatting, the spacer between them
@@ -1557,6 +1569,16 @@
     // A word that doesn't fit after the shape goes to the next line whole (Publisher only breaks
     // a word that is wider than the frame); browsers would break it to fill the space.
     if (!longWord) moved.style.overflowWrap = 'normal';
+    // (a narrow spacer can find room at the end of the line above, without its word: together then,
+    // unless the word doesn't fit after the shape)
+    if (gap.textContent) {
+      const g = gap.getClientRects()[0], m = moved.getClientRects()[0];
+      if (g && m && g.bottom <= m.top + 1) {
+        gap.textContent = GAPHELD;
+        const m2 = moved.getClientRects()[0];
+        if (!m2 || (m2.right - fr.left) / k > x1 + rightW + 0.5) gap.textContent = GAPTEXT;
+      }
+    }
     // where justified text moved the word a little, correct the spacer
     for (let n = 0; n < 2; n++) {
       const r = moved.getClientRects()[0];
@@ -1671,6 +1693,7 @@
     const sameSpot = cut && cut.span === head.span && cut.at === head.at;
     // the spacer over the shape: first as wide as keeps the right-hand part to its gap
     const mid = mk(head.span, hole + ls);
+    if (sameSpot) mid.textContent = GAPHELD; // (it starts the line, which may be after a hyphen)
     let moved = null;
     if (cut) {
       moved = splitSpan(cut.span, cut.at);
@@ -1694,7 +1717,9 @@
     const lead = a * (ls - rs + sw);
     if (Math.abs(lead) > 0.1) {
       const at = sameSpot ? mid : splitSpan(head.span, head.at);
-      at.before(mk(head.span, lead));
+      const g0 = mk(head.span, lead);
+      g0.textContent = GAPHELD;
+      at.before(g0);
     }
     return true;
   }
@@ -1703,7 +1728,8 @@
     const { cw } = flow.opWrap;
     // (shapes stay where they are when centred or bottom-aligned text starts lower: alignWrapped)
     const sh = flow.opWrap.shift || 0;
-    const rects = flow.opWrap.rects.map((r) => ({ x0: r.x0, x1: r.x1, y0: Math.max(0, r.y0 - sh), y1: r.y1 - sh })).filter((r) => r.y1 > r.y0);
+    // (a large first letter moves with its words)
+    const rects = flow.opWrap.rects.map((r) => ({ x0: r.x0, x1: r.x1, y0: Math.max(0, r.y0 - (r.cap ? 0 : sh)), y1: r.y1 - (r.cap ? 0 : sh), cap: r.cap })).filter((r) => r.y1 > r.y0);
     for (const f of [...flow.querySelectorAll(':scope > .op-wrap')]) f.remove();
     // Cut the frame into horizontal slabs where the set of shapes doesn't change. In each, the
     // text keeps to one of the gaps the shapes leave (Publisher fills every gap wide enough; one
@@ -1767,7 +1793,9 @@
         for (const g of xs) {
           if (g[1] - g[0] < minGap) continue; // (too narrow for this text)
           const keep = prev ? Math.max(0, Math.min(g[1], prev[1]) - Math.max(g[0], prev[0])) : 0;
-          const s = g[1] - g[0] + 0.25 * keep;
+          let s = g[1] - g[0] + 0.25 * keep;
+          // (beside a large first letter: the words stay on its side of the shape)
+          if (g[1] - g[0] >= MIN_GAP - 0.01 && rects.some((r) => r.cap && r.y0 < b && r.y1 > a && Math.abs(r.x1 - g[0]) < 0.01)) s += cw;
           if (s > score) { score = s; gap = g; }
         }
       }
@@ -2037,6 +2065,86 @@
       }
     }
   }
+  /** Takes the turns and flips off an element and what it is in, to measure it upright; returns
+   * what puts them back. */
+  function upright(node) {
+    const was = [];
+    for (let n = node; n && !n.classList.contains('op-page'); n = n.parentElement) if (n.style.transform) { was.push([n, n.style.transform]); n.style.transform = 'none'; }
+    return () => { for (const [n, t] of was) n.style.transform = t; };
+  }
+  /** The large first letters among a flow's own paragraphs, with what `renderPara` noted of them. */
+  const capsOf = (flow) => [...flow.children].filter((p) => p.classList.contains('op-para')).map((p) => [p, p.querySelector(':scope > .op-drop')]).filter(([, w]) => w && w.opCapBox);
+  /**
+   * Large first letters in words that flow round shapes (0.4.21; tools/makeprobe43.vbs). As a
+   * float of its own such a letter would come no higher than the lowest shape: it stood beside
+   * other lines than its paragraph's. Here it is one more thing the words flow round, at the start
+   * of its paragraph, to the right of a shape that is there. Returns whether any has moved.
+   */
+  function placeCaps(flow, k) {
+    const W = flow.opWrap, caps = capsOf(flow);
+    if (!caps.length) return false;
+    const before = W.rects;
+    if (before.some((r) => r.cap)) { W.rects = before.filter((r) => !r.cap); buildFloats(flow); }
+    let moved = false;
+    caps.forEach(([para, w], n) => {
+      const c = w.opCapBox, s = w.style;
+      // (from the paragraph's own corner: where its first line is moves with the shapes)
+      para.style.position = 'relative';
+      Object.assign(s, { float: 'none', display: 'block', position: 'absolute', margin: '0', top: '0', left: pt(c.indent) });
+      const fr = flow.getBoundingClientRect(), pr = para.getClientRects()[0];
+      if (!pr) return;
+      const col = flow.opCols ? Math.max(0, Math.floor(((pr.left - fr.left) / k + 0.5) / (flow.opCols.w + flow.opCols.gap))) : 0;
+      const top = (pr.top - fr.top) / k - (W.shift || 0) + (flow.opCols ? col * flow.opCols.h : 0);
+      // (by the shapes alone: a stretch closed for a word that is too long for the room beside the
+      // letter moves that word down, not the letter - tools/makeprobe44.vbs)
+      const shut = W.closed;
+      if (shut) { W.closed = null; buildFloats(flow); W.closed = shut; }
+      const slabs = W.slabs || [], holes = W.holes || [], cw = W.cw, left = para.opLeft || 0;
+      // (where a shape leaves no room for the letter, it and its words start below that)
+      let y = top, x = left, found = false;
+      for (let i = 0; i <= slabs.length + holes.length && !found; i++) {
+        const here = slabs.filter((q) => q.a < y + c.tall - 0.1 && q.b > y + 0.1);
+        // (a shape with words on both sides: to its right, where there is too little room before it)
+        const inWay = holes.filter((h) => h.y0 < y + c.tall - 0.1 && h.y1 > y + 0.1).sort((p, q) => p.x0 - q.x0);
+        x = Math.max(left, ...here.map((q) => q.L - Math.min(0, c.indent)));
+        for (const h of inWay) if (h.x0 < x + c.indent + c.wide + MIN_GAP && h.x1 > x + c.indent) x = h.x1 - Math.min(0, c.indent);
+        found = x + c.indent + c.wide + MIN_GAP <= Math.min(cw, ...here.map((q) => q.R));
+        if (found) break;
+        const next = Math.min(...here.map((q) => q.b), ...inWay.map((h) => h.y1));
+        if (!(next > y) || next === Infinity) break;
+        y = next;
+      }
+      if (!found) { y = top; x = left; }
+      s.left = pt(x - left + c.indent);
+      s.top = pt(y - top);
+      const rect = { cap: true, n, x0: 0, x1: Math.min(cw, x + c.indent + c.wide), y0: y + (y > 0.05 ? 0.1 : 0), y1: y + c.tall };
+      // (the words of a letter that stands up start at its foot there too)
+      if (y > top + 0.1) W.rects.push({ cap: true, x0: 0, x1: cw, y0: top + (top > 0.05 ? 0.1 : 0), y1: y + c.up });
+      W.rects.push(rect);
+      buildFloats(flow);
+      w.opCapAt = y;
+      const old = before.find((q) => q.n === n);
+      if (!old || Math.abs(old.y0 - rect.y0) > 0.3 || Math.abs(old.x1 - rect.x1) > 0.3 || w.opCapTop == null || Math.abs(w.opCapTop - top) > 0.3) moved = true;
+      w.opCapTop = top; // (the paragraph above can take more lines each time: its words jump the shapes too)
+    });
+    // (all as they were: with the heights snapWrap gave them)
+    if (!moved && before.some((r) => r.cap)) { W.rects = before; buildFloats(flow); }
+    return moved;
+  }
+  /** While typing: the letters again, when words before them have pushed their paragraphs along. */
+  function capsAgain(flow) {
+    const W = flow.opWrap;
+    if (!W) return;
+    const now = capsOf(flow).length, other = W.rects.filter((r) => r.n != null).length !== now;
+    // (a letter that is gone leaves no room behind)
+    if (other) { W.rects = W.rects.filter((r) => !r.cap); buildFloats(flow); }
+    if (!now || (flow.opCols && !other)) return;
+    const back = upright(flow);
+    const fr = flow.getBoundingClientRect(), k = flow.offsetWidth ? fr.width / flow.offsetWidth * 96 / 72 : 0;
+    if (k > 0 && (other || capsOf(flow).some(([, w]) => Math.abs((w.getBoundingClientRect().top - fr.top) / k - (flow.opWrap.shift || 0) - (w.opCapAt || 0)) > 0.5))) placeCaps(flow, k);
+    back();
+  }
+
   /** Where the line a piece of text (its rectangle) is on ends: the paragraph's edge, or the shape
    * the text makes way for. */
   function lineEnd(para, r, k) {
@@ -2054,49 +2162,54 @@
   function snapWraps(flows, k) {
     for (const flow of flows) {
       if (!flow.isConnected || !flow.opWrap) continue;
-      settleGaps(flow, k);
-      wholeWords(flow, k);
-      alignWrapped(flow, k);
-      fillHoles(flow, k);
-      keepEmptyLines(flow, k);
-      let snapped = false;
-      const done = new Set();
-      for (let pass = 0; pass < 8; pass++) {
-        const lines = flowLines(flow, k);
-        let changed = false;
-        for (let i = 0; i < lines.length; i++) {
-          const L = lines[i];
-          const expect = L.paraTop != null ? L.paraTop : i > 0 ? lines[i - 1].top + lines[i - 1].h : null;
-          if (expect == null || !(L.top - expect >= 0.5) || L.h < 1) continue;
-          // (at least one: a line pushed down a fraction of a point still moves a whole line)
-          const steps = Math.max(1, Math.ceil((L.top - expect) / L.advance - 0.02));
-          const extra = expect + steps * L.advance - L.top;
-          if (extra < 0.3) continue;
-          // The frame's first line, pushed down from the very top by a shape, with no room in
-          // the frame for a line at the next whole step: Publisher puts it straight under the
-          // shape (Cymru p27: a box whose top 133pt lie under a rectangle; one line of 10pt at
-          // 134.3pt, where whole lines would put it at 139.4pt and outside the 145.8pt of the box)
-          if (i === 0 && L.paraTop != null && L.paraTop < 0.5 && flow.opWrap.room != null && L.top + extra + L.h > flow.opWrap.room + 0.375 && !flow.opValign) continue;
-          // the shape it was pushed under
-          const r = flow.opWrap.rects.find((q) => !done.has(q) && Math.abs(q.y1 - L.top) < 1.2);
-          if (!r) continue;
-          done.add(r);
-          r.y1 += extra;
-          changed = true;
-          break;
-        }
-        if (!changed) break;
-        snapped = true;
-        buildFloats(flow);
-      }
-      if (snapped) {
-        // (a shape made longer to put a line on the grid narrows that stretch again: a word
-        // moved below the shape must stay whole there too - Cymru p52)
-        wholeWords(flow, k);
-        fillHoles(flow, k); // the floats changed: place the spacers again
-      }
-      alignWrapped(flow, k);
+      const back = capsOf(flow).length ? upright(flow) : null; // (a turned box: measured upright)
+      for (let go = 0; go < 8; go++) if (!(placeCaps(flow, k) || !go)) break; else snapWrap(flow, k);
+      if (back) back();
     }
+  }
+  function snapWrap(flow, k) {
+    settleGaps(flow, k);
+    wholeWords(flow, k);
+    alignWrapped(flow, k);
+    fillHoles(flow, k);
+    keepEmptyLines(flow, k);
+    let snapped = false;
+    const done = new Set();
+    for (let pass = 0; pass < 8; pass++) {
+      const lines = flowLines(flow, k);
+      let changed = false;
+      for (let i = 0; i < lines.length; i++) {
+        const L = lines[i];
+        const expect = L.paraTop != null ? L.paraTop : i > 0 ? lines[i - 1].top + lines[i - 1].h : null;
+        if (expect == null || !(L.top - expect >= 0.5) || L.h < 1) continue;
+        // (at least one: a line pushed down a fraction of a point still moves a whole line)
+        const steps = Math.max(1, Math.ceil((L.top - expect) / L.advance - 0.02));
+        const extra = expect + steps * L.advance - L.top;
+        if (extra < 0.3) continue;
+        // The frame's first line, pushed down from the very top by a shape, with no room in
+        // the frame for a line at the next whole step: Publisher puts it straight under the
+        // shape (Cymru p27: a box whose top 133pt lie under a rectangle; one line of 10pt at
+        // 134.3pt, where whole lines would put it at 139.4pt and outside the 145.8pt of the box)
+        if (i === 0 && L.paraTop != null && L.paraTop < 0.5 && flow.opWrap.room != null && L.top + extra + L.h > flow.opWrap.room + 0.375 && !flow.opValign) continue;
+        // the shape it was pushed under
+        const r = flow.opWrap.rects.find((q) => !done.has(q) && Math.abs(q.y1 - L.top) < 1.2);
+        if (!r) continue;
+        done.add(r);
+        r.y1 += extra;
+        changed = true;
+        break;
+      }
+      if (!changed) break;
+      snapped = true;
+      buildFloats(flow);
+    }
+    if (snapped) {
+      // (a shape made longer to put a line on the grid narrows that stretch again: a word
+      // moved below the shape must stay whole there too - Cymru p52)
+      wholeWords(flow, k);
+      fillHoles(flow, k); // the floats changed: place the spacers again
+    }
+    alignWrapped(flow, k);
   }
 
   /**
@@ -2114,7 +2227,8 @@
       if (!lines.length) return;
       const cur = flow.opWrap.shift || 0;
       const last = lines[lines.length - 1];
-      const height = last.top + last.h - cur - (flow.opExtra || 0);
+      let height = last.top + last.h - cur - (flow.opExtra || 0);
+      for (const [, w] of capsOf(flow)) height = Math.max(height, (w.getBoundingClientRect().top - flow.getBoundingClientRect().top) / k - cur + w.opCapBox.high + w.opCapBox.after);
       const off = Math.max(0, (avail - height) / (flow.opValign === 'middle' ? 2 : 1));
       if (Math.abs(off - cur) < 0.2) return;
       flow.opWrap.shift = off;
@@ -4553,6 +4667,68 @@
     for (const [n, was] of turned) n.style.transform = was;
   }
 
+  /**
+   * The large first letter of centred or right-aligned words next to them (0.4.21, DropCap::near).
+   * Publisher leaves it at the edge of the box, a long way from its words, and so do files that come
+   * from it. The words keep their places: only the letter moves, by the room left before the
+   * longest of the lines beside it - so a centred line and its letter are centred together.
+   */
+  function standBeside(root) {
+    for (const w of root.querySelectorAll('.op-drop')) {
+      if (!w.opCapBox || !w.opCapBox.near) continue;
+      const back = upright(w.parentElement);
+      w.style.transform = '';
+      // (by the width it was given: offsetWidth is a whole number)
+      const own = w.closest('.op-para'), me = w.getBoundingClientRect(), k = me.width ? me.width / (w.opCapBox.wide * 96 / 72) : 1;
+      let least = Infinity;
+      for (let para = own; para; para = para.nextElementSibling) {
+        if (!para.classList.contains('op-para')) continue;
+        if (para !== own && para.getBoundingClientRect().top >= me.bottom) break;
+        for (const s of para.querySelectorAll('span')) {
+          if (w.contains(s) || s.classList.contains('op-wrap') || (s.closest('.op-obj') && s.closest('.op-obj') !== s)) continue;
+          if (!s.classList.contains('op-obj') && !/[^\s\u00ad\u200b\u2060\u2063]/.test(s.textContent)) continue;
+          for (const r of s.getClientRects()) if (r.width > 0.5 && (r.top + r.bottom) / 2 < me.bottom && r.bottom > me.top) least = Math.min(least, r.left);
+        }
+      }
+      let gap = least - me.right;
+      if (least === Infinity) { // (nothing beside it: placed as a word would be)
+        const box = own.getBoundingClientRect();
+        gap = (box.right - me.right) / (w.opCapBox.align === 'center' ? 2 : 1);
+      }
+      // (not on to a shape: words that went past it leave the letter where it is)
+      const flow = own.parentElement, W = flow.opWrap;
+      if (W && W.rects) {
+        const u = k * 96 / 72, at = w.opCapAt || 0, sh = W.shift || 0, cols = flow.opCols;
+        const fl = flow.getBoundingClientRect().left + (cols ? Math.floor(at / cols.h + 0.001) * (cols.w + cols.gap) * u : 0);
+        let free = Infinity;
+        for (const r of W.rects) if (!r.cap && r.y0 - sh < at + w.opCapBox.tall && r.y1 - sh > at && fl + r.x0 * u >= me.right - 0.5) free = Math.min(free, fl + r.x0 * u - me.right);
+        if (gap > free) gap = least === Infinity ? free : 0;
+      }
+      if (gap > 0.5 * k) w.style.transform = `translateX(${(gap / k).toFixed(2)}px)`; // (it may be placed by either of two ways: placeCaps)
+      back();
+    }
+  }
+
+  /**
+   * Words that stand in the middle or at the bottom of their box: a large first letter that goes
+   * down further than the words takes all of its lines, and the paragraph's space after it
+   * (measured: tools/makeprobe42.vbs; 0.4.21).
+   */
+  function capRoom(box, flow) {
+    if (flow.opCols || flow.opValign || !/center|flex-end/.test(box.style.justifyContent)) return;
+    const own = capsOf(flow);
+    if (!own.length) return;
+    const extra = flow.opExtra || 0;
+    flow.style.marginBottom = extra ? pt(-extra) : '';
+    const fr = flow.getBoundingClientRect(), k = flow.offsetWidth ? fr.width / flow.offsetWidth * 96 / 72 : 0;
+    if (!(k > 0)) return;
+    const cs = getComputedStyle(box), room = box.offsetHeight * 0.75 - (parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)) * 0.75;
+    let need = 0;
+    for (const [, w] of own) need = Math.max(need, (w.getBoundingClientRect().top - fr.top) / k + w.opCapBox.high + w.opCapBox.after);
+    const high = fr.height / k, more = Math.min(need, room) - (high - extra);
+    if (more > 0.05) flow.style.marginBottom = pt(more - extra);
+  }
+
   // Publisher doesn't show text that doesn't fit its frame: hide paragraphs that start below
   // the bottom of their frame (the frame itself clips the rest).
   function hideOverflow(pg) {
@@ -4569,6 +4745,7 @@
       if (holder) holder.style.transform = 'none';
       // the first line always shows; later ones must fit (lineFits)
       flow.classList.remove('op-cut');
+      capRoom(box, flow);
       const fc = fitContext(box, flow);
       // (a turned shape keeps the rule before: lineFits was measured on boxes that aren't turned,
       // and a turned star's text area comes out narrower than Publisher's - Cymru p7 "Soft
@@ -4659,7 +4836,7 @@
    * frame's edge as before. Returns whether words were cut off.
    */
   function cutLines(box, flow, fc) {
-    flow.classList.remove('op-cut');
+    flow.classList.remove('op-cut', 'op-close');
     flow.style.removeProperty('--op-cut');
     box.classList.remove('op-whole');
     // (an empty box's "Double-click to type" stays inside it; centred text flowing round shapes
@@ -4667,24 +4844,32 @@
     if (flow.opValign || flow.opCols || flow.classList.contains('op-blank') || flow.querySelector('.op-obj') || (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1])) return false;
     const { br, fr, kk, offset } = fc;
     if (!br.height || !box.offsetHeight) return false;
-    const words = (n) => /\S/.test(n.data.replace(/[­⁠\u200B ]/g, ''));
+    const words = (n) => /\S/.test(n.data.replace(/[­⁠\u2063\u200B ]/g, ''));
     const lines = [];
+    let tight = false; // (letters that reach above the box, as Publisher shows them)
     for (const span of flow.querySelectorAll('span')) {
       if (span.classList.contains('op-wrap') || span.classList.contains('op-cap') || span.closest('.op-obj')) continue;
       const tn = span.firstChild;
       if (!tn || tn.nodeType !== 3) continue;
       const para = span.closest('.op-para');
+      // (a paragraph that isn't shown takes no room either, even when this line of it would fit:
+      // its large first letter doesn't; 0.4.21)
+      const out = !!para && para.style.visibility === 'hidden';
       const w = words(tn) && !(para && para.style.visibility === 'hidden');
+      // (lines set much closer than their letters are tall lie over each other: told apart by where they start)
+      const close = span.opLine && span.opLine.lh > 0 ? span.opLine.lh * fc.k : 0;
       for (const r of span.getClientRects()) {
         if (!r.height || !r.width) continue;
-        const line = lines.find((l) => Math.min(l.b, r.bottom) - Math.max(l.t, r.top) > Math.min(l.b - l.t, r.height) * 0.5);
-        if (line) { line.t = Math.min(line.t, r.top); line.b = Math.max(line.b, r.bottom); line.h = Math.max(line.h, r.height); line.w = line.w || w; line.items.push([span, r]); } else lines.push({ t: r.top, b: r.bottom, h: r.height, w, items: [[span, r]] });
+        const line = lines.find((l) => (close && close < r.height * 0.55 ? Math.abs(l.t - r.top) < close * 0.5 : Math.min(l.b, r.bottom) - Math.max(l.t, r.top) > Math.min(l.b - l.t, r.height) * 0.5));
+        if (line && out) line.out = true;
+        if (close && close < r.height * 0.55) tight = true;
+        if (line) { line.t = Math.min(line.t, r.top); line.b = Math.max(line.b, r.bottom); line.h = Math.max(line.h, r.height); line.w = line.w || w; line.items.push([span, r]); } else lines.push({ out, t: r.top, b: r.bottom, h: r.height, w, items: [[span, r]] });
       }
     }
     lines.sort((a, b) => a.t - b.t);
     box.classList.add('op-whole');
     // (the first line always shows - unless a shape has pushed it out of the frame altogether)
-    const i = lines.findIndex((l, j) => (j > 0 ? !l.items.every(([s, r]) => lineFits(s, r, fc)) : (l.t + l.b) / 2 - offset > br.bottom));
+    const i = lines.findIndex((l, j) => (j > 0 ? l.out || !l.items.every(([s, r]) => lineFits(s, r, fc)) : (l.t + l.b) / 2 - offset > br.bottom));
     if (i < 0) return false;
     // between the two lines' letters: the boxes the lines are laid out in overlap (Cymru p27:
     // cut at the bottom of the one above, the tops of the next line's tall letters showed)
@@ -4698,6 +4883,7 @@
     }
     flow.style.setProperty('--op-cut', ((y - fr.top) / kk).toFixed(2) + 'px');
     flow.classList.add('op-cut');
+    flow.classList.toggle('op-close', tight);
     return lines.slice(i).some((l) => l.w);
   }
 
@@ -4709,7 +4895,9 @@
     const sh = el && el.opShape;
     if (!sh || box.closest('td')) return false;
     if (flow.opOwner && flow.opOwner._range && flow.opOwner._range[1]) return false;
-    const words = (n) => /\S/.test(n.textContent.replace(/[\u00AD\u2060\u200B]/g, ''));
+    const words = (n) => /\S/.test(n.textContent.replace(/[\u00AD\u2060\u2063\u200B]/g, ''));
+    // (in columns, what doesn't fit goes on in further columns, off to the right; 0.4.21)
+    const wide = flow.style.columnCount ? flow.getBoundingClientRect().right + 1 : Infinity;
     // the box's first line always shows, however tall (a heading in a box cut close round it:
     // Publisher shows it whole - Year 7 p14 "Healthy Eating", Cymru p43's big digits)
     let firstTop = null;
@@ -4720,6 +4908,7 @@
       const last = spans[spans.length - 1];
       const rs = last ? last.getClientRects() : [];
       const r = rs[rs.length - 1];
+      if (r && r.left >= wide) return true;
       if (firstTop === null) {
         const f = spans[0] && spans[0].getClientRects()[0];
         firstTop = f ? f.top : null;
@@ -4866,6 +5055,10 @@
     const paras = [...flow.children].filter((c) => c.classList.contains('op-para'));
     for (let pi = 0; pi < paras.length; pi++) {
       const para = paras[pi], all = para.getBoundingClientRect();
+      // (a large first letter that doesn't fit takes its words along to the next box, as
+      // hideOverflow doesn't show them here; 0.4.21)
+      const cap = pi > 0 && para.querySelector(':scope > .op-drop');
+      if (cap) { const q = cap.getBoundingClientRect(); if (q.top + q.height * 0.95 > br.bottom) return { p: pi, o: 0 }; }
       if (all.bottom <= limit && all.right <= wide) continue;
       // the first piece of this paragraph whose line runs past the bottom
       const items = [];
@@ -5264,6 +5457,7 @@
       layTurned(pg); // (tabs have their widths now, and other cells their last lines)
       snapWraps(ctx.wrapFlows, ctx.pxPerPt());
       ctx.wrapFlows.length = 0;
+      standBeside(pg);
       hideOverflow(pg);
       turnText(pg);
       for (const f of ctx.after) f();
@@ -5284,5 +5478,5 @@
     return span;
   }
 
-  window.OpenPub = { layTurned, keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { standBeside, capsAgain, layTurned, keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

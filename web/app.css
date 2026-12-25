@@ -540,6 +540,8 @@ body.master-mode .sheet.park { display: none; }
 .sheet .op-text.editing .op-para { visibility: visible !important; }
 /* (while typing, the lines a box can't show aren't cut off: render.js cutLines) */
 .sheet .op-text.editing > .op-flow.op-cut { height: auto; overflow: visible; }
+/* (the highlight and the cursor in a large first letter: as tall as the letter, not as its whole font) */
+.op-flow[contenteditable] .op-drop { clip-path: inset(0 var(--op-beside, 0) var(--op-under, 0) -100vw); }
 
 /* an outline with nothing in it lets clicks through, but for a strip along its line (app.js openHollow) */
 /* an empty picture frame's offer to take a picture (app.js drawFrames): never printed */

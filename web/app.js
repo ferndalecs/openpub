@@ -735,7 +735,7 @@
             if ((side ? q.height : q.width) > 0.5 && inside(x, y)) dots += `M${n1(x - base.left)} ${n1(y - base.top)}h.01`;
           }
           let e = text.length;
-          while (e > 0 && /[\u200b\u2060\u00ad]/.test(text[e - 1])) e--;
+          while (e > 0 && /[\u200b\u2060\u2063\u00ad]/.test(text[e - 1])) e--;
           if (e) { r.setStart(t, e - 1); r.setEnd(t, e); const l = r.getClientRects(); if (l.length) last = l[l.length - 1]; }
         }
         if (!last) { const e = para.querySelector('.op-empty, br') || para, q = e.getBoundingClientRect(); last = { right: q.left, top: q.top, height: q.height || 14 * scale }; }
@@ -3420,7 +3420,7 @@
   }
   /** Text with the characters OpenPub adds for laying it out (hyphenation points, the joiners in
    * the spacers beside shapes) taken out. */
-  const plainOf = (t) => t.replace(/[\u00AD\u2060\u200B]/g, '');
+  const plainOf = (t) => t.replace(/[\u00AD\u2060\u2063\u200B]/g, '');
 
   function paraDivs(flow) {
     return [...flow.children].filter((c) => !c.classList.contains('op-wrap'));
@@ -3725,6 +3725,7 @@
     if (editing) for (const p of editing.flow.querySelectorAll('.op-kept')) if (p.textContent.trim()) OpenPub.releaseEmpty(p);
     // (typed in or beside a drop cap: the letters that are large may be others now)
     if (editing && !editing.piece && !(e && e.isComposing) && staleDrop()) refreshEdit();
+    if (editing && (editing.flow.querySelector('.op-drop') || (editing.flow.opWrap && editing.flow.opWrap.rects && editing.flow.opWrap.rects.some((r) => r.cap)))) { OpenPub.capsAgain(editing.flow); OpenPub.standBeside(editing.flow); }
   }
   const hasDrop = (d) => !!(d.dataset && d.dataset.p && d.dataset.p.includes('"drop"') && JSON.parse(d.dataset.p).drop);
   /** Enter in a paragraph with a drop cap: only the part with the words' start keeps it. */
@@ -4697,7 +4698,22 @@
       const s = window.getSelection();
       s.setBaseAndExtent(held.parentNode, [...held.parentNode.childNodes].indexOf(held), s.anchorNode, s.anchorOffset);
       document.execCommand('delete');
+    } else if (t === 'deleteContentBackward' || t === 'deleteContentForward') {
+      const at = pastGap(t === 'deleteContentBackward');
+      if (at) { e.preventDefault(); window.getSelection().collapse(at[0], at[1]); document.execCommand(t === 'deleteContentBackward' ? 'delete' : 'forwardDelete'); }
     }
+  }
+  /** The cursor is beside the spacer by which a word jumps a picture: the place on its other side,
+   * [text, offset], so that Backspace and Delete take a letter and not the spacer (0.4.21). */
+  function pastGap(back) {
+    const s = window.getSelection(), n = s.anchorNode;
+    if (!s.isCollapsed || !n || n.nodeType !== 3 || plainOf(back ? n.nodeValue.slice(0, s.anchorOffset) : n.nodeValue.slice(s.anchorOffset))) return null;
+    const next = (e) => (back ? e.previousSibling : e.nextSibling), gap = (e) => e && e.nodeType === 1 && e.classList.contains('op-gap');
+    let g = next(n.parentElement);
+    if (!gap(g)) return null;
+    while (gap(g)) g = next(g);
+    const tn = g && g.nodeType === 1 && g.tagName === 'SPAN' && !g.classList.contains('op-tab') && !(g.dataset && g.dataset.field) ? (back ? g.lastChild : g.firstChild) : null;
+    return tn && tn.nodeType === 3 && plainOf(tn.data) ? [tn, back ? tn.data.length : 0] : null;
   }
   /** Whether the cursor is at the very end of words with small text above them. */
   function pastGuide() {
@@ -5030,13 +5046,14 @@
       resume = { page: editing.page, shape: editing.shape, owner: editing.owner, sel: textSel && { a: textSel.a, b: textSel.b } };
       commitEdit();
     }
+    if (change.first) change.first();
     if (textSel) textSel.owner = liveOwner(textSel.page, textSel.shape, textSel.owner);
     if (word && textSel) textSel = Object.assign({}, textSel, { a: { p: textSel.a.p, o: word[0] }, b: { p: textSel.a.p, o: word[1] } });
     const target = textSel || (sel && { page: sel.page });
     if (!target) return;
     const paraFn = change.para || ('align' in change ? (p) => { p.align = change.align; } : null);
     const whole = !!change.wholeParas;
-    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas' && key !== 'recase');
+    const runKeys = Object.keys(change).filter((key) => key !== 'para' && key !== 'align' && key !== 'wholeParas' && key !== 'recase' && key !== 'first' && key !== 'then');
     const art = lettering().filter(() => change.recase || ['font', 'bold', 'italic'].some((key) => key in change));
     if (!textSel && !art.length && !targetOwners().length) { syncToolbar(); return; } // (no words: nothing to change)
     const many = storyPagesOf(textSel ? [textSel.shape] : sel.shapes);
@@ -5096,6 +5113,7 @@
     }
     commitViews(touched);
     if (many) many.forEach(rerender); else rerender(target.page);
+    if (change.then) change.then();
     if (resume) {
       const flow = findFlow(resume.page, resume.shape, resume.owner) || (resume.owner._commit && chainFlow(resume.page, resume.shape));
       if (flow) startEdit(resume.page, resume.shape, flow, null, resume.sel);
@@ -9325,7 +9343,10 @@
     const top = el.getBoundingClientRect().top;
     let bottom = null;
     for (const span of flow.querySelectorAll('span')) {
-      if (span.classList.contains('op-wrap') || !/\S/.test(span.textContent.replace(/[\u00AD\u2060\u200B]/g, ''))) continue;
+      if (span.classList.contains('op-wrap') || !/\S/.test(span.textContent.replace(/[\u00AD\u2060\u2063\u200B]/g, ''))) continue;
+      // (a large first letter: its lines, not the room its font would take; 0.4.21)
+      const cap = span.closest('.op-drop');
+      if (cap && cap.opCapBox) { if (span === cap) bottom = Math.max(bottom == null ? -Infinity : bottom, cap.getBoundingClientRect().top + cap.opCapBox.high * k()); continue; }
       for (const r of span.getClientRects()) if (r.height) bottom = Math.max(bottom == null ? -Infinity : bottom, r.bottom);
     }
     for (const [n, was] of turned) n.style.transform = was;
@@ -9498,7 +9519,8 @@
     const keep = { h: sh.h, valign: sh.text.valign };
     // (in a triangle or an oval the room for the words grows with the height: the least height at
     // which they all show, 0.4.13)
-    if (!plainBox(sh)) {
+    // (and so it does in columns: 0.4.21)
+    if (!plainBox(sh) || sh.text.columns > 1) {
       if (textBottom(page, sh) == null) return; // (no words, or turned on their side)
       // (the last words have to end inside the shape's own room: one line counts as showing as
       // long as half of it does)
@@ -9606,7 +9628,7 @@
   /** A text box that can take part in linking (not a table, WordArt, or a shape's own text). */
   const linkable = (sh) => !!sh && !!sh.text && sh.kind === 'text' && !sh.wordart;
   /** Whether a box's text body has no text in it. */
-  const emptyText = (t) => !t || !t.paras || t.paras.every((p) => p.runs.every((r) => !r.object && !/\S/.test(String(r.text || '').replace(/[­⁠\u200B]/g, ''))));
+  const emptyText = (t) => !t || !t.paras || t.paras.every((p) => p.runs.every((r) => !r.object && !/\S/.test(String(r.text || '').replace(/[­⁠\u2063\u200B]/g, ''))));
   /** The selected box, if text can be linked on from it (it isn't followed by another already). */
   function linkSource() {
     if (!sel || sel.shapes.length !== 1 || !linkable(sel.shape)) return null;
@@ -11231,20 +11253,114 @@
     const p = wholePara(owner && owner.paras[!editing && !textSel ? 0 : Math.min((editing ? (caretNow() || { a: { p: 0 } }).a.p : textSel.a.p), owner.paras.length - 1)]);
     return (p && p.drop) || null;
   }
+  /** The boxes made taller for a large first letter: seq -> { from, to } (their heights). */
+  const dropGrew = new Map();
   /** Makes the first letters of the paragraph large, `lines` lines tall (0 takes it off). A whole
-   * text box: its first paragraph, as a newspaper does. */
+   * text box: its first paragraph, as a newspaper does. Centred words have the letter beside them
+   * (`near`; Publisher leaves it at the edge of the box). A box too small for it is made taller,
+   * and is as it was again with a smaller letter or none; where something else is in the way, or
+   * the page ends, the letter is as tall as there is room for (Publisher hides the words; 0.4.21). */
   function setDrop(lines, up, letters) {
     letters = Math.max(1, Math.min(15, letters || 1));
     const caret = !!(editing || textSel);
+    const spot = editing || textSel || sel, page = spot && spot.page, chains = doc ? OpenPub.storyChains(doc) : new Map();
+    // (a box that already shows less than all of its words is left alone, and so are linked boxes,
+    // boxes with a Text fit of their own, and words in a table or in a box in the text)
+    const boxes = !spot ? [] : (caret ? [spot.shape] : leaves(sel.shapes)).filter((s) => s && s.text && s.kind !== 'table' && !s.wordart && !s.locked && !s.text.fit && !chains.has(s.text.story) && (!caret || spot.owner === s.text));
+    const made = [], dots = new Map();
+    let whole = [], tall = false, least = lines;
+    const shows = (s) => { const b = textBottom(page, s); return !overflowing(page, s) && (b == null || b <= s.h + 0.5); };
+    /** Makes the box as tall as it needs to be; false when there is no room for that. */
+    const makeRoom = (s, from) => {
+      if (shows(s)) return true;
+      const high = capsIn(page, s).reduce((v, c) => v + c.high, 0) + 6, before = seenBox(s, page);
+      growBox(page, s); // (its groups stay as they are until it is known to fit)
+      const a = seenTurn(s), to = s.h, now = { x: s.x, y: s.y, w: s.w, h: to };
+      const next = a ? reframe({ x: s.x, y: s.y, w: s.w, h: from }, [0, 0, 0, to - from], a) : now;
+      // (taller by more than the letters: something in the way has pushed them down. In an oval or
+      // a triangle only a part of the height is for the words)
+      if (to < from || to > from + high * (plainBox(s) ? 1 : 2) || next.y + to > Math.max(doc.height, next.y + from) + 0.5 || !shows(s)) return false;
+      // (nor over something that it didn't touch before)
+      Object.assign(s, next);
+      const after = seenBox(s, page);
+      Object.assign(s, now);
+      if (leaves(doc.pages[page].shapes).some((o) => { if (o === s || o.hidden || !!o.from_master !== !!s.from_master) return false; const q = seenBox(o, page); return aabbOverlap(q, after) && !aabbOverlap(q, before); })) return false;
+      if (a || groupsRound(s, page).length) { s.h = from; layoutAgain(page); growIn(page, s); }
+      return true;
+    };
     format({
+      first: () => { whole = boxes.filter((s) => !overflowing(page, s)); },
       para: (p, i) => {
         if (!lines) { delete p.drop; return; }
         if (!caret && i > 0) return;
-        if (p.bullet) p.bullet = null; // (a drop cap or a bullet: not both, as in Publisher)
-        p.drop = Object.assign({}, p.drop, { lines, letters });
-        if (up) p.drop.up = up; else delete p.drop.up;
+        if (p.bullet) { dots.set(p, p.bullet); p.bullet = null; } // (a drop cap or a bullet: not both, as in Publisher)
+        p.drop = Object.assign({}, p.drop, { lines, letters, near: true });
+        if (up) p.drop.up = Math.min(up, lines - 1); else delete p.drop.up;
+        made.push(p);
+      },
+      then: () => {
+        let changed = false;
+        for (const s of whole) {
+          const g = dropGrew.get(s.seq), was = s.h, mine = made.filter((p) => s.text.paras.includes(p));
+          dropGrew.delete(s.seq);
+          if (g && g.to === s.h) { s.h = g.from; layoutAgain(page); }
+          const from = { x: s.x, y: s.y, h: s.h };
+          const asWas = () => { Object.assign(s, from, { h: was }); layoutAgain(page); };
+          // (the height it had is always allowed: words may have been typed since it was made taller)
+          const fit = () => { if (makeRoom(s, from.h)) return true; asWas(); return was > from.h && shows(s); };
+          let n = lines, ok = fit();
+          while (!ok && mine.length && n > 0) {
+            Object.assign(s, from);
+            n = n > 2 ? n - 1 : 0;
+            for (const p of mine) {
+              if (!n) { delete p.drop; if (dots.has(p)) p.bullet = dots.get(p); continue; }
+              p.drop.lines = n;
+              if (up) p.drop.up = Math.min(up, n - 1);
+            }
+            layoutAgain(page);
+            ok = fit();
+          }
+          if (mine.length) least = Math.min(least, n);
+          if (s.h > from.h + 0.01) {
+            if (!groupsRound(s, page).length && !seenTurn(s)) dropGrew.set(s.seq, { from: from.h, to: s.h });
+            if (s.h > was) tall = true;
+          }
+          if (s.h !== was || n !== lines) { rerender(page); changed = true; }
+        }
+        // (on a master page: on all of its pages)
+        if (changed && masterMode) spreadMaster(page, masterPeers(page));
       },
     });
+    const hush = () => { if (dropSaid && $('notes').textContent === dropSaid) $('notes').hidden = true; dropSaid = ''; };
+    if (!lines) { hush(); return; }
+    const say = [], alone = least && !up && boxes.length === 1 && hangsAlone(page, boxes[0]);
+    if (!least) say.push('There is no room for a large letter here. Make more room below the words first.');
+    else if (least < lines) say.push(`There is only room for a letter ${least} lines tall here. For a taller one, make more room below the words first.`);
+    if (alone) say.push('The words are only one line long, so the large letter hangs below them.');
+    if (tall) say.push('The box was made taller to fit it.');
+    if (alone) noteWith(say.join(' '), [['Stand it up instead', 'The words go at the foot of the large letter', () => {
+      $('notes').hidden = true;
+      // (only while that letter is still what is being worked on)
+      const now = editing || textSel || sel, one = now && (now.shape || (now.shapes.length === 1 && now.shapes[0])), d = dropNow();
+      if (one && leaves([one]).some((x) => x.seq === boxes[0].seq) && now.page === page && d && d.lines === least && !d.up) setDrop(least, least - 1, letters);
+    }]], 12000);
+    else if (say.length) showNotes(say, least < lines ? 9000 : 5000);
+    else hush();
+    dropSaid = say.length ? $('notes').textContent : '';
+  }
+  let dropSaid = ''; // (the words of the message about the letter chosen last)
+  /** The large first letters drawn in a box: what render.js noted of each. */
+  const capsIn = (page, sh) => { const el = shapeEl(page, sh); return el ? [...el.querySelectorAll('.op-drop')].map((c) => c.opCapBox).filter(Boolean) : []; };
+  /** Whether the large first letter being chosen has only one line of words beside it. */
+  function hangsAlone(page, sh) {
+    const el = shapeEl(page, sh), caps = el ? [...el.querySelectorAll('.op-drop')] : [];
+    if (caps.length !== 1 || el.style.transform) return false;
+    const me = caps[0].getBoundingClientRect(), tops = [];
+    for (const s of el.querySelectorAll('.op-para span')) {
+      if (caps[0].contains(s) || s === caps[0] || s.classList.contains('op-wrap') || !/\S/.test(s.textContent)) continue;
+      for (const r of s.getClientRects()) if (r.width > 0.5 && r.top > me.top - me.height * 0.2 && (r.top + r.bottom) / 2 < me.bottom) tops.push(r.top);
+    }
+    return tops.length > 0 && Math.max(...tops) - Math.min(...tops) < me.height * 0.2;
   }
   /** "(Continued on page 2)" at the foot of each linked box whose text goes on on another page,
    * and "(Continued from page 1)" at the head of the one it goes on in; again takes them off. */
@@ -15880,7 +15996,7 @@
     return placeholderTexts;
   }
   const textOfShape = (s) => owners(s).map((o) => o.paras.map((p) => p.runs.map((r) => (r.object ? '' : (r.field && OpenPub.fieldText(r, '#')) || r.text || '')).join('')).join('\n')).join('\n');
-  const snippet = (t) => { const s = t.replace(/[­⁠\u200B]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
+  const snippet = (t) => { const s = t.replace(/[­⁠\u2063\u200B]/g, '').replace(/\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 38) + '…' : s; };
   /** Everything worth fixing before printing: [{ page, shape, what, detail }], in page order. */
   /** The object of a page that `s` is, or is in. */
   const topOf = (page, s) => doc.pages[page] && doc.pages[page].shapes.find((t) => t === s || inTree(t.children || []).includes(s));
@@ -16331,7 +16447,7 @@
     const rectsOf = (node, a, b) => { range.setStart(node, a); range.setEnd(node, b); return [...range.getClientRects()].filter((r) => r.height > 0.5); };
     const symbolFont = (f) => SYMBOL.test(f || '');
     const shownText = (t, font) => {
-      t = t.replace(/[\u00ad\u200b\u2060\ufeff]/g, '');
+      t = t.replace(/[\u00ad\u200b\u2060\u2063\ufeff]/g, '');
       return symbolFont(font) ? t.replace(/[\uf020-\uf0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000)) : t;
     };
     let aparts = 1000;

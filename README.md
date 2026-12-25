@@ -384,6 +384,13 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     letters can take, and 3-D letters have sides that stand out from their front. Publications from
     Publisher keep their own effects; *Check the publication* finds words made hard to read and puts them
     right. The file format stays at 22. Suites `shrinktest` and `wordfxtest`.
+  * **Large first letters beside their words** (0.4.21). A drop cap chosen for centred or
+    right-aligned words stands next to them; Publisher leaves it at the edge of the box, and files
+    from Publisher keep it there. A box too small for the letter is made taller, or the letter is as
+    tall as there is room for (Publisher hides the words). In text that flows round a picture the
+    letter stays at the start of its paragraph; before, it dropped below the picture. Also fixed:
+    words hidden behind a picture with words on both sides, words lost between linked boxes when a
+    drop cap didn't fit, and Fit box to text in a box with columns.
   * **Words on their side in table cells** (0.4.20). Table > *Turn text*, or a right-click, turns the
     words of the selected cells: reading down, as Publisher's Text Direction, or up, which Publisher
     can't do (`Cell::rotate`; `renderTable` and `layTurned` in `web/render.js`). The row grows so that

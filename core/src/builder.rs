@@ -1087,6 +1087,7 @@ fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
             italic: (d.italic || d.font.is_some()).then_some(d.italic),
             color: d.color.filter(|c| *c != 0).map(|c| cx.color(Some(c))),
             sc: d.color.filter(|c| *c != 0).and_then(|c| cx.slot(Some(c))),
+            near: false,
         }),
         tabs: p.tabs.iter().map(tab).collect(),
         runs: Vec::new(),

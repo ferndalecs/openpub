@@ -128,7 +128,7 @@ pub struct FontScheme {
 ///  21  (0.4.13) WordArt with its letters spaced or its lines lined up, text on one side of a shape
 ///  22  (0.4.15) bullets of a size of their own (`Bullet::size`)
 ///  23  (0.4.20) words turned on their side in a table cell (`Cell::rotate`)
-pub const OPUB_FORMAT: u32 = 23;
+pub const OPUB_FORMAT: u32 = 24;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -1071,6 +1071,10 @@ pub struct DropCap {
     /// The scheme colour it follows (0.3.83, see `Scheme`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sc: Option<String>,
+    /// Beside its words when they are centred or right-aligned (0.4.21; chosen in OpenPub).
+    /// Without it, at the edge of the box, where Publisher has it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub near: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
