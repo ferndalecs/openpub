@@ -110,6 +110,7 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'wordfxtest', 150),
   @('samples\Worksheet_8.pub', 'membertest', 150),
   @('samples\Worksheet_8.pub', 'copyouttest', 150),
+  @('samples\Worksheet_8.pub', 'cellturntest', 150),
   @('samples\Worksheet_8.pub', 'handletest', 120),
   @('samples\Worksheet_8.pub', 'mail2test', 120),
   @('samples\Worksheet_8.pub', 'minitest', 150),

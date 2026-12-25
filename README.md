@@ -384,6 +384,14 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     letters can take, and 3-D letters have sides that stand out from their front. Publications from
     Publisher keep their own effects; *Check the publication* finds words made hard to read and puts them
     right. The file format stays at 22. Suites `shrinktest` and `wordfxtest`.
+  * **Words on their side in table cells** (0.4.20). Table > *Turn text*, or a right-click, turns the
+    words of the selected cells: reading down, as Publisher's Text Direction, or up, which Publisher
+    can't do (`Cell::rotate`; `renderTable` and `layTurned` in `web/render.js`). The row grows so that
+    no word is cut in two, and the column when it is too narrow for the lines; both are kept in the
+    same Undo step as the change (`keepSides` in `web/app.js`). Turned cells in a .pub file are read,
+    with the sizes Publisher noted for them (`tools/makeprobe39.vbs`). Word documents keep the
+    direction; copied tables keep it in Word and PowerPoint, and turned cells pasted from Word or Excel
+    come in turned. Such a publication is file format 23. Suite `cellturntest`.
   * **Copies for Word, PowerPoint and other programs** (0.4.19). A plain text box is copied as words with
     their look and a table as a table (`toHtml`, `tableHtml` in `web/paste.js`; `clipHtml` in
     `web/app.js` decides); anything else, or several objects together, as a picture that looks as on the
@@ -846,7 +854,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
     drawn turned, as in Publisher (`tools/makeprobe10.ps1`, page 3), and can be typed in. Such
     text doesn't make way for other objects, *Fit the box to its text* leaves the box alone,
     and in the Word document that looks the same it is placed by Word, not line by line. Text
-    Box > *Turn text* turns it (0.3.79).
+    Box > *Turn text* turns it (0.3.79), and Table > *Turn text* the words of a cell (0.4.20).
   * A picture made lighter, darker or stronger in Publisher (0.3.60) - a watermark, most often -
     is drawn with Publisher's own arithmetic, fitted to the colours in its picture of
     `tools/makeprobe10.ps1`'s page 4 (every colour value v becomes c v + (1 - c) / 2 +

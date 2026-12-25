@@ -26,6 +26,8 @@ suite([
     const arrow = await add({ kind: 'line', shape_type: 20, x: 60, y: 440, w: 200, h: 0, line: { color: '#008000', width: 4, end_arrow: 1, end_arrow_w: 2, end_arrow_l: 2 } });
     T.select(page(), null); T.addTable(3, 3); await wait(200); T.commitEdit(); const tab = shapes().find((s) => s.kind === 'table'); Object.assign(tab, { x: 60, y: 480 });
     tab.table.cells.forEach((c, i) => { c.paras = [para('Cell ' + (i + 1), i < 3 ? { bold: true, color: '#ffffff' } : {})]; if (i < 3) c.fill = { color: '#1b5e20', opacity: 1 }; });
+    const side = JSON.parse(JSON.stringify(tab)); Object.assign(side, { x: 330, y: 480 }); side.table.rows[0] = 80; side.h = side.table.rows.reduce((a, b) => a + b, 0);
+    side.table.cells.forEach((c, i) => { if (i < 3) { c.rotate = i === 1 ? 270 : 90; c.paras[0].runs[0].text = ['Monday', 'Tuesday', 'Wednesday'][i]; } }); const sideTab = await add(side);
     T.select(page(), null); T.addWordArt(); await wait(300); T.endWordArt(); const wa = shapes().find((s) => s.wordart); Object.assign(wa, { x: 60, y: 640 });
     T.rerender(page()); await wait(400);
     const names = [];
@@ -38,7 +40,7 @@ suite([
     };
     const menu = await add({ kind: 'text', shape_type: 202, x: 60, y: 700, w: 260, h: 90, text: body(para('Pizza\t\u00a32', {}, { tabs: [{ pos: 200, align: 'right', leader: '.' }] }), para('Name          ', { underline: true }), para('fifth', {}, { bullet: { text: '', number: 2, start: 5 }, left: 18, first: -18 }), para('sixth', {}, { bullet: { text: '', number: 2 }, left: 18, first: -18 }), para('bracket', {}, { bullet: { text: '', number: 1, start: 7 }, left: 18, first: -18 })) });
     await copy('words', [say]); await copy('menu', [menu]); await copy('star', [star]); await copy('photo', [pic]); await copy('turned', [oval]); await copy('bubble', [talk]); await copy('arrow', [arrow]);
-    await copy('table', [tab]); await copy('wordart', [wa]); await copy('several', [star, pic, arrow]);
+    await copy('table', [tab]); await copy('wordart', [wa]); await copy('sideways', [sideTab]); await copy('several', [star, pic, arrow]);
     // OpenPub's own paste still takes its own objects, by the key and by the button
     let n = shapes().length; await real('v', 'paste'); await wait(500); check('Ctrl+V: the objects', shapes().length === n + 3 && shapes()[n].shape_type === 12, shapes().length - n);
     // (as after a visit to another program: now only the clipboard's number tells)

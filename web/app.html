@@ -1261,6 +1261,12 @@
             <label class="swatch" title="Cell fill colour">Fill<input id="cellfill" type="color" value="#ffffff" aria-label="Cell fill colour"></label>
             <button id="cellnofill" title="No cell fill">No fill</button>
             <div class="menu"><button id="celltexbtn" class="ib" title="Fill the selected cells with a texture or a picture" aria-haspopup="true" aria-expanded="false" aria-controls="texpop"><svg class="i"><use href="#i-texture"/></svg>Texture ▾</button></div>
+            <div class="menu"><button id="celldirbtn" class="ib" title="Turn the words of the selected cells on their side, for narrow columns" aria-haspopup="true" aria-expanded="false" aria-controls="celldirpop"><svg class="i"><use href="#i-turn"/></svg>Turn text ▾</button>
+              <div class="pop ticks" id="celldirpop" hidden role="group" aria-label="Direction of the words in a cell">
+                <button data-celldir="0" title="The right way up" role="menuitemradio" aria-checked="false">Upright</button>
+                <button data-celldir="90" title="On their side, reading from top to bottom (as in Publisher)" role="menuitemradio" aria-checked="false">Reading down</button>
+                <button data-celldir="270" title="On their side, reading from bottom to top" role="menuitemradio" aria-checked="false">Reading up</button>
+              </div></div>
           </div>
           <div class="r">
             <div class="menu"><button id="shadebtn" class="ib" title="See-through cells, and two colours that blend" aria-haspopup="true" aria-expanded="false" aria-controls="shadepop"><svg class="i"><use href="#i-shade"/></svg>Shading ▾</button>
@@ -1747,7 +1753,7 @@
         <div><h3>Space between lines, and indents</h3><p><b>Home</b> &gt; <b>line spacing</b>: choose one, or type any number of lines. The boxes under it set the space before and after paragraphs, and how far they stand in from the left and right.</p></div>
         <div><h3>Find words, and replace them</h3><p>Press <kbd>Ctrl+F</kbd> (or <b>Home</b> &gt; <b>Find</b>) and type the word. <b>Back</b> goes to the one before. Tick <b>Whole words</b> to find "art" but not "party". WordArt is searched too, and OpenPub tells you if the words are also in a header or footer.</p></div>
         <div><h3>Kinds of underline</h3><p>Select the words, then the small arrow by <b>U</b> on <b>Home</b>: double, thick, dotted, dashed or wavy.</p></div>
-        <div><h3>Words on their side</h3><p>Select the text box, then <b>Text Box</b> &gt; <b>Turn text</b>. Click it again to put the words the right way up.</p></div>
+        <div><h3>Words on their side</h3><p>Select the text box, then <b>Text Box</b> &gt; <b>Turn text</b>. Click it again to put the words the right way up. In a table, select the cells, then <b>Table</b> &gt; <b>Turn text</b>: good for long headings over narrow columns.</p></div>
         <div><h3>A red <span class="ovfdemo">!</span> on a text box</h3><p>Some of the text doesn't fit. Click the <b>!</b>, then <b>Make box fit text</b> or <b>Shrink text to fit</b> - or drag the box bigger.</p></div>
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
         <div><h3>Carry text on into another box</h3><p>For an article that continues on another page: select its text box, <b>Text Box</b> &gt; <b>Link to text box</b>, then click an empty text box (or an empty part of a page for a new one). <b>Break link</b> stops it again. <b>Continued...</b> adds “Continued on page 3” to the boxes, with the right page number.</p></div>

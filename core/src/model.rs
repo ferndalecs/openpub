@@ -127,7 +127,8 @@ pub struct FontScheme {
 ///  20  (0.4.10) a page's background with a texture, or a picture cut to the page or seen through
 ///  21  (0.4.13) WordArt with its letters spaced or its lines lined up, text on one side of a shape
 ///  22  (0.4.15) bullets of a size of their own (`Bullet::size`)
-pub const OPUB_FORMAT: u32 = 22;
+///  23  (0.4.20) words turned on their side in a table cell (`Cell::rotate`)
+pub const OPUB_FORMAT: u32 = 23;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -1260,6 +1261,11 @@ pub struct Cell {
     pub diagonal: Option<Line>,
     #[serde(skip_serializing_if = "is_false")]
     pub diagonal_up: bool,
+    /// The words turned on their side (0.4.20), as `TextBody::rotate`: 90 (the lines run down the
+    /// cell, the first one at its right: Publisher's only turn) or 270 (they run up it).
+    /// The margins stay with the cell's sides; `valign` "top" is where the first line is.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rotate: f64,
     pub paras: Vec<Para>,
     /// The cell's text as laid out on the page, measured from the cell's top left corner (see
     /// `TextBody::exact`). Never saved.

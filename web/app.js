@@ -706,6 +706,8 @@
     for (const flow of s.clip.querySelectorAll('.op-flow')) {
       // (words that don't fit their box are cut off there: so are their marks)
       const room = (flow.closest('.op-text, td') || flow).getBoundingClientRect(), typing = editing && editing.flow === flow;
+      // (lines on their side: the end of one is below it, or above it when it reads up; 0.4.20)
+      const lying = flow.closest('.op-turn'), side = !lying || !lying.opTurn ? 0 : /-90/.test(lying.opTurn) ? -1 : 1;
       const inside = (x, y) => typing || (x >= room.left - 2 && x <= room.right + 12 && y >= room.top - 2 && y <= room.bottom + 2);
       for (const para of flow.querySelectorAll('.op-para')) {
         let last = null;
@@ -715,6 +717,12 @@
             // (a tab is an empty box standing on the line)
             if (!t.classList.contains('op-tab') || t.closest('.op-bullet, .op-obj')) continue;
             const q = t.getBoundingClientRect(), high = (parseFloat(getComputedStyle(t).fontSize) || 14) * scale, y = q.bottom - 0.3 * high;
+            if (side) {
+              const x = q.left + q.width / 2, [a, b] = side > 0 ? [q.top + 1, q.bottom - 1] : [q.bottom - 1, q.top + 1];
+              if (q.height > 5 && inside(x, a)) arrows += `M${n1(x - base.left)} ${n1(a - base.top)}V${n1(b - base.top)}m-2.5 ${-3 * side}l2.5 ${3 * side}l2.5 ${-3 * side}`;
+              last = { left: x - high / 2, width: high, top: q.top, bottom: q.bottom, height: high };
+              continue;
+            }
             if (q.width > 5 && inside(q.left, y)) arrows += `M${n1(q.left - base.left + 1)} ${n1(y - base.top)}H${n1(q.right - base.left - 1)}m-3 -2.5l3 2.5l-3 2.5`;
             last = { right: q.right, top: q.bottom - 0.8 * high, height: high };
             continue;
@@ -724,13 +732,19 @@
           for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
             r.setStart(t, i); r.setEnd(t, i + 1);
             const q = r.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
-            if (q.width > 0.5 && inside(x, y)) dots += `M${n1(x - base.left)} ${n1(y - base.top)}h.01`;
+            if ((side ? q.height : q.width) > 0.5 && inside(x, y)) dots += `M${n1(x - base.left)} ${n1(y - base.top)}h.01`;
           }
           let e = text.length;
           while (e > 0 && /[\u200b\u2060\u00ad]/.test(text[e - 1])) e--;
           if (e) { r.setStart(t, e - 1); r.setEnd(t, e); const l = r.getClientRects(); if (l.length) last = l[l.length - 1]; }
         }
         if (!last) { const e = para.querySelector('.op-empty, br') || para, q = e.getBoundingClientRect(); last = { right: q.left, top: q.top, height: q.height || 14 * scale }; }
+        if (side) {
+          const wide = last.width == null ? last.height : Math.max(last.width, 1), x = (last.left == null ? last.right : last.left) + wide / 2, size = Math.max(8, Math.min(28, wide * 0.7));
+          const y = side > 0 ? (last.bottom == null ? last.top : last.bottom) + size * 0.6 : last.top - size * 0.6;
+          if (!para.classList.contains('op-goeson') && inside(x, y)) ends.push([x - base.left - size * 0.3, y - base.top, size]);
+          continue;
+        }
         // (a paragraph that goes on in the next linked box has its end there)
         if (!para.classList.contains('op-goeson') && inside(last.right, last.top + last.height / 2)) ends.push([last.right - base.left + 1, last.top - base.top + last.height / 2, Math.max(8, Math.min(40, last.height * 0.6))]);
       }
@@ -1277,6 +1291,7 @@
     cropMode = false;
     masterBase = null;
     if (e.all) {
+      sidesWas = null;
       doc.pages = JSON.parse(e.all);
       setParks(JSON.parse(e.parks || '[]'));
       if (e.w && e.h) { doc.width = e.w; doc.height = e.h; }
@@ -2602,7 +2617,7 @@
     } else if (sel && sel.page === page && sel.shapes.includes(shape)) {
       // a click (not a drag) on a text box that is already selected types in it, where clicked
       if (typesOnClick(page, shape)) {
-        const f = target.closest('.op-flow');
+        const f = flowUnder(target);
         typeAt = { at: f ? flowsOf(page, shape).indexOf(f) : -1 };
       }
       if (editing) commitEdit();
@@ -3299,8 +3314,7 @@
     if (shape.wordart) { editWordArt(page, shape); return; }
     const frame = frameAt(target);
     if (frame) { select(page, shape); if (!frame.merge_picture) pickPicture(page, frame); return; }
-    const td = target.closest('td');
-    const flow = target.closest('.op-flow') || (td && td.querySelector('.op-flow')), code = !flow && picIn(shape);
+    const flow = flowUnder(target), code = !flow && picIn(shape);
     if (code && code.qr) { select(page, shape); qrCommand(true); return; }
     // already typing in this text: the second click put the cursor there, or the browser has just
     // selected the word that was double-clicked (as in Word). Starting again would finish the
@@ -3519,15 +3533,17 @@
     const all = document.createRange();
     all.selectNodeContents(flow);
     let best = null, bd = Infinity;
+    // (lines on their side stand next to each other, and run up or down: 0.4.20)
+    const sided = !!flow.closest('.op-turn');
     for (const rc of all.getClientRects()) {
       if (rc.width <= 0 || rc.height <= 0) continue;
       const dy = y < rc.top ? rc.top - y : y > rc.bottom ? y - rc.bottom : 0;
       const dx = x < rc.left ? rc.left - x : x > rc.right ? x - rc.right : 0;
-      const d = dy * 1000 + dx; // the nearest line first, then the nearest end of it
+      const d = sided ? dx * 1000 + dy : dy * 1000 + dx; // the nearest line first, then the nearest end of it
       if (d < bd) { bd = d; best = rc; }
     }
     if (best) {
-      const r = at(Math.min(Math.max(x, best.left + 1), best.right - 1), best.top + best.height / 2);
+      const r = sided ? at(best.left + best.width / 2, Math.min(Math.max(y, best.top + 1), best.bottom - 1)) : at(Math.min(Math.max(x, best.left + 1), best.right - 1), best.top + best.height / 2);
       if (r) return r;
     }
     // (no lines drawn yet: an empty box) the end of the text
@@ -3540,6 +3556,12 @@
   }
 
   /** The text boxes of a shape on the page (several for a table or a group). */
+  /** The words at a place clicked: a cell's own, also beside them. (A table can stand in a line of
+   * a text box, whose words are then round the cell.) */
+  function flowUnder(target) {
+    const flow = target.closest('.op-flow'), td = target.closest('td');
+    return td && !(flow && td.contains(flow)) ? td.querySelector('.op-flow') : flow;
+  }
   function flowsOf(page, shape) {
     const el = shapeEl(page, shape);
     return el ? [...el.querySelectorAll('.op-flow')].filter((f) => f.opOwner) : [];
@@ -3686,6 +3708,10 @@
       const ps = [...editing.flow.querySelectorAll('.op-goeson')]; // (Enter copies the class: only the last goes on)
       ps.slice(0, -1).forEach((p) => p.classList.remove('op-goeson'));
     }
+    // (words on their side in a cell: its row grows with them, as any other's does)
+    // (and words on their side beside an upright cell keep their place as the row grows)
+    const inTable = editing && editing.flow.closest('table');
+    if (inTable && inTable.querySelector('td.op-sided')) { const own = editing.owner; OpenPub.layTurned(inTable, { whole: (c) => c === own, widen: !!editing.flow.closest('td.op-sided') }); }
     if (VIEW_OWN.marks) { for (const s of sheets) if (s && s.visible) queueMarks(s); if (editing) queueMarks(sheets[editing.page]); }
     // (once the browser has finished with this key: a correction is an edit of its own)
     if (editing && e && !e.isComposing && !editing.piece && ((e.inputType === 'insertText' && e.data && e.data.length === 1 && /[^\p{L}\p{N}]/u.test(e.data)) || e.inputType === 'insertParagraph')) {
@@ -4093,6 +4119,18 @@
   }
 
   function onEditKey(e) {
+    if (e.ctrlKey && (e.key === 'End' || e.key === 'Home')) {
+      // (beside a table or picture in the line there is no letter to show, and the browser then
+      // scrolls to the end of all the pages: the box stays in view)
+      const at = [view.scrollLeft, view.scrollTop];
+      const stay = () => {
+        const s = getSelection(), p = editing && [...editing.flow.children].find((q) => q.contains(s.anchorNode));
+        if (p && !p.querySelector('.op-obj')) return; // (an empty line: the browser finds that by itself)
+        if (editing && s.rangeCount && s.isCollapsed && !s.getRangeAt(0).getClientRects().length && view.scrollTop !== at[1]) { view.scrollLeft = at[0]; view.scrollTop = at[1]; }
+      };
+      view.addEventListener('scroll', stay); // (it slides there over many frames)
+      setTimeout(() => view.removeEventListener('scroll', stay), 600);
+    }
     if (accentKey(e, (ch) => document.execCommand('insertText', false, ch))) { e.stopPropagation(); return; }
     if (e.key === 'Escape' && document.querySelector('.pop:not([hidden])')) {
       // (a menu open over the text: only that closes, and the typing goes on)
@@ -4684,6 +4722,9 @@
     pushUndo(ed.page);
     undoStack[undoStack.length - 1].edit = ownerMark(ed.page, ed.owner, ed.sel0);
     ed.owner.paras = paras;
+    // (each step has the sizes its words need: undone one at a time, they still fit)
+    const td = ed.flow.closest('td.op-sided');
+    if (td) takeSides(ed.page, td.closest('.op-shape').opShape, [ed.owner]); // (a table can stand in a line of the box)
     ed.before = ed.read = after;
     ed.wasClean = false;
     ed.sel0 = caretNow();
@@ -4846,6 +4887,7 @@
     } else if (ed.wasClean) {
       setDirty(false); // typed and taken out again
     }
+    if (after === ed.read) sidesWas = null; // (no step to keep a table's new sizes in)
     if (many) many.forEach(rerender); else rerender(ed.page);
   }
 
@@ -6218,11 +6260,17 @@
       // boxes whose text keeps fitting are fitted to the person's own words
       for (const t of shapes) {
         const fit = leaves([t]).filter((s) => hit.has(s.seq) && s.text && s.text.fit && !s.wordart && s.kind !== 'table' && !live.has(s.text.story));
-        if (!fit.length) continue;
+        // (and cells with words on their side made long enough for them)
+        const side = leaves([t]).filter((s) => hit.has(s.seq) && sideCells(s).length);
+        if (!fit.length && !side.length) continue;
         const at = src.shapes.findIndex((x) => x.seq === t.seq), keep = src.shapes[at];
         src.shapes[at] = t;
         fitting = true;
-        try { layoutAgain(pi); for (const s of fit) fitOne(pi, s); } finally { src.shapes[at] = keep; fitting = false; for (const s of fit) fitExact.delete(s.seq); }
+        try {
+          layoutAgain(pi);
+          for (const s of side) { const el = shapeEl(pi, s); if (el && el.querySelector('table')) { OpenPub.layTurned(el, { whole: () => true, widen: true }); takeSides(pi, s, sideCells(s)); } }
+          for (const s of fit) fitOne(pi, s);
+        } finally { src.shapes[at] = keep; fitting = false; for (const s of fit) fitExact.delete(s.seq); }
         layoutAgain(pi);
       }
       return shapes;
@@ -9046,6 +9094,12 @@
     // a font CSS only finds by its full name: drawn again once it is ready (render.js prepareFonts)
     Promise.all([OpenPub.prepareFonts(null, [v]), meetFonts([v])]).then(([added, met]) => {
       if ((added.length || (met && !editing)) && doc) { for (let i = 0; i < doc.pages.length; i++) redraw(i); if (!editing) redrawParks(); }
+      // (words on their side in this font were measured in another: again, in the same step)
+      if (added.length && doc && !editing && sidesWas) {
+        const mark = '"font":' + JSON.stringify(v);
+        for (const was of sidesWas.values()) for (const q of [...was]) if (q.includes(mark)) was.delete(q);
+        for (let i = 0; i < doc.pages.length; i++) keepSides(i);
+      }
     });
   }
   function choosePick(value) {
@@ -9207,7 +9261,7 @@
   function markOverflow(s, wrap) {
     for (const m of s.el.querySelectorAll('.ovf')) m.remove();
     if (busy) return;
-    for (const box of wrap.querySelectorAll('.op-text')) {
+    for (const box of wrap.querySelectorAll('.op-text, .op-sided .op-cell')) {
       if (!box.opOverflow) continue;
       const el = box.closest('.op-shape');
       const sh = el && el.opShape;
@@ -9215,7 +9269,7 @@
       const m = document.createElement('button');
       m.className = 'ovf';
       m.textContent = '!';
-      m.title = "Some of the text doesn't fit in this box. Click to choose how to fix it.";
+      m.title = sh.kind === 'table' ? "Words on their side don't fit in their column. Make it wider, or the words smaller." : "Some of the text doesn't fit in this box. Click to choose how to fix it.";
       m.setAttribute('aria-label', "Text doesn't fit");
       // at the bottom right corner of the box (turned with it)
       const q = seenAs(sh, s.index), a = (q.rotation || 0) * Math.PI / 180;
@@ -9227,7 +9281,7 @@
       m.addEventListener('click', (e) => {
         e.stopPropagation();
         select(s.index, sh);
-        showTab('textbox');
+        showTab(sh.kind === 'table' ? 'table' : 'textbox');
       });
       s.el.appendChild(m);
     }
@@ -9287,10 +9341,12 @@
   const fitExact = new Map(); // seq -> { size shown: size before rounding }, so that a heading and its text keep their proportions
   const fitSig = (sh) => sh.text.fit + '|' + Math.round(sh.w * 100) + '|' + (sh.text.fit === 'grow' ? '' : Math.round(sh.h * 100)) + '|' + JSON.stringify([sh.text.paras, sh.text.margins, sh.text.columns, sh.text.column_gap, sh.text.rotate]);
   function noteFits(page) {
+    noteSides(page);
     fitWas = new Map();
     for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of leaves(p.shapes)) if (sh.text && sh.text.fit) fitWas.set(sh.seq, fitSig(sh) + (sh.text.fit === 'grow' ? '|' + sh.h : ''));
   }
   function keepFits(i) {
+    keepSides(i);
     if (!fitWas || fitting || editing || masterMode) return;
     const chains = OpenPub.storyChains(doc);
     const list = leaves(doc.pages[i].shapes).filter((sh) => sh.text && sh.text.fit && sh.kind !== 'table' && !sh.wordart && !chains.has(sh.text.story)
@@ -9299,9 +9355,60 @@
     fitting = true;
     try { for (const sh of list) fitOne(i, sh); } finally { fitting = false; }
     // (what is known of the other pages stays: they may still have to be fitted)
-    const was = fitWas;
+    const was = fitWas, sides = sidesWas;
     noteFits(i);
+    sidesWas = sides;
     for (const [q, v] of was) if (!fitWas.has(q)) fitWas.set(q, v);
+    if (sel && sel.page === i) showSel();
+  }
+  // ---- words on their side in a table (0.4.20)
+  // Their row must be as tall as their lines are long, and their column as wide as the lines stand
+  // side by side. Drawing makes a row as tall as it must be (render.js layTurned); here the sizes
+  // are kept with the table, and no word that has just been turned or typed is cut in two. Part of
+  // the same step as the change, as above.
+  let sidesWas = null; // table -> the turned cells as they were, each with the room it had
+  const sideSig = (t, c) => { const sum = (a, x, y) => a.slice(x, y + 1).reduce((p, q) => p + q, 0).toFixed(1); return JSON.stringify([c.rotate, c.margins, (c.borders || []).map((b) => (b ? b.width : 0)), c.r0 === 0, c.r1 >= t.rows.length - 1, c.c0 === 0, c.c1 >= t.cols.length - 1, c.paras, sum(t.rows, c.r0, c.r1), sum(t.cols, c.c0, c.c1)]); };
+  const sideCells = (sh) => (sh.kind === 'table' && sh.table ? sh.table.cells.filter((c) => c.rotate) : []);
+  /** The tables in a list of objects, also those that stand in a line of words. */
+  const tablesIn = (list) => leaves(list).flatMap((s) => [s, ...tablesIn(owners(s).flatMap((o) => o.paras.flatMap((p) => p.runs.map((r) => r.object).filter(Boolean))))]).filter((s) => s.kind === 'table' && s.table);
+  function noteSides(page) {
+    sidesWas = new Map();
+    for (const p of page == null ? doc.pages : [].concat(page).map((i) => doc.pages[i])) for (const sh of tablesIn(p.shapes)) sidesWas.set(sh.seq, new Set([...(sidesWas.get(sh.seq) || []), ...sideCells(sh).map((c) => sideSig(sh.table, c))]));
+  }
+  /** The sizes these turned cells of a table have on the page, kept with it. */
+  function takeSides(i, sh, cells) {
+    const t = sh.table, el = shapeEl(i, sh), table = el && el.querySelector('table');
+    if (!table || !t) return; // (a table in a line of a text box: that box is the object)
+    const ys = rowEdges(i, sh), rows = new Set(), all = new Set();
+    for (const c of cells) {
+      const last = Math.min(c.r1, t.rows.length - 1), td = [...table.querySelectorAll('td.op-sided')].find((d) => d.opCell === c);
+      // (rows that share what a merged cell needs: a little more in each of them)
+      const short = td && c.r1 > c.r0 && td.opSide.need > t.rows.slice(c.r0, last + 1).reduce((a, b) => a + b, 0) + 0.8;
+      for (let r = c.r0; r <= last; r++) { rows.add(r); if (short) all.add(r); }
+    }
+    let grown = false;
+    // (what is laid out is in whole pixels)
+    for (const r of rows) { const h = ys[r + 1] - ys[r]; if (h > t.rows[r] + (all.has(r) ? 0.01 : 0.8)) { t.rows[r] = Math.round(h * 100) / 100; grown = true; } }
+    t.cols.forEach((w, c) => { const v = (table.opCols || [])[c]; if (v > w + 0.05) { t.cols[c] = Math.round(v * 100) / 100; grown = true; } });
+    if (grown) fitTable(sh, i);
+  }
+  function keepSides(i) {
+    if (!sidesWas || editing || !sheets[i] || !sheets[i].rendered) return;
+    let some = false;
+    for (const sh of tablesIn(doc.pages[i].shapes)) {
+      const was = sidesWas.get(sh.seq), t = sh.table, now = was ? sideCells(sh).filter((c) => !was.has(sideSig(t, c))) : [];
+      if (!now.length) continue;
+      const el = shapeEl(i, sh);
+      if (!el || !el.querySelector('table')) continue;
+      OpenPub.layTurned(el, { whole: (c) => now.includes(c), widen: true });
+      takeSides(i, sh, now);
+      was.clear();
+      for (const c of sideCells(sh)) was.add(sideSig(t, c));
+      some = true;
+    }
+    if (!some) return;
+    if (masterMode) spreadMaster(i, masterPeers(i)); // (the other pages get these too)
+    renderSheet(sheets[i], true);
     if (sel && sel.page === i) showSel();
   }
   /** Fits one box by its `text.fit`. */
@@ -9764,6 +9871,8 @@
         item(`Insert ${many(1, 'column')} right`, () => insertCols(true));
         item(`Delete ${many(0, 'row')}`, deleteRows, n[0] < t.rows.length);
         item(`Delete ${many(1, 'column')}`, deleteCols, n[1] < t.cols.length);
+        const sided = !!c && (rg ? rangeCells(rg) : [c]).every((q) => q.rotate);
+        item(sided ? 'Put the words upright' : 'Turn the words on their side', () => turnCells(sided ? 0 : 90));
         if (rg && rangeCells(rg).length > 1) item('Merge cells', mergeCells);
         if (c && (rg ? rangeCells(rg) : [c]).some((q) => q.r1 > q.r0 || q.c1 > q.c0)) item('Split cells', splitCells);
         item('Select the row', () => selectFromMenu('row'));
@@ -10696,7 +10805,7 @@
     const pages = new Set(all.map((m) => m.page));
     for (const pg of storyPagesOf(all.map((m) => m.shape)) || []) pages.add(pg);
     // (boxes whose text is made to fit are fitted again)
-    for (const pg of pages) if (leaves(doc.pages[pg].shapes).some((s) => s.text && s.text.fit)) rerender(pg); else redraw(pg);
+    for (const pg of pages) if (leaves(doc.pages[pg].shapes).some((s) => (s.text && s.text.fit) || sideCells(s).length)) rerender(pg); else redraw(pg);
     updateButtons();
     syncToolbar();
     $('findmsg').textContent = `Replaced ${all.length} ${all.length === 1 ? 'match' : 'matches'}`;
@@ -12013,6 +12122,12 @@
     tog('cvt', va === 'top');
     tog('cvm', va === 'middle');
     tog('cvb', va === 'bottom');
+    const lie = inside.length && inside.every((c) => (c.rotate || 0) === (cell.rotate || 0)) ? cell.rotate || 0 : null;
+    for (const b of document.querySelectorAll('[data-celldir]')) b.setAttribute('aria-checked', String(!!cell && lie === +b.dataset.celldir));
+    $('celldirbtn').classList.toggle('on', !!lie);
+    // (where the words of a turned cell go: its first line is at the side)
+    const ends = lie === 90 ? ['right', 'left'] : lie === 270 ? ['left', 'right'] : null;
+    for (const [id, name] of [['cvt', ends ? `Start the words at the ${ends[0]} of the cell` : 'Align cell text to the top'], ['cvm', ends ? 'Centre the words between the sides of the cell' : 'Centre cell text vertically'], ['cvb', ends ? `End the words at the ${ends[1]} of the cell` : 'Align cell text to the bottom']]) { $(id).title = name; $(id).setAttribute('aria-label', name); }
     if (rg) {
       // (the colours of the first row and of every other one are the table's own)
       for (const [id, r] of [['tblhead', 0], ['tblband', 2]]) { const c = cellAt(rg.shape.table, r, 0); if (c && c.fill && isHex(c.fill.color)) $(id).value = c.fill.color; }
@@ -12139,7 +12254,7 @@
       $('calnext').textContent = y ? 'Next year \u203a' : 'Next month \u203a';
     }
     if (hid !== $('calgrp').hidden) fitRibbon();
-    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bnone', 'bdiag', 'bcolor', 'bwidth', 'bsides', 'shadebtn', 'cellmarbtn', 'rowh', 'colw', 'evenrows', 'evencols', 'tselbtn'], !!ts && !busy);
+    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'celldirbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bnone', 'bdiag', 'bcolor', 'bwidth', 'bsides', 'shadebtn', 'cellmarbtn', 'rowh', 'colw', 'evenrows', 'evencols', 'tselbtn'], !!ts && !busy);
     en(['tselrow', 'tselcol'], cs);
     en(['bin'], !!ts && !busy && (cs ? rangeCells(cellSel) : ts.table.cells).length > 1);
     en(['delrows', 'delcols'], cs);
@@ -12907,6 +13022,7 @@
       paras: [emptyPara(ref && ref.paras[0])],
     });
     if (ref && ref.fill) c.fill = Object.assign({}, ref.fill);
+    if (ref && ref.rotate) c.rotate = ref.rotate;
     return c;
   }
   /** Grid positions no cell covers get an empty cell. */
@@ -13028,7 +13144,10 @@
       const at = (r, c) => cellAt(t, r, c) || keep;
       const B = [at(rg.r0, rg.c0).borders[0], at(rg.r0, rg.c0).borders[1], at(rg.r0, rg.c1).borders[2], at(rg.r1, rg.c0).borders[3]].map(cloneLine);
       const withText = inside.filter(hasText);
-      if (withText.length) keep.paras = withText.flatMap((c) => c.paras);
+      if (withText.length) {
+        keep.paras = withText.flatMap((c) => c.paras);
+        if (withText[0].rotate) keep.rotate = withText[0].rotate; else delete keep.rotate; // (the words stay as they stood)
+      }
       keep.borders = B;
       Object.assign(keep, { r0: rg.r0, r1: rg.r1, c0: rg.c0, c1: rg.c1 });
       t.cells = t.cells.filter((c) => c === keep || !inside.includes(c));
@@ -13116,8 +13235,9 @@
     if (was.length < 2) { showNotes([axis === 'row' ? 'Select two or more rows to make them even.' : 'Select two or more columns to make them even.'], 5000); return; }
     giveSizes(axis, was.reduce((x, y) => x + y, 0) / was.length);
     // (words that need a taller row than that: they all get the height of the tallest)
-    const now = axis === 'row' ? lineSizes('row') : [], most = Math.max(0, ...now);
-    if (now.some((v) => v < most - 1.1)) giveSizes('row', most, true);
+    // (and columns of the widest, that words on their side need)
+    const now = lineSizes(axis), most = Math.max(0, ...now);
+    if (now.some((v) => v < most - (axis === 'row' ? 1.1 : 0.05))) giveSizes(axis, most, true);
   }
   // ---- whole rows and columns (0.4.14) ---------------------------------------------------------
   /** Selects rows a to b, or columns, of the selected table ('row', 'col', 'all'). */
@@ -13189,6 +13309,14 @@
   }
   const arrowPointer = (d, x, y, or) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><path d="${d}" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`)}") ${x} ${y}, ${or}`;
   const LINE_POINTER = { row: arrowPointer('M1 7h8V3l8 6-8 6v-4H1z', 16, 9, 'e-resize'), col: arrowPointer('M7 1v8H3l6 8 6-8h-4V1z', 9, 16, 's-resize') };
+  /** Table > Turn text (0.4.20): the words of the selected cells on their side - 90 (reading down,
+   * as Publisher's Text Direction), 270 (reading up) - or the right way up (0). */
+  function turnCells(how) {
+    const rg = tableRange();
+    if (!rg || !rangeCells(rg).some((c) => (c.rotate || 0) !== how)) return;
+    tableEdit((t, g) => { for (const c of rangeCells(g)) if (how) c.rotate = how; else delete c.rotate; });
+    syncToolbar();
+  }
   function setCellVAlign(v) {
     tableEdit((t, rg) => { for (const c of rangeCells(rg)) c.valign = v; });
   }
@@ -13289,6 +13417,11 @@
       const paras = pastedParas(c.paras, base, null), cell = newCell({ r0: c.r0, r1: c.r1, c0: c.c0, c1: c.c1, valign: c.valign });
       if (paras.length) cell.paras = paras; else for (const p of cell.paras) for (const r of p.runs) r.size = 11;
       if (isHex(c.fill)) cell.fill = { color: c.fill, opacity: 1 };
+      if (c.rotate) {
+        cell.rotate = c.rotate;
+        // (narrow columns, as in a register: less room beside the words, so that they needn't grow)
+        if (cols.slice(c.c0, c.c1 + 1).reduce((a, b) => a + b, 0) < 30) cell.margins[0] = cell.margins[2] = 1;
+      }
       for (const p of cell.paras) for (const r of p.runs) fonts.add(r.font);
       return cell;
     });
@@ -13296,6 +13429,8 @@
     const sh = { kind: 'table', shape_type: 201, x: 0, y: 0, w, h: t.rows * LOW, table: { cols, rows: new Array(t.rows).fill(LOW), cells } };
     addShape(sh, false);
     const settle = () => {
+      const turned = sideCells(sh), el = turned.length && shapeEl(page, sh);
+      if (el) { OpenPub.layTurned(el, { whole: () => true, widen: true }); takeSides(page, sh, turned); }
       const ys = rowEdges(page, sh);
       sh.table.rows = sh.table.rows.map((_, i) => Math.max(LOW, ys[i + 1] - ys[i]));
       fitTable(sh);
@@ -13312,6 +13447,7 @@
     const notes = ['Pasted as a table. For plain lines: Undo, then Home > Paste \u25be > Paste text only.'];
     if (t.cut) notes.unshift('Only the first 60 rows and 30 columns were pasted: a table can hold no more.');
     if (sh.h > doc.height - L.top) notes.push('The table is longer than the page. Copy fewer rows, and put the rest on another page.');
+    if (sh.w > room + 1) notes.push('The table is wider than the page. Copy fewer columns, or turn the page on its side.');
     showNotes(notes, notes.length > 1 ? 11000 : 6000);
   }
   function addTable(rows, cols) {
@@ -15774,7 +15910,7 @@
       const s = sheets[page];
       // text that doesn't fit
       const over = new Set();
-      if (s && s.el) for (const box of s.el.querySelectorAll('.op-text')) {
+      if (s && s.el) for (const box of s.el.querySelectorAll('.op-text, .op-sided .op-cell')) {
         const el = box.opOverflow && box.closest('.op-shape');
         // (the words the box shows: a later box of linked text has none of its own)
         if (el && el.opShape && !over.has(el.opShape)) { over.add(el.opShape); add(page, el.opShape, "Text doesn't fit", (snippet(box.textContent) || 'A text box') + " – the end of it won't print"); }
@@ -16015,6 +16151,7 @@
     cropMode = false;
     clip = null;
     undoStack.length = 0;
+    sidesWas = null;
     redoStack.length = 0;
     dirty = false;
     clearTimeout(autosaveTimer);
@@ -16315,6 +16452,8 @@
       if (td) {
         // a table that stands on the page by itself (not one in a line of text): its cells
         if (shape.kind !== 'table' || !shape.table || !shape.table.cells.includes(flow.opOwner)) continue;
+        // (words on their side are laid out by Word, as those in a box are)
+        if (flow.opOwner.rotate) { upright(td); if (!tables.has(shape)) tables.set(shape, { box, cells: [] }); continue; }
         upright(flow);
         if (!tables.has(shape)) tables.set(shape, { box, cells: [] });
         tables.get(shape).cells.push({ flow, td, cell: flow.opOwner });
@@ -16337,7 +16476,8 @@
         let lines = null;
         const before = shape.table.cols.slice(0, c.cell.c0).reduce((a, b) => a + b, 0);
         try { lines = flowLines(c.flow, c.td, shape, k, tableLeft + before * k); } catch (e) { lines = null; }
-        if (!lines) { sound = false; break; }
+        // (nor one with a picture in a line of a cell: that would be left out)
+        if (!lines || lines.objects.length) { sound = false; break; }
         got.push([c.cell, lines]);
       }
       // (a table with something in a cell that can't be described is left to the ordinary export, whole)
@@ -17703,6 +17843,7 @@
   on('split', splitCells);
   onChange('cellfill', (v) => setCellFill(v));
   on('cellnofill', () => setCellFill(null));
+  for (const b of document.querySelectorAll('[data-celldir]')) b.addEventListener('click', () => turnCells(+b.dataset.celldir));
   on('cvt', () => setCellVAlign('top'));
   on('cvm', () => setCellVAlign('middle'));
   on('cvb', () => setCellVAlign('bottom'));
@@ -17889,7 +18030,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['picstyle', 'picstylepop'], ['picshape', 'picshapepop'], ['picborder', 'picborderpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['ulmenu', 'ulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['shadebtn', 'shadepop'], ['cellmarbtn', 'cellmarpop'], ['bsides', 'bsidepop'], ['tselbtn', 'tselpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
+  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['picstyle', 'picstylepop'], ['picshape', 'picshapepop'], ['picborder', 'picborderpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['ulmenu', 'ulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['shadebtn', 'shadepop'], ['cellmarbtn', 'cellmarpop'], ['celldirbtn', 'celldirpop'], ['bsides', 'bsidepop'], ['tselbtn', 'tselpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
     ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pgborder', 'pgborderpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
@@ -17996,7 +18137,7 @@
       // over the words; under them when there is no room; else over the line the pointer is on
       if (a - h - 10 >= v.top && y - a < 170) top = a - h - 10;
       else if (b + 14 + h <= v.bottom && b - y < 170) top = b + 14;
-      else top = (line ? line.top : y) - h - 10;
+      else top = (line && y - line.top < 170 ? line.top : y) - h - 10;
     }
     el.style.left = Math.round(Math.max(v.left + 4, Math.min(x - 24, v.right - w - 20))) + 'px';
     el.style.top = Math.round(Math.max(v.top + 4, Math.min(top, v.bottom - h - 4))) + 'px';

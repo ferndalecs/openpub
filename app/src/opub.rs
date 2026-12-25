@@ -167,8 +167,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             _ => false,
         }
     }
+    // (format 23) words on their side in a table's cell
+    fn turned_cells(v: &serde_json::Value, cells: bool) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(|x| turned_cells(x, cells)),
+            serde_json::Value::Object(o) => (cells && o.get("rotate").and_then(|r| r.as_f64()).is_some_and(|r| r != 0.0)) || o.iter().any(|(k, x)| turned_cells(x, k == "cells")),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if sized_bullet(doc) {
+    let needed = if turned_cells(doc, false) {
+        23
+    } else if sized_bullet(doc) {
         22
     } else if arranged(doc) {
         21
@@ -528,6 +538,24 @@ mod tests {
         assert_eq!(format_needed(&doc), before);
         doc["pages"][0]["shapes"][0]["text"]["paras"][0] = para(serde_json::json!(10.0));
         assert_eq!(format_needed(&doc), 22);
+    }
+
+    /// 23 is only for a table with words on their side in a cell, also inside a group.
+    #[test]
+    fn turned_words_in_a_cell_are_format_23() {
+        let mut doc = serde_json::to_value(doc_with_wordart(136)).unwrap();
+        let before = format_needed(&doc);
+        let table = |rotate: f64| {
+            serde_json::json!({ "kind": "table", "table": { "cols": [50.0], "rows": [50.0], "cells": [{ "r0": 0, "r1": 0, "c0": 0, "c1": 0, "rotate": rotate, "paras": [] }] } })
+        };
+        doc["pages"][0]["shapes"][0] = table(0.0);
+        assert!(format_needed(&doc) <= before);
+        for turn in [90.0, 270.0] {
+            doc["pages"][0]["shapes"][0] = table(turn);
+            assert_eq!(format_needed(&doc), 23);
+            doc["pages"][0]["shapes"][0] = serde_json::json!({ "kind": "group", "children": [table(turn)] });
+            assert_eq!(format_needed(&doc), 23);
+        }
     }
 
     #[test]

@@ -374,6 +374,11 @@
       return out;
     };
     const gone = (el) => css(el).some((c) => c.display === 'none');
+    // (words on their side, 0.4.20: Word says it in the cell, Excel in a rule for its class. A browser
+    // drops what it doesn't know, so it is read from the text itself)
+    const turns = new Map();
+    for (const m of String(html).matchAll(/\.(xl\d+)\s*\{([^}]*)\}/gi)) { const v = /mso-rotate:\s*(-?\d+)/i.exec(m[2]); if (v) turns.set(m[1].toLowerCase(), +v[1]); }
+    const turnOf = (td) => { const m = /mso-rotate:\s*(-?\d+)/i.exec(td.getAttribute('style') || ''), v = m ? +m[1] : turns.get(String(td.className).toLowerCase()); return v === 90 ? 270 : v === -90 ? 90 : 0; };
     const back = (el, list) => { let v = colour(el.getAttribute('bgcolor')); for (const c of list) { const b = c.backgroundColor || c.background; if (b) v = colour(b); } return v; };
     const points = (el) => { const s = el.style && /^([\d.]+)(pt|px)$/.exec(el.style.width || ''), n = parseFloat(el.getAttribute('width')); return s ? +s[1] * (s[2] === 'px' ? 0.75 : 1) : n > 0 && !/%/.test(el.getAttribute('width')) ? n * 0.75 : 0; };
     // (the look round the cells: Excel says the font for the whole table)
@@ -412,6 +417,16 @@
         cell.paras = got ? got.paras : [];
         // (Excel puts numbers on the right without saying so)
         if (/^x:num|\sx:num/i.test(td.outerHTML.slice(0, 400)) || (/xl\d+/.test(td.className) && td.getAttribute('align') === 'right')) for (const p of cell.paras) if (!p.align) p.align = 'right';
+        const turn = turnOf(td);
+        if (turn) {
+          cell.rotate = turn;
+          // (Excel's alignments are the cell's own, whichever way the words run; ours go with the words)
+          if (/^xl\d+$/i.test(td.className)) {
+            const along = cell.valign, across = (cell.paras[0] && cell.paras[0].align) || 'left', up = turn === 270;
+            cell.valign = across === 'center' ? 'middle' : (across === 'right') === up ? 'bottom' : 'top';
+            for (const p of cell.paras) p.align = along === 'middle' ? 'center' : (along === 'bottom') === up ? 'left' : 'right';
+          }
+        }
         cells.push(cell);
         const w = points(td);
         if (w && wide === 1 && !given[c]) given[c] = w;
@@ -546,6 +561,8 @@
         if (back) css.push('background:' + back);
         const va = c.valign === 'middle' || c.valign === 'bottom' ? c.valign : 'top';
         css.push('vertical-align:' + va);
+        // (words on their side, as Word writes them, and the one way PowerPoint reads too: 0.4.20)
+        if (c.rotate) css.push('mso-rotate:' + (c.rotate === 270 ? 90 : -90));
         tds += `<td width="${px(w)}" valign="${va}"${back ? ` bgcolor="${back}"` : ''}${c.c1 > k ? ` colspan="${c.c1 - k + 1}"` : ''}${c.r1 > r ? ` rowspan="${c.r1 - r + 1}"` : ''} style="${css.join(';')}">${toHtml(c.paras && c.paras.length ? c.paras : [{ runs: [] }], { room: true, onWhite: !back })}</td>`;
       }
       rows.push(`<tr height="${px(t.rows[r])}" style="height:${num(t.rows[r])}pt">${tds}</tr>`);

@@ -22,6 +22,7 @@
     // (0.4.10: the letters these had, now that there are more controls beside them)
     inspage: 'PA', inspagemenu: 'PU', addtable: 'TA', addpic: 'PI', shapesbtn: 'SH', addrect: 'RE', addellipse: 'EL', addline: 'LI', addframe: 'PP', partsbtn: 'PG', calbtn: 'CA', borderbtn: 'BO', advbtn: 'AD', addtext: 'TB', addwa: 'WO', addsym: 'SY', dtbtn: 'DT', addlink: 'LN', addqr: 'QC', addfile: 'WF', filepick: 'WD', pnbtn: 'PN', addheader: 'HE', addfooter: 'FO',
     addpage: 'AP', duppage: 'DP', delpage: 'DE', pgsize: 'PS', pgport: 'PO', pgland: 'LA', pgw: 'PW', pgh: 'PH', pgbg: 'PB', pgbgnone: 'NO', bgbtn: 'BG', colschbtn: 'CO', fontschbtn: 'FO', pgborder: 'PA', pageup: 'MU', pagedown: 'MD', marginbtn: 'MA', guidebtn: 'GU', mastersbtn: 'MP', mastermode: 'EM',
+    cvt: 'AC', cvm: 'CC', cvb: 'AL', // (their names change with words on their side, 0.4.20)
     maillist: 'C', fieldbtn: 'I', mailfolder: 'P', mailprev: 'R', mailback: 'E', mailnext: 'N', mailgo: 'M', mailfirst: 'F', mailend: 'L', mailno: 'O', mailfind: 'D', mailskip: 'V',
   };
   let armed = false;   // Alt is down and nothing else has been pressed

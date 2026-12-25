@@ -37,6 +37,12 @@
 .op-table { position: absolute; left: 0; top: 0; border-collapse: collapse; table-layout: fixed; border-spacing: 0; }
 .op-table td { padding: 0; overflow: hidden; }
 .op-cell { width: 100%; }
+/* (0.4.20) words on their side in a cell: laid out flat, and turned once that is done */
+.op-table td.op-sided { position: relative; overflow: clip; }
+.op-sided > .op-turn > .op-cell { box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; }
+.op-cellroom { width: 0; }
+.op-turn.op-asit { width: max-content !important; }
+.op-turn.op-asit .op-para { hyphens: none; }
 .op-table td.op-rich { position: relative; isolation: isolate; }
 .op-cellbg { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: -1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 `;
@@ -4304,6 +4310,7 @@
     const table = el('table', 'op-table');
     wrap.appendChild(table);
     table.style.width = pt(t.cols.reduce((a, b) => a + b, 0));
+    table.opCols = t.cols.slice(); // (as drawn: layTurned)
     const cg = el('colgroup');
     for (const w of t.cols) {
       const c = el('col');
@@ -4339,7 +4346,8 @@
       // 0.1pt (Year 7 booklet p4, p17, p20, p21; no borders, p12: nothing added).
       const bw = (i) => (c.borders[i] ? c.borders[i].width / 2 : 0);
       const m = [c.margins[0] + bw(0) * (c.c0 === 0 ? 2 : 1), c.margins[1] + bw(1) * (c.r0 === 0 ? 2 : 1), c.margins[2] + bw(2) * (c1 === t.cols.length - 1 ? 2 : 1), c.margins[3] + bw(3) * (r1 === rows.length - 1 ? 2 : 1)];
-      td.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
+      const side = cellTurn(c);
+      if (!side) td.style.padding = `${pt(m[1])} ${pt(m[2])} ${pt(m[3])} ${pt(m[0])}`;
       td.style.verticalAlign = c.valign;
       if (c.fill) {
         // (a see-through fill: Cymru p78's cells are 50% pink over the white page)
@@ -4365,7 +4373,8 @@
       let cellW = -m[0] - m[2];
       for (let k = c.c0; k <= c1; k++) cellW += t.cols[k];
       const noHyphen = ctx.noHyphen;
-      ctx.noHyphen = !!t.no_hyphen || cellW < 30;
+      const run = side ? t.rows.slice(c.r0, r1 + 1).reduce((a, b) => a + b, 0) - m[1] - m[3] : cellW; // (how long its lines are)
+      ctx.noHyphen = !!t.no_hyphen || run < 30;
       const cellFlow = renderFlow(c.paras, ctx);
       ctx.noHyphen = noHyphen;
       cellFlow.opOwner = c;
@@ -4383,12 +4392,27 @@
       const fr0 = fp && fp.runs.find((r) => !r.object && r.size);
       // (...as far as the top border hasn't already moved it: with 1pt borders Calibri text sits
       // where the border puts it - Cymru p73 - and with none or hairlines lower - p11, Year 7 p12)
-      const lower = fr0 && FONTS[fr0.font] ? 0.22 * FONTS[fr0.font].gap * fr0.size - (m[1] - c.margins[1]) : 0;
+      const above = side === 90 ? 2 : side === 270 ? 0 : 1; // (the side the first line is at)
+      const lower = fr0 && FONTS[fr0.font] ? 0.22 * FONTS[fr0.font].gap * fr0.size - (m[above] - c.margins[above]) : 0;
       if (lower > 0.05) {
         inner.style.position = 'relative';
         inner.style.top = pt(lower);
       }
-      td.appendChild(inner);
+      if (side) {
+        // (the margins stay with the cell's sides, as those of a turned text box do)
+        const q = side === 90 ? [m[1], m[2], m[3], m[0]] : [m[3], m[0], m[1], m[2]];
+        inner.style.padding = `${pt(q[1])} ${pt(q[2])} ${pt(q[3])} ${pt(q[0])}`;
+        inner.style.justifyContent = c.valign === 'middle' ? 'center' : c.valign === 'bottom' ? 'flex-end' : 'flex-start';
+        if (inner.style.marginBottom) { cellFlow.style.marginBottom = inner.style.marginBottom; inner.style.marginBottom = ''; }
+        if (inner.style.top) { cellFlow.style.position = 'relative'; cellFlow.style.top = inner.style.top; inner.style.position = inner.style.top = ''; }
+        const turn = el('div', 'op-turn'), room = el('div', 'op-cellroom');
+        td.classList.add('op-sided');
+        td.opSide = { turn: side, c0: c.c0, c1, pad: [q[0] + q[2], q[1] + q[3]], high: t.rows.slice(c.r0, r1 + 1).reduce((a, b) => a + b, 0),
+          // (a person's name in the mail merge preview: whole, however long)
+          whole: !!window.OpenPub.mergeRow && c.paras.some((p) => p.runs.some((r) => /^merge:/.test(r.field || ''))) };
+        turn.appendChild(inner);
+        td.append(room, turn);
+      } else td.appendChild(inner);
       rows[c.r0].appendChild(td);
       if (c.borders.some((b) => b) || c.diagonal) drawn.push({ td, borders: c.borders, cell: c });
     }
@@ -4449,6 +4473,84 @@
       wrap.appendChild(svg);
     });
     return wrap;
+  }
+
+  const cellTurn = (c) => (c.rotate === 90 || c.rotate === 270 ? c.rotate : 0);
+  /**
+   * Words on their side in table cells (0.4.20; Cell.rotate, tools/makeprobe39.vbs): the lines run
+   * the way the cell is tall, so its row must be tall enough for them all to stand side by side in
+   * the column. (Publisher widens the column instead, and a file from it has those widths:
+   * builder.rs. Here the row grows, as for any other cell, and the columns stay as they were made.)
+   * Then each is laid out in a box as wide as the cell is tall, to be turned (turnText).
+   * `o`: for a page that is finished already, while its words are typed or once they have changed
+   * (app.js keepSides): `whole(cell)` - no word of this cell is cut in two; `widen` - a column too
+   * narrow for the lines a cell must have is made wider, as Publisher does.
+   */
+  function layTurned(root, o) {
+    const cells = [...root.querySelectorAll('td.op-sided')];
+    if (!cells.length) return;
+    const px = 96 / 72;
+    const across = (td) => { const w = td.closest('table').opCols; let a = 0; for (let k = td.opSide.c0; k <= td.opSide.c1; k++) a += w[k] || 0; return a; };
+    for (const td of cells) {
+      const s = td.opSide, room = td.querySelector(':scope > .op-cellroom'), turn = td.lastElementChild, inner = turn.firstElementChild, flow = inner.querySelector('.op-flow');
+      turn.style.transform = '';
+      // (the last line's extra spacing is a margin less than nothing)
+      const less = -(parseFloat(flow.style.marginBottom) || 0) * px;
+      let most = (across(td) - s.pad[1]) * px + less;
+      const tabs = [...flow.querySelectorAll('.op-tab')].filter((e) => e.opTab);
+      // (a pixel to spare: the widths from Publisher are exact)
+      const tall = (long) => {
+        turn.style.width = pt(long + s.pad[0]);
+        if (tabs.length) tabsAgain(tabs, turn);
+        return flow.offsetHeight;
+      };
+      const wide = (how) => { turn.classList.add('op-asit'); flow.style.width = how; const w = flow.offsetWidth / px + 1; flow.style.width = ''; turn.classList.remove('op-asit'); return w; };
+      const made = Math.max(1, s.high - s.pad[0]), words = () => Math.max(made, Math.min(1500, wide('min-content')));
+      const lone = s.whole || (o && o.whole && o.whole(td.opCell)) ? words() : made;
+      let long = lone;
+      inner.opOverflow = false;
+      if (tall(lone) > most + 1) {
+        // (as long as its longest line, at the most: past that nothing gets better. And a row that
+        // grows is as tall as its longest word: words are only cut where Publisher did)
+        let lo = words();
+        if (tabs.length) tall(3000); // (tabs as wide as they are when no line is broken)
+        let hi = Math.max(lo, Math.min(3000, wide('max-content')));
+        const least = tall(hi);
+        if (least > most + 1) {
+          // (fewer lines than there are can't be: the column is too narrow for them)
+          const short = (least - most) / px;
+          if (o && o.widen) { const t = td.closest('table'); t.opCols[s.c1] += short; t.querySelectorAll('col')[s.c1].style.width = pt(t.opCols[s.c1]); t.style.width = pt(t.opCols.reduce((a, b) => a + b, 0)); most += short * px; }
+          else inner.opOverflow = true;
+        }
+        const enough = Math.max(least, most + 1);
+        if (tall(lo) <= enough) hi = lo;
+        while (hi - lo > 0.5) { const mid = (lo + hi) / 2; if (tall(mid) <= enough) hi = mid; else lo = mid; }
+        long = hi;
+      }
+      // (up to a whole pixel: rows are laid out in those)
+      s.need = long + s.pad[0];
+      room.style.height = long > made ? Math.ceil(s.need * px - 0.01) + 'px' : '';
+    }
+    // (all the rows and columns have their sizes now)
+    const high = cells.map((td) => td.offsetHeight / px || td.opSide.high);
+    cells.forEach((td, i) => {
+      const s = td.opSide, turn = td.lastElementChild, h = Math.max(1, high[i], s.need), w = across(td);
+      turn.style.width = pt(h);
+      turn.style.height = pt(w);
+      turn.opTurn = s.turn === 90 ? `translateX(${pt(w)}) rotate(90deg)` : `translateY(${pt(h)}) rotate(-90deg)`;
+      const tabs = [...turn.querySelectorAll('.op-tab')].filter((e) => e.opTab);
+      if (tabs.length) tabsAgain(tabs, turn);
+      if (o) turn.style.transform = turn.opTurn;
+    });
+  }
+  /** Tab stops laid out again, for a line length that has changed (words on their side). */
+  function tabsAgain(tabs, node) {
+    const turned = [];
+    for (let n = node; n; n = n.parentElement && n.parentElement.closest('.op-shape')) if (n.style.transform) { turned.push([n, n.style.transform]); n.style.transform = 'none'; }
+    for (const e of tabs) e.style.width = '';
+    const k = node.offsetWidth ? node.getBoundingClientRect().width / node.offsetWidth * 96 / 72 : 96 / 72;
+    layoutTabs({ tabs: tabs.map((e) => ({ span: e, para: e.opTab.para, block: e.parentNode })), defaultTab: tabs[0].opTab.def, pxPerPt: () => k });
+    for (const [n, was] of turned) n.style.transform = was;
   }
 
   // Publisher doesn't show text that doesn't fit its frame: hide paragraphs that start below
@@ -5155,9 +5257,11 @@
     // tab stops need real layout: the caller attaches the page, then calls finish()
     pg.lang = 'en-GB';
     wrap.opFinish = () => {
+      layTurned(pg);
       layoutTabs(ctx);
       keepFitted(pg, ctx.pxPerPt());
       keepZone(pg, ctx.pxPerPt());
+      layTurned(pg); // (tabs have their widths now, and other cells their last lines)
       snapWraps(ctx.wrapFlows, ctx.pxPerPt());
       ctx.wrapFlows.length = 0;
       hideOverflow(pg);
@@ -5180,5 +5284,5 @@
     return span;
   }
 
-  window.OpenPub = { keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
+  window.OpenPub = { layTurned, keptFrom, coversFrame, drawnTurn, emptyLine, lettersOf, featureCss, solidBox, canBeSolid, canBeDouble, canBeBevelled, softLimit, wordLimit, runSpan, flowOn, dropText, textWidth, renderPage, naturalLineHeight, storyChains, sliceStory, releaseEmpty, prepareFonts, pageText, numbering, dateText, fieldText, DATE_FIELD, langTag, spellChecked };
 })();

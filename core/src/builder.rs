@@ -157,6 +157,10 @@ struct CellInfo {
     c1: u32,
     margins: [f64; 4],
     valign: u32,
+    /// the words are turned on their side (field 6: 2; tools/makeprobe39.vbs)
+    turned: bool,
+    /// the height and the width it was given for its words (fields 9 and 14), without its lines
+    needs: [f64; 2],
 }
 
 #[derive(Default, Debug)]
@@ -497,7 +501,7 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
                 for e in list(&bs, 2).unwrap_or(&[]) {
                     if let BVal::List(sub) = &e.val {
                         let g = |id: u8| int(sub, id).unwrap_or(0);
-                        cells.push(CellInfo { r0: g(1), r1: g(2), c0: g(3), c1: g(4), margins: [emu(g(0x0a)), emu(g(0x0c)), emu(g(0x0b)), emu(g(0x0d))], valign: g(7) & 0xff });
+                        cells.push(CellInfo { r0: g(1), r1: g(2), c0: g(3), c1: g(4), margins: [emu(g(0x0a)), emu(g(0x0c)), emu(g(0x0b)), emu(g(0x0d))], valign: g(7) & 0xff, turned: g(6) == 2, needs: [emu(g(9)), emu(g(14))] });
                     }
                 }
                 info.cells.insert(*seq, cells);
@@ -600,6 +604,35 @@ fn parse_contents(d: &[u8]) -> ContentsInfo {
         }
     }
     info
+}
+
+/// Makes rows (or columns) bigger, where words on their side need more than they have: `needs` has
+/// the first and last row of each cell, and what it needs. A merged cell adds what is still missing
+/// after the smaller ones, to its last row. Publisher keeps the sizes from before the words were turned.
+fn grow(sizes: &mut [f64], mut needs: Vec<(u32, u32, f64)>) {
+    needs.sort_by_key(|(first, last, _)| last.saturating_sub(*first));
+    for (first, last, need) in needs {
+        let (a, b) = (first as usize, last as usize);
+        if a > b || b >= sizes.len() || !need.is_finite() || need > 4000.0 {
+            continue;
+        }
+        let short = need - sizes[a..=b].iter().sum::<f64>();
+        if short > 0.0 {
+            sizes[b] += short;
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rows_and_columns_grow_for_turned_words() {
+    let mut s = [70.0, 70.0, 50.0];
+    grow(&mut s, vec![(0, 0, 74.0), (1, 2, 130.0), (0, 2, 100.0), (2, 3, 900.0)]);
+    assert_eq!(s, [74.0, 70.0, 60.0]);
+    // (the merged cell comes first in the file, and needs no more than the other gives)
+    let mut s = [24.0; 3];
+    grow(&mut s, vec![(0, 2, 100.0), (0, 0, 48.0)]);
+    assert_eq!(s, [48.0, 24.0, 28.0]);
 }
 
 /// A cell with a diagonal is two cells in the file, one for each half, each with its own words.
@@ -1589,6 +1622,7 @@ impl<'a> Conv<'a> {
         let info = self.info;
         let t = info.tables.get(&seq)?;
         let cells_info = t.cells_seq.and_then(|c| info.cells.get(&c)).cloned().unwrap_or_default();
+        let (mut taller, mut wider) = (Vec::new(), Vec::new());
         let mut cells = Vec::new();
         let story_range = story.and_then(|id| self.stories.get(&id).copied());
         let ends: Vec<usize> = match (story_range, self.text.as_ref()) {
@@ -1598,6 +1632,7 @@ impl<'a> Conv<'a> {
         let styles = self.cell_shapes.get(&seq).cloned().unwrap_or_default();
         let borders = self.border_shapes.get(&seq).cloned().unwrap_or_default();
         let mut upward = false;
+        let (mut cols, mut rows) = (t.col_w.clone(), t.row_h.clone());
         for (i, ci) in cells_info.iter().enumerate() {
             let mut paras = Vec::new();
             if let (Some((_, a, b)), Some(cx)) = (story_range, self.text.as_ref()) {
@@ -1616,15 +1651,24 @@ impl<'a> Conv<'a> {
                 2 => "bottom",
                 _ => "top",
             };
-            let mut cell = Cell { r0: ci.r0, r1: ci.r1.max(ci.r0), c0: ci.c0, c1: ci.c1.max(ci.c0), margins: ci.margins, valign: valign.into(), fill: None, borders: [None, None, None, None], paras, diagonal: None, diagonal_up: false, exact: None };
+            let mut cell = Cell { r0: ci.r0, r1: ci.r1.max(ci.r0), c0: ci.c0, c1: ci.c1.max(ci.c0), margins: ci.margins, valign: valign.into(), fill: None, borders: [None, None, None, None], paras, diagonal: None, diagonal_up: false, rotate: if ci.turned { 90.0 } else { 0.0 }, exact: None };
             if let Some(cs) = styles.get(&(i as u32)).copied() {
                 cell.fill = self.cell_fill(cs);
             }
             // each side takes the last border segment drawn over it; a diagonal is one more
             let (r0, r1, c0, c1) = (cell.r0, cell.r1.saturating_add(1), cell.c0, cell.c1.saturating_add(1));
+            // (the side of a merged cell can be in pieces, one to a row or column: it has a line
+            // when they reach from end to end - tools/makeprobe39.vbs. 0.4.20)
+            let mut pieces: [Vec<(u32, u32, Option<Line>)>; 4] = Default::default();
             for b in &borders {
                 let Some((_, kind, [br0, bc0, br1, bc1])) = b.border_ref else { continue };
                 let line = self.border_line(b);
+                let (at, from, to, sides, ends) = if kind == 1 { (br0, bc0, bc1, [(r0, 1), (r1, 3)], (c0, c1)) } else { (bc0, br0, br1, [(c0, 0), (c1, 2)], (r0, r1)) };
+                if matches!(kind, 1 | 2) && from < ends.1 && to > ends.0 && (from > ends.0 || to < ends.1) {
+                    for (_, side) in sides.iter().filter(|(edge, _)| *edge == at) {
+                        pieces[*side as usize].push((from, to, line.clone()));
+                    }
+                }
                 if kind == 1 && bc0 <= c0 && bc1 >= c1 {
                     if br0 == r0 {
                         cell.borders[1] = line.clone();
@@ -1646,12 +1690,36 @@ impl<'a> Conv<'a> {
                     cell.diagonal_up = upward && cell.diagonal.is_some();
                 }
             }
+            for (side, mut parts) in pieces.into_iter().enumerate() {
+                let (from, to) = if side % 2 == 1 { (c0, c1) } else { (r0, r1) };
+                parts.sort_by_key(|p| p.0);
+                let reach = parts.iter().filter(|p| p.2.is_some()).fold(from, |at, p| if p.0 <= at { at.max(p.1) } else { at });
+                if cell.borders[side].is_none() && reach >= to {
+                    cell.borders[side] = parts.into_iter().find_map(|p| p.2);
+                }
+            }
+            // Publisher widens a column for turned words, and keeps the height their row had: the
+            // sizes stored for the table are those from before (tools/makeprobe39.vbs)
+            if ci.turned {
+                let line = |k: usize| cell.borders[k].as_ref().map_or(0.0, |l| l.width);
+                let (last_row, last_col) = (cell.r1 as usize + 1 >= rows.len(), cell.c1 as usize + 1 >= cols.len());
+                let half = |edge: bool| if edge { 1.0 } else { 0.5 };
+                taller.push((cell.r0, cell.r1, ci.needs[0] + line(1) * half(cell.r0 == 0) + line(3) * half(last_row)));
+                wider.push((cell.c0, cell.c1, ci.needs[1] + line(0) * half(cell.c0 == 0) + line(2) * half(last_col)));
+            }
             match cells.iter_mut().find(|c: &&mut Cell| (c.r0, c.c0, c.r1, c.c1) == (cell.r0, cell.c0, cell.r1, cell.c1)) {
-                Some(first) => join_halves(first, cell.paras, upward),
+                Some(first) => {
+                    if first.paras.iter().all(|p| p.runs.iter().all(|r| r.inline.is_none() && r.text.trim().is_empty())) {
+                        first.rotate = cell.rotate; // (the only words there are)
+                    }
+                    join_halves(first, cell.paras, upward)
+                }
                 None => cells.push(cell),
             }
         }
-        Some(Table { cols: t.col_w.clone(), rows: t.row_h.clone(), cells, no_hyphen: story.is_some_and(|id| info.no_hyphen.contains(&id)), exact_rows: None })
+        grow(&mut rows, taller);
+        grow(&mut cols, wider);
+        Some(Table { cols, rows, cells, no_hyphen: story.is_some_and(|id| info.no_hyphen.contains(&id)), exact_rows: None })
     }
 
     fn cell_fill(&mut self, cs: &EShape) -> Option<Fill> {

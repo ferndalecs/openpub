@@ -2467,7 +2467,31 @@ impl<'a> Exporter<'a> {
                     let mut m = c.margins;
                     // (where Word stands text in its lines: `settle`, as in a text frame)
                     let mut paras = c.paras.clone();
-                    m[1] = (m[1] - self.settle(&mut paras, &[])).max(0.0);
+                    // (the first line of words on their side is at the cell's right, or left: 0.4.20)
+                    let first = if c.rotate == 90.0 { 2 } else if c.rotate == 270.0 { 0 } else { 1 };
+                    m[first] = (m[first] - self.settle(&mut paras, &[])).max(0.0);
+                    // (Word gives a whole row the biggest margins at the top and bottom of any of its
+                    // cells, and the cells laid out line by line beside this one have none: the words
+                    // keep the room themselves)
+                    if laid.is_some() && c.rotate != 0.0 {
+                        for p in &mut paras {
+                            let (start, end) = if c.rotate == 90.0 { (m[1], m[3]) } else { (m[3], m[1]) };
+                            // (Word counts its own tab stops from the cell's edge: the words' own are said)
+                            if p.runs.iter().any(|r| r.text.contains('\t')) {
+                                let step = if self.doc.default_tab > 1.0 { self.doc.default_tab } else { 36.0 };
+                                let long = t.exact_rows.as_ref().and_then(|q| q.get(r0..=r1)).map_or(0.0, |q| q.iter().sum::<f64>()) - start - end - p.right;
+                                let from = p.tabs.iter().map(|t| t.pos).fold(if p.bullet.is_some() { p.left } else { 0.0 }, f64::max);
+                                let own = (1..=50).map(|k| k as f64 * step).filter(|x| *x > from + 0.01 && *x < long);
+                                let own: Vec<_> = own.map(|pos| crate::model::Tab { pos, align: "left".into(), ..Default::default() }).collect();
+                                p.tabs.extend(own);
+                            }
+                            p.left += start;
+                            p.right += end;
+                            p.tabs.iter_mut().for_each(|t| t.pos += start);
+                        }
+                        m[1] = 0.0;
+                        m[3] = 0.0;
+                    }
                     settled = Some(paras);
                     let _ = write!(
                         o,
@@ -2477,6 +2501,11 @@ impl<'a> Exporter<'a> {
                         tw(m[3]),
                         tw(m[2])
                     );
+                    if c.rotate == 90.0 {
+                        o.push_str("<w:textDirection w:val=\"tbRl\"/>");
+                    } else if c.rotate == 270.0 {
+                        o.push_str("<w:textDirection w:val=\"btLr\"/>");
+                    }
                     match c.valign.as_str() {
                         "middle" => o.push_str("<w:vAlign w:val=\"center\"/>"),
                         "bottom" => o.push_str("<w:vAlign w:val=\"bottom\"/>"),
@@ -2512,7 +2541,10 @@ impl<'a> Exporter<'a> {
                             Some(p) if !p.spacing_exact && p.spacing > 1.0 && p.runs.iter().all(|r| r.object.is_none()) => {
                                 let default_tab = if self.doc.default_tab > 1.0 { self.doc.default_tab } else { 36.0 };
                                 let lh = p.runs.first().map(|r| self.m.line_height(p, r)).unwrap_or(0.0);
-                                let ph = self.m.para_height(p, width - c.margins[0] - c.margins[2], default_tab);
+                                // (words on their side run the way the cell is tall)
+                                let high = |rows: &[f64]| rows.get(r0..=r1).map_or(0.0, |q| q.iter().sum::<f64>()) - c.margins[1] - c.margins[3];
+                                let long = if c.rotate == 0.0 { width - c.margins[0] - c.margins[2] } else { high(t.exact_rows.as_deref().unwrap_or(&t.rows)) };
+                                let ph = self.m.para_height(p, long.max(1.0), default_tab);
                                 lh > 0.0 && ph <= lh * 1.05
                             }
                             _ => false,
@@ -3693,6 +3725,43 @@ mod tests {
         let run = Run { text: words.into(), font: font.into(), size: 12.0, color: "#000000".into(), ..Default::default() };
         let para = Para { align: "left".into(), spacing: 1.0, runs: vec![run], ..Default::default() };
         Shape { kind: "text".into(), shape_type: 202, x: 50.0, y: 50.0, w: 200.0, h: 60.0, text: Some(TextBody { margins: [2.88; 4], valign: "top".into(), columns: 1, paras: vec![para], ..Default::default() }), ..Default::default() }
+    }
+
+    /// Words on their side in a cell (0.4.20) keep their direction in Word, before the alignment
+    /// (the order Word asks for); a cell that isn't turned says nothing about it.
+    #[test]
+    fn turned_cells_go_to_word() {
+        use crate::model::{Cell, Table};
+        let dir = std::env::temp_dir().join(format!("opub-side-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cell = |c: u32, rotate: f64| {
+            let paras = text_box("Calibri", "Monday").text.unwrap().paras;
+            Cell { c0: c, c1: c, margins: [2.88; 4], valign: "middle".into(), rotate, paras, ..Default::default() }
+        };
+        let table = Table { cols: vec![40.0; 3], rows: vec![90.0], cells: vec![cell(0, 0.0), cell(1, 90.0), cell(2, 270.0)], ..Default::default() };
+        let shape = Shape { kind: "table".into(), x: 50.0, y: 50.0, w: 120.0, h: 90.0, table: Some(table), ..Default::default() };
+        let doc = Document { width: 595.0, height: 842.0, pages: vec![Page { shapes: vec![shape], ..Default::default() }], ..Default::default() };
+        let path = dir.join("a.docx");
+        export_docx(&doc, &path).unwrap();
+        let xml = part(&path, "word/document.xml").unwrap();
+        let cells: Vec<&str> = xml.split("<w:tc>").skip(1).collect();
+        assert_eq!(cells.len(), 3);
+        assert!(!cells[0].contains("textDirection"));
+        assert!(cells[1].contains("</w:tcMar><w:textDirection w:val=\"tbRl\"/><w:vAlign w:val=\"center\"/>"));
+        assert!(cells[2].contains("</w:tcMar><w:textDirection w:val=\"btLr\"/><w:vAlign w:val=\"center\"/>"));
+        // looks the same: the margins at the ends of the lines are the words' own, and so are the tab
+        // stops, which Word would count from the cell's edge
+        let mut doc = doc;
+        let table = doc.pages[0].shapes[0].table.as_mut().unwrap();
+        table.exact_rows = Some(vec![90.0]);
+        table.cells[1].paras[0].runs[0].text = "A\tB".into();
+        export_docx(&doc, &path).unwrap();
+        let xml = part(&path, "word/document.xml").unwrap();
+        let turned = xml.split("<w:tc>").nth(2).unwrap();
+        assert!(turned.contains("<w:top w:w=\"0\" w:type=\"dxa\"/>") && turned.contains("<w:bottom w:w=\"0\" w:type=\"dxa\"/>"));
+        let stops: Vec<&str> = turned.split("w:pos=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+        assert_eq!(stops, ["778", "1498"]); // (36 and 72 pt, and the margin of 2.88)
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A page's texture, or a picture cut to the page and seen through, goes to Word as it looks.
