@@ -159,8 +159,18 @@ fn format_needed(doc: &serde_json::Value) -> u32 {
             })
         })
     };
+    // (format 22) a bullet with a size of its own
+    fn sized_bullet(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter().any(sized_bullet),
+            serde_json::Value::Object(o) => o.get("bullet").and_then(|b| b.get("size")).is_some_and(|s| s.is_number()) || o.values().any(sized_bullet),
+            _ => false,
+        }
+    }
     // (format 7) no page number on the first page
-    let needed = if arranged(doc) {
+    let needed = if sized_bullet(doc) {
+        22
+    } else if arranged(doc) {
         21
     } else if textured_page(doc) {
         20
@@ -463,6 +473,18 @@ mod tests {
 
     /// Letters spaced or lined up in WordArt, and words on one side of a shape (0.4.13): older
     /// versions would leave these out. A picture border's design is only a note, and needs nothing.
+    #[test]
+    fn a_bullets_own_size_is_format_22() {
+        let mut doc = serde_json::to_value(doc_with_wordart(136)).unwrap();
+        let before = format_needed(&doc);
+        assert!(before < 22);
+        let para = |size: serde_json::Value| serde_json::json!({ "align": "left", "bullet": { "text": "\u{2022}", "size": size }, "runs": [] });
+        doc["pages"][0]["shapes"][0]["text"] = serde_json::json!({ "paras": [para(serde_json::Value::Null)] });
+        assert_eq!(format_needed(&doc), before);
+        doc["pages"][0]["shapes"][0]["text"]["paras"][0] = para(serde_json::json!(10.0));
+        assert_eq!(format_needed(&doc), 22);
+    }
+
     #[test]
     fn arrangements_are_kept() {
         let path = std::env::temp_dir().join(format!("opub-arr-{}.opub", std::process::id()));

@@ -598,11 +598,14 @@
   /** Takes the typing up in the linked box that has a place of the story now (`at`: from a to b). */
   function resumeStory(t, at) {
     if (!sel || sel.shape !== t.shape) return;
+    // (the start of a box is the end of the one before too: the cursor stays in its own)
+    if (sheets[t.page]) renderSheet(sheets[t.page]);
+    const own = chainFlow(t.page, t.shape), r0 = own && own.opOwner._range && own.opOwner._range[0], atStart = !!r0 && r0.p === at.b.p && r0.o === at.b.o;
     for (const f of chainOf(t.shape) || []) {
       if (!sheets[f.page]) continue;
       renderSheet(sheets[f.page]);
       const flow = chainFlow(f.page, f.shape), r = flow && flow.opOwner._range;
-      if (!r || (r[1] && (at.b.p > r[1].p || (at.b.p === r[1].p && at.b.o > r[1].o)))) continue;
+      if (!r || (r[1] && (at.b.p > r[1].p || (at.b.p === r[1].p && (at.b.o > r[1].o || (at.b.o === r[1].o && (r[1].o === 0 || atStart))))))) continue;
       const here = (q) => (q.p < r[0].p || (q.p === r[0].p && q.o < r[0].o) ? { p: 0, o: 0 } : { p: q.p - r[0].p, o: q.p === r[0].p ? q.o - r[0].o : q.o });
       if (f.shape !== t.shape) select(f.page, f.shape);
       startEdit(f.page, f.shape, flow, null, { a: here(at.a), b: here(at.b) });
@@ -3260,6 +3263,7 @@
     if (editing) editing.changed = true;
     if (editing && e && e.inputType === 'insertParagraph') {
       oneDrop();
+      oneStart();
       const ps = [...editing.flow.querySelectorAll('.op-goeson')]; // (Enter copies the class: only the last goes on)
       ps.slice(0, -1).forEach((p) => p.classList.remove('op-goeson'));
     }
@@ -3275,9 +3279,9 @@
     // an empty line held beside a shape (render.js keepEmptyLines) flows normally once typed in
     if (editing) for (const p of editing.flow.querySelectorAll('.op-kept')) if (p.textContent.trim()) OpenPub.releaseEmpty(p);
     // (typed in or beside a drop cap: the letters that are large may be others now)
-    if (editing && !(e && e.isComposing) && staleDrop()) refreshEdit();
+    if (editing && !editing.piece && !(e && e.isComposing) && staleDrop()) refreshEdit();
   }
-  const hasDrop = (d) => !!(d.dataset && d.dataset.p && d.dataset.p.includes('"drop"'));
+  const hasDrop = (d) => !!(d.dataset && d.dataset.p && d.dataset.p.includes('"drop"') && JSON.parse(d.dataset.p).drop);
   /** Enter in a paragraph with a drop cap: only the part with the words' start keeps it. */
   function oneDrop() {
     const c = caretNow();
@@ -3288,6 +3292,15 @@
     delete p.drop;
     d.dataset.p = JSON.stringify(p);
     d.style.paddingTop = '';
+  }
+  /** Enter in a line that a list starts again at: only the first of the two does (0.4.15). */
+  function oneStart() {
+    const c = caretNow(), divs = paraDivs(editing.flow), now = c && divs[c.a.p], before = c && divs[c.a.p - 1];
+    if (!now || !before || !now.dataset.p || !before.dataset.p) return;
+    const p = JSON.parse(now.dataset.p), q = JSON.parse(before.dataset.p);
+    if (!p.bullet || p.bullet.start == null || !q.bullet || q.bullet.start !== p.bullet.start) return;
+    delete p.bullet.start;
+    now.dataset.p = JSON.stringify(p);
   }
   /** Whether a drop cap being typed at doesn't show the letters it should. */
   function staleDrop() {
@@ -3327,6 +3340,19 @@
    * clipboard data, only Ctrl+V can. */
   let textClip = null;
   const styleOf = (p) => { const o = Object.assign({}, p); delete o.runs; return o; };
+  /** A paragraph of a linked box as it is in the story: the part a box shows has no bullet or
+   * space of its own where it was cut (`_cut`, from sliceStory; 0.4.15). */
+  const wholePara = (p) => { if (!p || !p._cut) return p; const o = Object.assign({}, p, p._cut); delete o._cut; return o; };
+  /** ...and as lines put in beside it are: a list doesn't start again there. */
+  const besidePara = (p) => {
+    const o = wholePara(p);
+    if (!p || !p._cut || !('first' in p._cut)) return o;
+    delete o.drop;
+    if (o.bullet && o.bullet.start != null) { o.bullet = Object.assign({}, o.bullet); delete o.bullet.start; }
+    return o;
+  };
+  /** Before a paragraph's settings are changed: the part of it shown has its own back. */
+  const uncut = (p) => { if (p._cut) { Object.assign(p, p._cut); delete p._cut; } };
   /** A paragraph's runs split at a character offset (as the editor counts): [before, after]. */
   function splitRuns(runs, o) {
     const left = [], right = [];
@@ -3356,7 +3382,7 @@
       if (p === c.b.p) runs = splitRuns(runs, c.b.o)[0];
       if (p === c.a.p) runs = splitRuns(runs, c.a.o)[1];
       runs = fullRuns(runs).filter((r) => !r.object);
-      out.push(Object.assign(styleOf(all[p]), { runs: runs.length ? runs : [Object.assign({}, all[p].runs[0], { text: '' })] }));
+      out.push(Object.assign(styleOf(besidePara(all[p])), { runs: runs.length ? runs : [Object.assign({}, all[p].runs[0], { text: '' })] }));
     }
     return out;
   }
@@ -3400,6 +3426,7 @@
     ['Other letters', 'ç ñ ß æ ø å œ Ç Ñ Æ Ø Å'],
     ['Punctuation', '‘ ’ “ ” – — … • · « » ¡ ¿'],
     ['Money and maths', '£ € $ ¢ ¥ ° ± × ÷ ≈ ≠ ≤ ≥ ½ ¼ ¾ ² ³ √ ∞ π µ'],
+    ['More maths', '₅ ₆ ₇ ₈ ₉ ₊ ₋ ⁵ ⁶ ⁷ ⁸ ⁹ ∑ ∫ ≡ ∩ ∪ ⊂ ⊆ ∈ ∉ ∅ ⅛ ⅜ ⅝ ⅞ ∛ ∆ ∇ ∂ ∀ ∃ ⇒ ⇔'],
     ['Greek and science', 'α β γ δ ε θ λ σ φ ω Δ Σ Ω ₀ ₁ ₂ ₃ ₄ ⁰ ⁴ ⁻ ⁺ ⇌ ∝ ∴ ∠ ∥ ⅓ ⅔'],
     ['Signs', '© ® ™ § ¶ † ✓ ✗ ★ ☆ ♥ ☺ ☹ ♪ ☀ ☂ ✈ ☎ ✉ ← → ↑ ↓ ↔'],
   ];
@@ -3425,7 +3452,38 @@
     };
     group('Recently used', recentSymbols);
     for (const [title, s] of SYMBOLS) group(title, s.split(' '));
+    // (0.4.15) any other sign there is
+    const other = mk('label', 'popfield', 'Any other sign '), sign = mk('input', '');
+    Object.assign(sign, { type: 'text', id: 'symother', maxLength: 12, autocomplete: 'off', spellcheck: false });
+    sign.setAttribute('aria-label', 'Any other sign, or its code');
+    other.title = 'Type or paste a sign and press Enter, or type its code: 221B is the cube root sign';
+    sign.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const ch = signOf(sign.value);
+      if (!ch) { showNotes(['That isn\u2019t a sign or the code of one. Paste the sign itself, or type a code such as 221B.'], 6000); return; }
+      closeMenus();
+      resumeTyping();
+      insertSymbol(ch);
+    });
+    sign.addEventListener('blur', () => { const ed = waEdit; if (ed) setTimeout(() => { if (waEdit === ed && document.activeElement !== ed.ta && document.activeElement !== $('symother')) endWordArt(); }, 0); });
+    other.appendChild(sign);
+    pop.appendChild(other);
     pop.appendChild(mk('p', 'symtip', 'While typing: Ctrl+Shift+6 then a letter for ŵ, ŷ, â...; Ctrl+\' then a letter for é.'));
+  }
+  /** The sign typed or pasted in a box, or the one a code (221B, U+221B) stands for; '' for neither. */
+  function signOf(v) {
+    v = String(v || '').trim();
+    const code = v.match(/^(?:U\+|0x|&#x)?([0-9a-f]{4,6});?$/i);
+    if (code) {
+      const n = parseInt(code[1], 16);
+      if (n < 0xa1 || n > 0x10ffff || (n >= 0xd800 && n < 0xe000)) return '';
+      const ch = String.fromCodePoint(n);
+      return /[\p{C}\p{Z}]/u.test(ch) && !/\p{Co}/u.test(ch) ? '' : ch;
+    }
+    const all = [...v.replace(/[\ufe0e\ufe0f]/g, '')];
+    return all.length === 1 && !/[\p{C}\p{Z}]/u.test(all[0]) ? all[0] : '';
   }
   /** Puts a symbol where the cursor is (in text on the page, or WordArt's words); with a text box
    * or WordArt selected but not being typed in, at the end of its text. */
@@ -3674,7 +3732,7 @@
       indent(e.shiftKey ? -1 : 1);
     } else if (ctrl && 'biu'.includes(key) && key.length === 1) {
       e.preventDefault();
-      format({ [{ b: 'bold', i: 'italic', u: 'underline' }[key]]: 'toggle' });
+      (key === 'u' ? toggleUnderline() : format({ [key === 'b' ? 'bold' : 'italic']: 'toggle' }));
     } else if (e.key === 'F3' && e.shiftKey) {
       e.preventDefault();
       cycleCase();
@@ -3775,6 +3833,7 @@
       if (typeof b.font === 'string') o.bullet.font = b.font.slice(0, 64);
       if (Number.isInteger(b.number) && b.number >= 0 && b.number <= 20) o.bullet.number = b.number;
       if (Number.isInteger(b.start) && b.start >= 1 && b.start <= 32767) o.bullet.start = b.start;
+      if (b.size > 0) o.bullet.size = numIn(b.size, 1, 999, 11);
       if (['.', ')', '()', ':', ''].includes(b.separator)) o.bullet.separator = b.separator;
     }
     if (Array.isArray(p.tabs)) {
@@ -3806,7 +3865,7 @@
   /** What web/paste.js read, as OpenPub's own paragraphs. */
   function pastedParas(list, baseRun, basePara) {
     return list.map((p) => {
-      const st = Object.assign({}, DEFAULT_PARA, styleOf(basePara || {}));
+      const st = Object.assign({}, DEFAULT_PARA, styleOf(besidePara(basePara) || {}));
       if (p.align) st.align = p.align;
       if (p.list) {
         const had = !!st.bullet;
@@ -3838,6 +3897,9 @@
     const ps = owner.paras;
     const pa = Math.min(a.p, ps.length - 1), pb = Math.min(Math.max(b.p, pa), ps.length - 1);
     const first = ps[pa], last = ps[pb];
+    // (lines put into a list that starts again here go on counting: only its first line starts it)
+    const goesOn = (p) => (p.bullet && p.bullet.start != null ? Object.assign({}, p, { bullet: Object.assign({}, p.bullet, { start: undefined }) }) : p);
+    if (first.bullet) add = add.map((p, i) => (i && p.bullet === first.bullet ? goesOn(p) : p));
     const head = fullRuns(splitRuns(first.runs, a.o)[0]), tail = fullRuns(splitRuns(last.runs, pb === pa && b.o < a.o ? a.o : b.o)[1]);
     const blank = Object.assign({}, runAt(owner, a) || first.runs[0] || DEFAULT_RUN, { text: '' });
     delete blank.object;
@@ -3857,7 +3919,11 @@
       // paragraph it stays, as in Word)
       if (head.length) out[0] = Object.assign(styleOf(first), { runs: [...head, ...out[0].runs] });
       end = { p: pa + L, o: len(fullRuns(out[L].runs)) };
-      if (tail.length) out[L] = Object.assign(styleOf(last), { runs: [...out[L].runs, ...tail] });
+      // (put in before the line's words, they may have taken its place: it still starts the list)
+      const kept = first.bullet && out[0].bullet && out[0].bullet.start === first.bullet.start;
+      if (tail.length) out[L] = Object.assign(pa === pb && kept ? goesOn(styleOf(last)) : styleOf(last), { runs: [...out[L].runs, ...tail] });
+      // (only one has the large first letter: the first, or the rest when others came before it)
+      for (let i = 1; i <= L; i++) if (!(i === L && tail.length) || (pa === pb && out[0].drop)) delete out[i].drop;
       for (const p of out) p.runs = fill(fullRuns(p.runs));
     }
     ps.splice(pa, pb - pa + 1, ...out);
@@ -3928,7 +3994,7 @@
     if (got.text) {
       const r = Object.assign({}, DEFAULT_RUN, base);
       for (const k of ['object', 'field', 'link', 'inline']) delete r[k];
-      return got.text.map((t) => Object.assign({}, DEFAULT_PARA, styleOf(para || {}), { runs: [safeRun(Object.assign({}, r, { text: t }))] }));
+      return got.text.map((t) => Object.assign({}, DEFAULT_PARA, styleOf(besidePara(para) || {}), { runs: [safeRun(Object.assign({}, r, { text: t }))] }));
     }
     return got.paras.map((p) => {
       // (a table wider than the box: its columns are drawn in)
@@ -3977,7 +4043,14 @@
     const { page, shape, owner } = place;
     let add = fileParas(got, runAt(owner, place.a), owner.paras[Math.min(place.a.p, owner.paras.length - 1)], shape.text ? lineRoom(shape) : 0);
     if (place.after) add = [Object.assign({}, DEFAULT_PARA, { runs: [Object.assign({}, runAt(owner, place.a) || DEFAULT_RUN, { text: '' })] }), ...add];
+    // (a paragraph that began in the box before, or goes on in the next, keeps its own settings)
+    const cut = place.linked && owner._range, was = cut ? owner.paras.map(styleOf) : [];
     insertParas(owner, place.a, place.b, add);
+    if (was.length) {
+      const ps = owner.paras, keep = (i, st) => { ps[i] = Object.assign({}, st, { runs: ps[i].runs }); }, top = cut[0].o > 0;
+      if (top && place.a.p === 0) keep(0, was[0]);
+      if (cut[1] && cut[1].o > 0 && place.b.p >= was.length - 1 && !(ps.length === 1 && top)) keep(ps.length - 1, was[was.length - 1]);
+    }
     if (place.linked) commitViews([owner]);
     const pages = storyPagesOf([shape]) || [page];
     for (const i of pages) if (i !== page) redraw(i);
@@ -4170,7 +4243,25 @@
     ed.sel0 = caretNow();
   }
   /** Puts text in at the cursor as a piece of its own (something pasted, a symbol). */
-  function insertPiece(text) { pieceOf(() => document.execCommand('insertText', false, text)); }
+  function insertPiece(text) {
+    const from = editing && caretNow();
+    pieceOf(() => {
+      document.execCommand('insertText', false, text);
+      const to = from && /\n/.test(text) && caretNow();
+      if (!to) return;
+      // (the lines after the first copy its settings: the list doesn't start again at each, and
+      // they have no large first letter)
+      const divs = paraDivs(editing.flow), at = Math.min(from.a.p, from.b.p), set = (d) => (d && d.dataset.p ? JSON.parse(d.dataset.p) : {}), own = set(divs[at]);
+      const start = own.bullet ? own.bullet.start : null;
+      if (start == null && !own.drop) return;
+      for (let i = at + 1; i <= to.b.p && i < divs.length; i++) {
+        const p = divs[i].dataset.p ? set(divs[i]) : clone(own);
+        if (start != null && p.bullet && p.bullet.start === start) delete p.bullet.start;
+        if (own.drop && p.drop) { delete p.drop; divs[i].style.paddingTop = ''; }
+        divs[i].dataset.p = JSON.stringify(p);
+      }
+    });
+  }
   /** Takes the selected words out, as a step of its own (what was typed just before stays). */
   function deletePiece() { pieceOf(() => document.execCommand('delete')); }
   function pieceOf(change) {
@@ -4183,6 +4274,7 @@
     ed.kind = 'piece';
     ed.gap = false;
     ed.moved = false;
+    if (editing === ed && staleDrop()) refreshEdit();
   }
   /** Corrects what was just typed, as Publisher's AutoCorrect does (0.4.8; the rules are in
    * options.js, each can be turned off under File > Options). A correction is a step of its own:
@@ -4337,6 +4429,48 @@
     return out;
   }
 
+  // what the text buttons show, and so compare: of a run, and (as "p.align"...) of a paragraph
+  const RUN_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'underline_style', 'strike', 'script', 'color', 'caps', 'effect', 'tracking', 'highlight', 'letters', 'lang'];
+  const PARA_KEYS = ['align', 'left', 'right', 'first', 'before', 'after', 'spacing', 'spacing_exact'];
+  /** What isn't the same all through the words that are selected (0.4.15): Publisher leaves the
+   * font and the size empty then, and the first press of Bold makes all of it bold. */
+  function differing() {
+    const out = new Set();
+    let r0 = null, p0 = null, any = false;
+    const val = (r, k) => (k === 'lang' ? r.lang || 0x809 : r[k] || 0);
+    const kind = (b) => (!b ? '' : b.number != null ? 'n' + b.number : 'b' + b.text);
+    const one = (p, a, b, line) => {
+      let pos = 0, seen = false;
+      p = wholePara(p);
+      for (const r of p.runs) {
+        const n = visLen(r), here = Math.min(b, pos + n) > Math.max(a, pos);
+        pos += n;
+        if (r.object || !here) continue;
+        seen = true;
+        if (!r0) r0 = r; else for (const k of RUN_KEYS) if (val(r, k) !== val(r0, k)) out.add(k);
+      }
+      if (!seen) return; // (an empty line doesn't count)
+      any = true;
+      if (!p0) { p0 = p; out.para = p; out.run = r0; out.line = line; return; }
+      for (const k of PARA_KEYS) if ((p[k] || 0) !== (p0[k] || 0)) out.add('p.' + k);
+      if (kind(p.bullet) !== kind(p0.bullet)) out.add('p.bullet');
+      if (((p.bullet && p.bullet.size) || 0) !== ((p0.bullet && p0.bullet.size) || 0)) out.add('p.bsize');
+    };
+    if (textSel) {
+      if (noRange(textSel)) return out;
+      const ps = editing ? readFlow(editing.flow, editing.owner.paras) : textSel.owner.paras, { a, b } = textSel;
+      for (let i = a.p; i <= Math.min(b.p, ps.length - 1); i++) one(ps[i], i === a.p ? a.o : 0, i === b.p ? b.o : 1e9, i);
+    } else for (const o of targetOwners()) for (const p of o.paras) { one(p, 0, 1e9); if (out.para && !out.lead) out.lead = p; }
+    let w0 = any ? r0 : null;
+    for (const s of lettering()) {
+      const w = s.wordart;
+      if (w0) for (const k of ['font', 'bold', 'italic']) if (val(w, k) !== val(w0, k)) out.add(k);
+      if (any) out.add('size');
+      w0 = w0 || w;
+    }
+    return out;
+  }
+
   /** The WordArt that is selected: the text buttons can give it a font, bold and italic (0.4.12). */
   const lettering = () => (sel && !textSel && !cellSel ? leaves(sel.shapes).filter((s) => s.wordart) : []);
 
@@ -4422,7 +4556,14 @@
     if (many) pushUndo(); else pushUndo(target.page);
     const touched = [];
     const ranged = textSel && (textSel.a.p !== textSel.b.p || textSel.a.o !== textSel.b.o);
-    const toggleState = currentStyle() || {};
+    const toggleState = Object.assign({}, currentStyle()), mixed = differing();
+    for (const key of runKeys) if (mixed.has(key)) toggleState[key] = false; // (some of it isn't: all of it is made so)
+    // (a bullet with a size of its own grows with the words of its line; not one that has just
+    // come with a style or a copied look, which has the size it should)
+    const grow = 'size' in change ? (p, whole) => {
+      const r = p.bullet && p.bullet.size && whole ? p.runs.find((x) => !x.object) : null, was = r && r.size;
+      return () => { const now = p.runs.find((x) => !x.object); if (was && now && now.size !== was) p.bullet = Object.assign({}, p.bullet, { size: Math.max(1, Math.min(999, Math.round(p.bullet.size * now.size / was * 2) / 2)) }); };
+    } : null;
     const apply = (r) => {
       for (const key of runKeys) r[key] = change[key] === 'toggle' ? !toggleState[key] : typeof change[key] === 'function' ? change[key](r[key], r) : change[key];
     };
@@ -4433,20 +4574,32 @@
       // that one isn't meant - but an empty last line is, or Ctrl+A would leave it as it was)
       const end = Math.min(textSel.b.p, ps.length - 1);
       const last = end - (textSel.b.p > textSel.a.p && textSel.b.o === 0 && (end < ps.length - 1 || !!paraText(ps[end])) ? 1 : 0);
+      // (the first line with words selected: not one the selection only touches the end of)
+      const lead = mixed.line != null ? mixed.line : textSel.a.p;
       for (let p = textSel.a.p; p <= last; p++) {
-        if (paraFn) paraFn(ps[p], p, ps, p === textSel.a.p);
-        if (runKeys.length) applyRuns(ps[p], whole || p !== textSel.a.p ? 0 : textSel.a.o, whole || p !== textSel.b.p ? 1e9 : textSel.b.o, apply);
+        if (paraFn) uncut(ps[p]);
+        const dot = ps[p].bullet;
+        if (paraFn) paraFn(ps[p], p, ps, p === lead);
+        const from = whole || p !== textSel.a.p ? 0 : textSel.a.o, to = whole || p !== textSel.b.p ? 1e9 : textSel.b.o;
+        const after = grow && ps[p].bullet === dot && grow(ps[p], from === 0 && to >= paraText(ps[p]).length);
+        if (runKeys.length) applyRuns(ps[p], from, to, apply);
+        if (after) after();
         if (change.recase) recase(ps[p], p !== textSel.a.p ? 0 : textSel.a.o, p !== textSel.b.p ? 1e9 : textSel.b.o, change.recase);
       }
     } else {
       const list = textSel ? [textSel.owner] : targetOwners();
       touched.push(...list);
       list.forEach((o, n) => o.paras.forEach((p, i) => {
-        if (paraFn) paraFn(p, i, o.paras, n === 0 && i === 0);
+        if (paraFn) uncut(p);
+        const dot = p.bullet;
+        if (paraFn) paraFn(p, i, o.paras, mixed.lead ? p === mixed.lead : n === 0 && i === 0);
+        const after = grow && p.bullet === dot && grow(p, true);
         if (runKeys.length) applyRuns(p, 0, 1e9, apply);
+        if (after) after();
         if (change.recase) recase(p, 0, 1e9, change.recase);
       }));
-      const lead = list.length ? toggleState : art.length ? art[0].wordart : {};
+      const lead = list.length ? toggleState : art.length ? Object.assign({}, art[0].wordart) : {};
+      for (const key of ['bold', 'italic']) if (mixed.has(key)) lead[key] = false;
       for (const s of art) {
         const w = s.wordart;
         if (change.recase) w.text = OpenPubCase.change(String(w.text || ''), 0, 1e9, change.recase);
@@ -4501,20 +4654,20 @@
     format({ letters: (v) => OpenPub.lettersOf(OpenPub.lettersOf(v).filter((k) => !LETTER_KINDS[kind].test(k)).concat(list).join(',')).join(',') || null });
   }
   function textEffect(what) {
-    const st = currentStyle() || {}, n = +what.slice(-1);
-    if (what.startsWith('caps')) format({ caps: st.caps === n ? 0 : n });
-    else format({ effect: st.effect === n ? 0 : n });
+    const st = currentStyle() || {}, n = +what.slice(-1), mixed = differing();
+    if (what.startsWith('caps')) format({ caps: st.caps === n && !mixed.has('caps') ? 0 : n });
+    else format({ effect: st.effect === n && !mixed.has('effect') ? 0 : n });
   }
   function fillTextFx() {
-    const st = currentStyle();
+    const st = currentStyle(), mixed = differing();
     if (!st) return;
     for (const b of document.querySelectorAll('#textfxpop [data-tfx]')) {
-      const n = +b.dataset.tfx.slice(-1);
-      b.setAttribute('aria-pressed', String(b.dataset.tfx.startsWith('caps') ? st.caps === n : st.effect === n));
+      const n = +b.dataset.tfx.slice(-1), k = b.dataset.tfx.startsWith('caps') ? 'caps' : 'effect';
+      b.setAttribute('aria-pressed', String(st[k] === n && !mixed.has(k)));
     }
     const track = st.tracking && st.tracking !== 1 ? st.tracking : 0;
-    if (document.activeElement !== $('trackpct')) $('trackpct').value = String(Math.round((track || 1) * 1000) / 10);
-    for (const b of document.querySelectorAll('#textfxpop [data-track]')) b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.track - track) < 0.01));
+    if (document.activeElement !== $('trackpct')) $('trackpct').value = mixed.has('tracking') ? '' : String(Math.round((track || 1) * 1000) / 10);
+    for (const b of document.querySelectorAll('#textfxpop [data-track]')) b.setAttribute('aria-pressed', String(!mixed.has('tracking') && Math.abs(+b.dataset.track - track) < 0.01));
     const box = $('tfshapes'), font = doc.fonts && doc.fonts[st.font], feat = (font && font.feat) || [], on = OpenPub.lettersOf(st.letters);
     box.textContent = '';
     $('tfshapesq').textContent = 'Letter shapes in ' + st.font;
@@ -4529,7 +4682,7 @@
         b.dataset.letters = kind + ':' + list.join(',');
         b.title = title;
         b.setAttribute('aria-label', `${label}: ${title}`);
-        b.setAttribute('aria-pressed', String(now === list.join(',')));
+        b.setAttribute('aria-pressed', String(!mixed.has('letters') && now === list.join(',')));
         t.textContent = words;
         t.style.fontFamily = `"${st.font.replace(/["\\]/g, '')}"`;
         t.style.fontFeatureSettings = OpenPub.featureCss(list.join(','));
@@ -4881,10 +5034,16 @@
 
   function toggleScript(v) {
     const st = currentStyle();
-    format({ script: st && st.script === v ? 0 : v });
+    format({ script: st && st.script === v && !differing().has('script') ? 0 : v });
   }
   /** Highlighting behind the selected words ("#rrggbb"; nothing takes it off). */
   let lastHighlight = '#ffff00';
+  /** Underline: a single line, or a kind from the menu ('none' takes it off). */
+  function setUnderline(kind) {
+    format({ underline: kind !== 'none', underline_style: kind === 'none' || kind === 'single' ? null : kind });
+  }
+  // (on again, it is a single line, whatever it was before)
+  const toggleUnderline = () => format({ underline: 'toggle', underline_style: null });
   function setHighlight(c) {
     c = isHex(c) ? c.toLowerCase() : null;
     if (c) lastHighlight = c;
@@ -4892,7 +5051,7 @@
   }
   function toggleHighlight() {
     const st = currentStyle();
-    setHighlight(st && st.highlight ? null : lastHighlight);
+    setHighlight(st && st.highlight && !differing().has('highlight') ? null : lastHighlight);
   }
   /** (Ctrl+Space, as in Word) the plain look: the font and size stay, everything else goes. */
   function clearLook() {
@@ -5200,7 +5359,7 @@
     const build = (run, para) => {
       const base = Object.assign(newRun(), run);
       for (const k of ['object', 'field', 'link', 'guide', 'inline']) delete base[k];
-      return lines.map((cols) => Object.assign({}, DEFAULT_PARA, styleOf(para || {}), {
+      return lines.map((cols) => Object.assign({}, DEFAULT_PARA, styleOf(besidePara(para) || {}), {
         runs: cols.flatMap((f, j) => [...(j ? [Object.assign({}, base, { text: ' ' })] : []), Object.assign({}, base, { text: '#', field: 'merge:' + f })]),
       }));
     };
@@ -5755,7 +5914,8 @@
     let resume = null;
     if (editing) {
       captureSelection();
-      resume = editMark();
+      // (a linked box has no mark: its text is found again by the box, 0.4.15)
+      resume = editMark() || (editing.owner._commit ? { linked: true, page: editing.page, shape: editing.shape, sel: caretNow(), from: editing.owner._range && editing.owner._range[0] } : null);
       commitEdit();
     }
     let text = null, was = '';
@@ -5767,15 +5927,11 @@
       was = (cur && cur.link) || '';
       if (!ranged) {
         const ext = was ? linkExtent(owner, a, was) : null;
-        if (!ext) {
-          showNotes(['Select the words to turn into a link first (drag over them), then press Ctrl+K.'], 7000);
-          if (resume) resumeEdit(resume);
-          return;
-        }
-        a = ext.a;
-        b = ext.b;
+        // (0.4.15) only a cursor: the words to show are asked for as well
+        if (ext) { a = ext.a; b = ext.b; } else was = '';
       }
-      text = { owner, shape: textSel.shape, page: textSel.page, a, b };
+      const line = a.p === b.p && owner.paras[a.p] ? paraText(owner.paras[a.p]).slice(a.o, b.o) : null;
+      text = { owner, shape: textSel.shape, page: textSel.page, a, b, cursor: a.p === b.p && a.o === b.o, words: line != null && !/[\uFFFC\n]/.test(line) ? line : null };
     } else if (sel) {
       const linked = sel.shapes.find((s) => s.link);
       was = linked ? linked.link : '';
@@ -5786,7 +5942,10 @@
     closeMenus();
     hideCtx();
     linkFor = { text, resume, back: document.activeElement };
-    $('linkq').textContent = text ? 'Link these words' : 'Link this object';
+    $('linkq').textContent = !text ? 'Link this object' : text.cursor ? 'Put in a link' : 'Link these words';
+    $('linkwordsrow').hidden = !text || text.words == null;
+    $('linkwords').value = (text && text.words) || '';
+    $('linkwords').placeholder = text && text.cursor ? 'the address, if you leave this empty' : '';
     $('linkd').textContent = LINK_HELP;
     $('linkd').classList.remove('bad');
     showLinkIn('linkaddr', was);
@@ -5807,21 +5966,65 @@
       $('linkaddr').focus();
       return;
     }
+    let end = null;
     linkFor = null;
     $('linkask').hidden = true;
     if (kind !== 'cancel') {
       if (f.text) {
         textSel = { owner: liveOwner(f.text.page, f.text.shape, f.text.owner), shape: f.text.shape, page: f.text.page, a: f.text.a, b: f.text.b };
-        if (u) format({ link: u, underline: true, color: LINK_BLUE });
+        const flat = (x) => x.replace(/\s+/g, ' ').trim(), typed = flat($('linkwords').value);
+        // (the words are new or others: they go in, in the look of the place)
+        if (u && f.text.words != null && (f.text.cursor || (typed && typed !== flat(f.text.words)))) {
+          // (spaces selected with the words stay where they are)
+          const w = f.text.words, t = Object.assign({}, f.text);
+          if (w.trim()) {
+            t.a = { p: t.a.p, o: t.a.o + w.length - w.trimStart().length };
+            t.b = { p: t.b.p, o: t.b.o - (w.length - w.trimEnd().length) };
+          }
+          end = putLinked(t, typed || linkWords(), u);
+        }
+        else if (u) format({ link: u, underline: true, color: LINK_BLUE });
         else format({ link: null, underline: false, color: (c) => (String(c).toLowerCase() === LINK_BLUE ? '#000000' : c) });
       } else setLink(u);
     }
-    if (f.resume) resumeEdit(Object.assign({}, f.resume, f.text ? { sel: { a: f.text.b, b: f.text.b } } : {}));
+    if (f.resume) {
+      const at = end || (f.text && f.text.b);
+      if (f.resume.linked) {
+        // (the words put in may have gone on into the next box: found by their place in the story)
+        const m = f.resume, r = m.from, s = at ? { a: at, b: at } : m.sel, g = (q) => (q.p === 0 ? { p: r.p, o: r.o + q.o } : { p: r.p + q.p, o: q.o });
+        if (s && r && chainOf(m.shape)) resumeStory(m, { a: g(s.a), b: g(s.b) });
+        else {
+          const flow = chainFlow(m.page, m.shape);
+          if (flow) startEdit(m.page, m.shape, flow, null, s || TEXT_END);
+        }
+      } else resumeEdit(Object.assign({}, f.resume, at ? { sel: { a: at, b: at } } : {}));
+      // (what is typed after a link that was put in isn't part of it)
+      if (end && f.text.cursor && editing) nextLook(end.look);
+    }
     else if (f.back && f.back.isConnected && f.back !== document.body) f.back.focus();
     else view.focus();
   }
+  /** What to show for a link without words of its own: the address as typed, or the page. */
+  function linkWords() {
+    const l = $('linkaddrto');
+    return l.value === 'web' ? $('linkaddr').value.trim() : (l.selectedOptions[0] || {}).textContent || 'Link';
+  }
+  /** Puts linked words in place of `t.a` to `t.b` of a paragraph, as one step. Where they end. */
+  function putLinked(t, words, link) {
+    const many = storyPagesOf([t.shape]);
+    if (many) pushUndo(); else pushUndo(t.page);
+    const owner = textSel.owner, para = owner.paras[t.a.p], from = runAt(owner, { p: t.a.p, o: t.a.o + (t.cursor ? 0 : 1) }) || para.runs.find((r) => !r.object) || newRun();
+    const run = Object.assign({}, from, { text: words, link, underline: true, color: LINK_BLUE });
+    for (const k of ['sc', 'field', 'object', 'guide', 'underline_style']) delete run[k];
+    const [left, rest] = splitRuns(para.runs, t.a.o), right = splitRuns(rest, t.b.o - t.a.o)[1];
+    para.runs = [...left, run, ...right].filter((r) => r.object || r.field || r.text);
+    commitViews([owner]);
+    if (many) many.forEach(rerender); else rerender(t.page);
+    const own = String(from.color).toLowerCase() === LINK_BLUE && from.link;
+    return { p: t.a.p, o: t.a.o + words.length, look: { link: null, underline: own ? false : !!from.underline, color: own ? '#000000' : from.color } };
+  }
   function linkKey(e) {
-    const stops = ['linkaddrto', 'linkaddr', 'linkaskok', 'linkaskdel', 'linkaskcancel'].map($).filter((b) => b.offsetParent);
+    const stops = ['linkwords', 'linkaddrto', 'linkaddr', 'linkaskok', 'linkaskdel', 'linkaskcancel'].map($).filter((b) => b.offsetParent);
     if (e.key === 'Escape') { e.preventDefault(); answerLink('cancel'); }
     else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); answerLink('set'); }
     else if (e.key === 'Tab') {
@@ -5918,23 +6121,43 @@
   // Copies a look: the text's (font, size, bold, italic, underline, strikethrough, raised or
   // lowered, colour) and, from a selected object, its fill, outline and shadow. Then selecting
   // text (or clicking a word) gives it the text's look; clicking an object gives it all of it.
-  const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'script', 'color', 'caps', 'effect', 'tracking', 'highlight', 'letters'];
+  const TEXT_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'underline_style', 'strike', 'script', 'color', 'caps', 'effect', 'tracking', 'highlight', 'letters'];
+  const shapeLook = (s) => ({ fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, glow: s.glow ? clone(s.glow) : null, bevel: s.bevel ? clone(s.bevel) : null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind });
+  /** Gives a paragraph the look of another: its lines, indents, list and style. */
+  function paraLook(p, q) {
+    for (const k of PARA_KEYS) if (q[k] != null) p[k] = q[k]; else delete p[k];
+    const start = p.bullet && q.bullet && p.bullet.number === q.bullet.number ? p.bullet.start : null;
+    if (q.bullet) { p.bullet = clone(q.bullet); if (start != null) p.bullet.start = start; delete p.drop; } else delete p.bullet;
+    if (q.style) p.style = q.style; else delete p.style;
+  }
+  /** Whether a captured look has anything for an object. */
+  function takesLook(shape, t) {
+    return leaves([shape]).some((s) => (t.text && (s.wordart || owners(s).length)) || (t.look && s.kind !== 'table' && !s.wordart === (t.look.kind !== 'wordart')));
+  }
   /** The look of the text at the cursor and (with one object selected, not typing) the object's:
    * { text, look }, or null when there's nothing to copy. */
   function captureLook() {
     if (editing) captureSelection();
     const st = currentStyle();
-    const text = st ? Object.fromEntries(TEXT_LOOK.filter((k) => st[k] !== undefined).map((k) => [k, st[k]])) : null;
+    let text = st ? Object.fromEntries(TEXT_LOOK.filter((k) => st[k] !== undefined).map((k) => [k, st[k]])) : null;
+    // (0.4.15) and its paragraph's: bullets, indents and spacing
+    const para = st ? Object.fromEntries([...PARA_KEYS, 'bullet', 'style'].filter((k) => st.para[k] != null).map((k) => [k, clone(st.para[k])])) : null;
+    if (para && para.bullet) delete para.bullet.start;
     let look = null;
-    if (!editing && sel && sel.shapes.length === 1 && !sel.shape.wordart && sel.shape.kind !== 'table' && sel.shape.kind !== 'group') {
-      const s = sel.shape;
-      look = { fill: s.fill ? clone(s.fill) : null, line: s.line ? clone(s.line) : null, shadow: s.shadow ? clone(s.shadow) : null, soft_edge: s.soft_edge || null, glow: s.glow ? clone(s.glow) : null, bevel: s.bevel ? clone(s.bevel) : null, reflection: s.reflection ? clone(s.reflection) : null, extrude: s.extrude ? clone(s.extrude) : null, kind: s.kind };
+    if (!editing && single() && sel.shape.wordart) {
+      const s = sel.shape, w = s.wordart;
+      text = { font: w.font, bold: !!w.bold, italic: !!w.italic };
+      look = Object.assign(shapeLook(s), { kind: 'wordart' });
+    } else if (!editing && sel && sel.shapes.length === 1 && sel.shape.kind !== 'table' && sel.shape.kind !== 'group') {
+      look = shapeLook(sel.shape);
     }
-    return text || look ? { text, look } : null;
+    return text || look ? { text, look, para } : null;
   }
-  /** Gives `shape` a captured look (no undo step, no redraw). */
-  function applyLook(shape, t) {
-    if (t.look && !shape.wordart && shape.kind !== 'table' && shape.kind !== 'group') {
+  /** Gives `shape`, on `page`, a captured look (no undo step, no redraw). */
+  function applyLook(shape, t, page) {
+    if (shape.kind === 'group') { for (const s of shape.children || []) applyLook(s, t); return; }
+    // (letters of WordArt take the look of other WordArt; an object, that of an object)
+    if (t.look && shape.kind !== 'table' && !shape.wordart === (t.look.kind !== 'wordart')) {
       // (a picture or line has no fill of its own to take)
       if (shape.kind !== 'picture' && shape.kind !== 'line' && t.look.kind !== 'line') {
         if (t.look.fill) shape.fill = clone(t.look.fill); else delete shape.fill;
@@ -5947,12 +6170,25 @@
       if (t.look.bevel && OpenPub.canBeBevelled(shape)) shape.bevel = clone(t.look.bevel); else delete shape.bevel;
       if (t.look.extrude && OpenPub.canBeSolid(shape)) shape.extrude = clone(t.look.extrude); else delete shape.extrude;
     }
-    if (t.text && shape.text) for (const p of shape.text.paras) applyRuns(p, 0, 1e9, (r) => Object.assign(r, t.text));
+    // (a linked box: the words that are in it)
+    const f = page != null && shape.text && chainFlow(page, shape), bodies = owners(shape).map((o) => (f && o === shape.text ? f.opOwner : o));
+    if (t.text && !shape.wordart) for (const o of bodies) for (const p of o.paras) {
+      applyRuns(p, 0, 1e9, (r) => { Object.assign(r, t.text); if (t.text.color) delete r.sc; });
+      if (t.para) { uncut(p); paraLook(p, t.para); }
+    }
+    commitViews(bodies);
     if (t.text && shape.wordart) {
       if (t.text.font) shape.wordart.font = t.text.font;
       shape.wordart.bold = !!t.text.bold;
       shape.wordart.italic = !!t.text.italic;
     }
+  }
+  /** Gives objects of a page a look, as one step; the pages their text goes on to are redrawn too. */
+  function lookOn(page, shapes, t) {
+    const many = storyPagesOf(shapes);
+    if (many) pushUndo(); else pushUndo(page);
+    for (const s of shapes) applyLook(s, t, page);
+    for (const i of new Set([page, ...(many || [])])) rerender(i);
   }
   // Word's keys: Ctrl+Shift+C copies the look, Ctrl+Shift+V gives it to the selected text or objects
   let copiedLook = null;
@@ -5968,15 +6204,26 @@
     if (editing) {
       captureSelection();
       if (!textSel || (textSel.a.p === textSel.b.p && textSel.a.o === textSel.b.o)) { showNotes(['Select the text to give the look to first.'], 4000); return false; }
-      if (copiedLook.text) format(Object.assign({}, copiedLook.text));
+      if (copiedLook.text) giveLook(copiedLook);
       return true;
     }
     if (!sel) return false;
-    pushUndo(sel.page);
-    for (const s of sel.shapes) applyLook(s, copiedLook);
-    rerender(sel.page);
+    if (cellsHere() && copiedLook.text) { giveLook(copiedLook); return true; } // (only the cells that are selected)
+    if (!sel.shapes.some((s) => takesLook(s, copiedLook))) { showNotes([NO_LOOK], 5000); return false; }
+    lookOn(sel.page, sel.shapes, copiedLook);
     syncToolbar();
     return true;
+  }
+  const NO_LOOK = 'There is nothing in that look for this object to take.';
+  /** Gives the words that are selected a look; and their paragraphs, where all of one is selected
+   * or more than one is (as in Word: part of a line keeps its line as it is). */
+  function giveLook(t) {
+    let whole = !textSel;
+    if (textSel) {
+      const { a, b } = textSel, ps = editing ? readFlow(editing.flow, editing.owner.paras) : textSel.owner.paras;
+      whole = a.p !== b.p || (a.o === 0 && !!ps[a.p] && b.o >= paraText(ps[a.p]).length);
+    }
+    format(Object.assign({}, t.text, t.para && whole ? { para: (p) => paraLook(p, t.para) } : {}));
   }
   /** `keep` (a double-click on the button, as in Office): it stays in the hand until Esc. */
   function armPainter(keep) {
@@ -5989,8 +6236,8 @@
     cancelTool();
     holdPainter(got, keep);
   }
-  function holdPainter({ text, look }, keep) {
-    tool = { kind: 'paint', text, look, down: false, keep };
+  function holdPainter({ text, look, para }, keep) {
+    tool = { kind: 'paint', text, look, para, down: false, keep };
     document.body.classList.add('painting');
     $('painter').classList.add('on');
     $('painter').setAttribute('aria-pressed', 'true');
@@ -6004,9 +6251,8 @@
     cancelTool();
     if (!t || !doc.pages[page]) return;
     commitEdit();
-    pushUndo(page);
-    applyLook(shape, t);
-    rerender(page);
+    if (!takesLook(shape, t)) { showNotes([NO_LOOK], 5000); if (t.keep) holdPainter(t, true); return; }
+    lookOn(page, [shape], t);
     select(page, shape);
     if (t.keep) holdPainter(t, true);
   }
@@ -6019,7 +6265,8 @@
     if (s.isCollapsed) return false;
     const t = tool;
     cancelTool();
-    format(Object.assign({}, t.text));
+    captureSelection();
+    giveLook(t);
     if (t.keep) holdPainter(t, true);
     return true;
   }
@@ -7051,11 +7298,13 @@
   // mark; and Word checks an exported document's words in their own language.
   const TEXT_LANGS = [[0x809, 'English (UK)'], [0x452, 'Cymraeg (Welsh)'], [0x40c, 'Fran\u00e7ais (French)'], [0xc0a, 'Espa\u00f1ol (Spanish)'], [0x407, 'Deutsch (German)'],
     [0x415, 'Polski (Polish)'], [0x418, 'Rom\u00e2n\u0103 (Romanian)'], [0x422, '\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430 (Ukrainian)'], [0x816, 'Portugu\u00eas (Portuguese)'], [0x410, 'Italiano (Italian)'], [0x83c, 'Gaeilge (Irish)']];
-  for (const list of [$('textlang'), document.querySelector('#fp-options [data-opt=lang]')]) for (const [n, name] of TEXT_LANGS) list.appendChild(new Option(name, String(n)));
+  for (const list of [$('textlang'), $('splang'), document.querySelector('#fp-options [data-opt=lang]')]) for (const [n, name] of TEXT_LANGS) list.appendChild(new Option(name, String(n)));
   function setTextLang(lcid) {
     lcid = Math.round(+lcid) || 0;
     if (lcid <= 0 || lcid > 65535) return;
     format({ lang: lcid });
+    // (the words found belong to the language they had)
+    if (spellOpen()) spellAsk(spell.now ? { page: spell.now.page, key: spellKey(spell.now) } : { page: current });
   }
   /** Shows the language of the selected text in the status bar's list (there only for text). */
   function syncTextLang(st, shown) {
@@ -8022,7 +8271,7 @@
       if (!v || v === pick.start || v === pick.applied) return;
       const st = currentStyle();
       const now = pickKind(input) === 'size' ? st && String(st.size) : input.id === 'wafont' ? sel && sel.shape && sel.shape.wordart && sel.shape.wordart.font : st && st.font;
-      if (now != null && String(now).toLowerCase() === v.toLowerCase()) return;
+      if (now != null && String(now).toLowerCase() === v.toLowerCase() && (input.id === 'wafont' || !differing().has(pickKind(input) === 'size' ? 'size' : 'font'))) return;
       pickLeft = true;
       try { applyPick(input, v); } finally { pickLeft = false; }
     });
@@ -8084,7 +8333,8 @@
         e.preventDefault();
       }
     });
-    ta.addEventListener('blur', () => setTimeout(() => { if (waEdit === ed && document.activeElement !== ta) endWordArt(); }, 0));
+    // (the box for a sign, in the symbols list, puts one where the cursor is)
+    ta.addEventListener('blur', () => setTimeout(() => { if (waEdit === ed && document.activeElement !== ta && document.activeElement !== $('symother')) endWordArt(); }, 0));
     // (and a click anywhere else, whether or not the window had the keyboard)
     const away = (e) => {
       if (waEdit !== ed) { document.removeEventListener('pointerdown', away, true); return; }
@@ -8216,7 +8466,10 @@
     if (!list.length) return;
     fitting = true;
     try { for (const sh of list) fitOne(i, sh); } finally { fitting = false; }
+    // (what is known of the other pages stays: they may still have to be fitted)
+    const was = fitWas;
     noteFits(i);
+    for (const [q, v] of was) if (!fitWas.has(q)) fitWas.set(q, v);
     if (sel && sel.page === i) showSel();
   }
   /** Fits one box by its `text.fit`. */
@@ -8253,14 +8506,14 @@
     const across = t.rotate ? sh.h - m[1] - m[3] : sh.w - m[0] - m[2];
     const line = (across - (n - 1) * (t.column_gap || 0)) / n;
     return t.paras.some((p) => {
-      const room = line - Math.max(0, p.indent_left || 0) - Math.max(0, p.indent_right || 0);
-      let w = 0;
+      const wide = line - Math.max(0, p.left || 0) - Math.max(0, p.right || 0);
+      let w = 0, room = wide - Math.max(0, p.first || 0); // (the first word: beside its own indent)
       for (const r of p.runs) {
         if (r.object) { w = 0; continue; }
         const parts = String(r.text || '').split(/(\s+)/);
         for (const x of parts) {
           if (!x) continue;
-          if (/^\s/.test(x)) { w = 0; continue; }
+          if (/^\s/.test(x)) { w = 0; room = wide; continue; }
           w += OpenPub.textWidth(r.size ? r : Object.assign({}, r, { size: 11 }), x);
           if (w > room) return true;
         }
@@ -8274,10 +8527,12 @@
     if (!runs(sh.text.paras).some((r) => /\S/.test(r.text || ''))) return;
     const orig = clone(sh.text.paras), was = fitExact.get(sh.seq) || {};
     const exact = runs(orig).map((r) => was[r.size || 11] || r.size || 11);
+    const bullets = (ps, f) => { for (const p of ps) if (p.bullet && p.bullet.size) p.bullet.size = Math.max(1, Math.round(p.bullet.size * f * 2) / 2); };
     const max = Math.max(...exact);
     const apply = (n) => { // (the largest text at n half points)
       sh.text.paras = clone(orig);
       runs(sh.text.paras).forEach((r, j) => { r.size = Math.max(6, Math.round(exact[j] * n / max) / 2); });
+      bullets(sh.text.paras, n / 2 / max);
       layoutAgain(page);
       return !overflowing(page, sh) && !wordTooWide(sh);
     };
@@ -8351,7 +8606,10 @@
     const apply = (n) => {
       const f = (max - 0.5 * n) / max;
       sh.text.paras = clone(orig);
-      for (const p of sh.text.paras) for (const r of p.runs) if (!r.object) r.size = Math.max(6, Math.round((r.size || 11) * f * 2) / 2);
+      for (const p of sh.text.paras) {
+        for (const r of p.runs) if (!r.object) r.size = Math.max(6, Math.round((r.size || 11) * f * 2) / 2);
+        if (p.bullet && p.bullet.size) p.bullet.size = Math.max(1, Math.round(p.bullet.size * f * 2) / 2);
+      }
       layoutAgain(page);
       return !overflowing(page, sh);
     };
@@ -9312,6 +9570,7 @@
       const from = first ? first.opOwner._range[0] : { p: 0, o: 0 };
       const to = last ? last.opOwner._range[1] : null;
       const text = clone(OpenPub.sliceStory(story, from, to));
+      for (const p of text) delete p._cut;
       const sid = freshStory();
       list.forEach(({ c }, k) => {
         c.text.story = sid;
@@ -9350,29 +9609,40 @@
     return out;
   }
 
-  /** Every match in the publication, in reading order: { page, shape, oi, owner, p, o, len }. */
-  function findMatches(q, matchCase) {
+  /** Every match in the publication, in reading order: { page, shape, oi, owner, p, o, len };
+   * in WordArt `wa` is set, and `owner` the WordArt itself. `whole`: whole words only. `passed`:
+   * those that are left out, for being on the master page (or not on it) or hidden (0.4.15). */
+  function findMatches(q, matchCase, whole, passed) {
     const out = [];
     if (!q || !doc) return out;
     const needle = matchCase ? q : lower(q);
     doc.pages.forEach((pg, page) => {
       let oi = 0;
       for (const shape of pg.shapes) {
-        const own = owners(shape);
         // master-page items are edited on the master page
-        const skip = !!shape.from_master !== !!masterMode || shape.hidden;
-        for (const owner of own) {
-          if (!skip) {
-            owner.paras.forEach((para, p) => {
-              const hay = matchCase ? paraText(para) : lower(paraText(para));
-              for (let o = hay.indexOf(needle); o >= 0; o = hay.indexOf(needle, o + needle.length)) out.push({ page, shape, oi, owner, p, o, len: needle.length });
-            });
+        const skip = !!shape.from_master !== !!masterMode || !!shape.hidden;
+        const look = (owner, p, t, wa) => {
+          const hay = matchCase ? t : lower(t);
+          for (let o = hay.indexOf(needle); o >= 0;) {
+            const hit = !whole || wholeWord(t, o, needle.length);
+            if (hit) out.push({ page, shape, oi, owner, p, o, len: needle.length, wa: !!wa });
+            o = hay.indexOf(needle, o + (hit ? needle.length : 1));
           }
-          oi++;
-        }
+        };
+        const walk = (s) => {
+          if (s.wordart) { look(s, 0, String(s.wordart.text || ''), true); oi++; }
+          for (const owner of [...(s.text ? [s.text] : []), ...(s.table ? s.table.cells : [])]) { owner.paras.forEach((para, p) => look(owner, p, paraText(para))); oi++; }
+          (s.children || []).forEach(walk);
+        };
+        if (skip === !!passed) walk(shape); else oi++;
       }
     });
     return out;
+  }
+  /** Whether what is at `o` in a text stands on its own, and isn't part of a longer word. */
+  function wholeWord(t, o, len) {
+    const L = /[\p{L}\p{N}\p{M}]/u, both = (i) => i > 0 && i < t.length && L.test(t[i - 1]) && L.test(t[i]);
+    return !both(o) && !both(o + len);
   }
   const findKey = (m) => [m.page, m.oi, m.p, m.o];
   const keyLess = (a, b) => { for (let i = 0; i < 4; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
@@ -9390,6 +9660,7 @@
     closeMenus();
     hideSpelling();
     $('findbar').hidden = false;
+    $('findalso').hidden = true;
     if (picked && picked.length < 80 && !picked.includes('\n')) { $('findq').value = picked; findLast = null; }
     const f = replace && $('findq').value ? $('findr') : $('findq');
     f.focus();
@@ -9420,8 +9691,17 @@
     }
     return null;
   }
+  /** Shows WordArt that something was found in: its page, and the object selected. */
+  function showArt(m) {
+    if (current !== m.page) goTo(m.page);
+    clearFindMark();
+    select(m.page, m.shape);
+    const el = shapeEl(m.page, m.shape);
+    if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
   function showMatch(match) {
     commitEdit();
+    if (match.wa) { showArt(match); findLast = match; return; }
     const m = Object.assign({}, match, chainSpot(match) || {});
     if (current !== m.page) goTo(m.page);
     const sheet = sheets[m.page];
@@ -9449,19 +9729,45 @@
     findLast = match;
   }
 
-  function findNext(quiet) {
+  /** The matches of what is typed in the box, as the ticks under it say. */
+  const findNow = (passed) => findMatches($('findq').value, $('findcase').checked, $('findword').checked, passed);
+  /** Says where else the words are: places that aren't searched from here (0.4.15). */
+  function findElsewhere() {
+    const line = $('findalso'), other = $('findq').value ? findNow(true) : [];
+    const master = masterMode ? [] : other.filter((m) => m.shape.from_master && !m.shape.hidden), hid = other.filter((m) => m.shape.hidden && !!m.shape.from_master === !!masterMode);
+    const said = [];
+    if (master.length) said.push('Also on the master page, such as a header or footer.');
+    if (hid.length) said.push('Also in a hidden object: View > Objects list shows it again.');
+    if (masterMode && other.some((m) => !m.shape.from_master)) said.push('Also on the pages: close the master page to look there.');
+    line.firstElementChild.textContent = said.join(' ');
+    $('findmaster').hidden = !master.length;
+    line.hidden = !said.length;
+    return master;
+  }
+  function findOnMaster() {
+    const m = findElsewhere()[0];
+    if (!m) return;
+    goTo(m.page);
+    setMasterMode(true);
+    findLast = null;
+    findNext();
+  }
+  /** The next match, or with `back` the one before. */
+  function findNext(quiet, back) {
     const q = $('findq').value;
-    const all = findMatches(q, $('findcase').checked);
+    const all = findNow();
     const msg = $('findmsg');
+    findElsewhere();
     if (!q) { msg.textContent = ''; return null; }
     if (!all.length) { clearFindMark(); findLast = null; msg.textContent = 'No matches'; return null; }
-    // after the match shown, or from the top of the page in view
+    // after (or before) the match shown, or from the top of the page in view
     const from = findLast ? findKey(findLast) : [current, -1, 0, -1];
-    let i = all.findIndex((m) => keyLess(from, findKey(m)));
+    let i = back ? all.findLastIndex((m) => keyLess(findKey(m), from)) : all.findIndex((m) => keyLess(from, findKey(m)));
     const wrapped = i < 0;
-    if (wrapped) i = 0;
+    if (wrapped) i = back ? all.length - 1 : 0;
+    const again = wrapped && findLast;
     showMatch(all[i]);
-    if (!quiet) msg.textContent = `${i + 1} of ${all.length}` + (wrapped && findLast ? ' · from the start' : '');
+    if (!quiet) msg.textContent = `${i + 1} of ${all.length}` + (again ? (back ? ' \u00b7 from the end' : ' \u00b7 from the start') : '');
     $('findq').focus({ preventScroll: true });
     return all[i];
   }
@@ -9482,22 +9788,28 @@
     const kept = out.filter((r) => r.object || r.field || r.text);
     para.runs = kept.length ? kept : [Object.assign({}, out[0], { text: '' })];
   }
-  const stillThere = (m, q, matchCase) => {
-    const para = m.owner.paras[m.p];
-    if (!para || !doc.pages[m.page] || !doc.pages[m.page].shapes.includes(m.shape)) return false;
-    const t = paraText(para).substr(m.o, m.len);
-    return matchCase ? t === q : lower(t) === lower(q);
+  const stillThere = (m, q, matchCase, whole) => {
+    if (!doc.pages[m.page] || !doc.pages[m.page].shapes.includes(m.shape)) return false;
+    if (m.wa ? !leaves([m.shape]).includes(m.owner) : !m.owner.paras[m.p]) return false;
+    const all = m.wa ? String(m.owner.wordart.text || '') : paraText(m.owner.paras[m.p]), t = all.substr(m.o, m.len);
+    return (matchCase ? t === q : lower(t) === lower(q)) && (!whole || wholeWord(all, m.o, m.len));
   };
+  /** Puts `text` in place of a match, in a text or in WordArt. */
+  function putMatch(m, text) {
+    if (!m.wa) { replaceRange(m.owner.paras[m.p], m.o, m.len, text); return; }
+    const t = String(m.owner.wordart.text || '');
+    m.owner.wordart.text = t.slice(0, m.o) + text + t.slice(m.o + m.len) || ' ';
+  }
 
   let findDone = false; // something was replaced, and nothing typed in the boxes since
   function replaceOne() {
-    const q = $('findq').value, matchCase = $('findcase').checked;
+    const q = $('findq').value, matchCase = $('findcase').checked, whole = $('findword').checked;
     if (!q) return;
-    if (!findLast || !stillThere(findLast, q, matchCase)) { findLast = null; findNext(); return; }
+    if (!findLast || !stillThere(findLast, q, matchCase, whole)) { findLast = null; findNext(); return; }
     const m = findLast, text = $('findr').value;
     const many = storyPagesOf([m.shape]);
     if (many) pushUndo(); else pushUndo(m.page);
-    replaceRange(m.owner.paras[m.p], m.o, m.len, text);
+    putMatch(m, text);
     findDone = true;
     if (many) many.forEach(rerender); else rerender(m.page);
     // go on after the new text (it may contain the search text itself)
@@ -9508,15 +9820,16 @@
 
   function replaceAll() {
     const q = $('findq').value;
-    const all = findMatches(q, $('findcase').checked);
+    const all = findNow();
     if (!q) return;
+    findElsewhere();
     if (!all.length) { $('findmsg').textContent = 'No matches'; return; }
     commitEdit();
     const text = $('findr').value;
     pushUndo(); // every page in one step
     findDone = true;
     // from the end of each paragraph, so earlier positions stay right
-    for (let i = all.length - 1; i >= 0; i--) replaceRange(all[i].owner.paras[all[i].p], all[i].o, all[i].len, text);
+    for (let i = all.length - 1; i >= 0; i--) putMatch(all[i], text);
     clearFindMark();
     findLast = null;
     sel = null;
@@ -9525,7 +9838,8 @@
     hideSel();
     const pages = new Set(all.map((m) => m.page));
     for (const pg of storyPagesOf(all.map((m) => m.shape)) || []) pages.add(pg);
-    for (const pg of pages) redraw(pg);
+    // (boxes whose text is made to fit are fitted again)
+    for (const pg of pages) if (doc.pages[pg].shapes.some((s) => s.text && s.text.fit)) rerender(pg); else redraw(pg);
     updateButtons();
     syncToolbar();
     $('findmsg').textContent = `Replaced ${all.length} ${all.length === 1 ? 'match' : 'matches'}`;
@@ -9585,6 +9899,8 @@
     hideFind();
     spell.changed = 0;
     spell.once.clear();
+    spell.added = spell.back = null;
+    $('spadded').hidden = true;
     $('spellpane').hidden = false;
     $('spellpane').classList.remove('left');
     spellAsk(s ? { page: sel ? sel.page : current, shape: s } : { page: current });
@@ -9603,11 +9919,18 @@
     $('spword').hidden = true;
     $('spmsg').textContent = text;
     $('spdone').hidden = !done;
+    $('sprecheck').hidden = !done || !(spell.all.size || spell.once.size);
     (done ? $('spdone') : $('spclose')).focus({ preventScroll: true });
   }
   /** What the program says: words found, suggestions for one, or that one is in the dictionary. */
   function spellAnswer(r) {
     if (!r) return;
+    if (r.removed !== undefined) {
+      if (r.error) showNotes([`"${r.removed}" couldn't be taken out of the dictionary. ${r.error}`]);
+      if (spellOpen() && doc && spell.back) spellAsk(spell.back);
+      spell.back = null;
+      return;
+    }
     if (r.added !== undefined) { if (r.error) showNotes([`"${r.added}" couldn't be added to the dictionary. ${r.error}`]); return; }
     if (!spellOpen() || !doc || r.token !== spell.token) return;
     if (Array.isArray(r.suggest)) { spellSuggested(r.suggest); return; }
@@ -9658,20 +9981,17 @@
   const spellLang = (tag) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag.split('-')[0]) || tag; } catch (e) { return tag; } };
   function spellShow(m) {
     spell.now = m;
-    if (m.wa) {
-      if (current !== m.page) goTo(m.page);
-      clearFindMark();
-      select(m.page, m.shape);
-      const el = shapeEl(m.page, m.shape);
-      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    } else showMatch(m);
+    if (m.wa) showArt(m); else showMatch(m);
     const text = spellText(m), [a, b] = OpenPubSpelling.around(text, m.o, m.len);
     $('spctx').textContent = '';
     $('spctx').append(a.replace(/\uFFFC/g, ' '), mk('b', '', m.word), b.replace(/\uFFFC/g, ' '));
     $('spkind').textContent = m.twice ? 'The same word twice:' : 'Not in the dictionary:';
     $('spword').hidden = false;
     $('spmsg').textContent = '';
-    $('spdone').hidden = true;
+    $('spdone').hidden = $('sprecheck').hidden = true;
+    const lang = m.wa ? 0 : langAt(m), known = [...$('splang').options].some((o) => o.value === String(lang));
+    for (const id of ['splang', 'splanglab']) $(id).hidden = m.wa;
+    $('splang').value = known ? String(lang) : '';
     for (const id of ['spto', 'sptolab', 'splist', 'splistlab', 'spall', 'spskipall', 'spadd']) $(id).hidden = m.twice;
     $('spchange').textContent = m.twice ? 'Delete one' : 'Change';
     $('spto').value = m.word;
@@ -9747,11 +10067,50 @@
     commitEdit();
     spellNext();
   }
+  /** The language of a word that was found, as Windows' number for it. */
+  function langAt(m) {
+    let pos = 0;
+    for (const r of m.owner.paras[m.p].runs) { pos += visLen(r); if (pos > m.o) return r.lang === 0x40a ? 0xc0a : r.lang || 0x809; }
+    return 0x809;
+  }
+  /** "Language of this paragraph": its words are checked in that language, or left alone if this
+   * computer hasn't got it (0.4.15). */
+  function spellSetLang(lcid) {
+    const m = spell.now;
+    if (!m || m.wa || !(lcid > 0)) return;
+    commitEdit();
+    if (!spellThere(m)) { spellAsk({ page: m.page, key: spellKey(m) }); return; }
+    const many = storyPagesOf([m.shape]);
+    if (many) pushUndo(); else pushUndo(m.page);
+    for (const r of m.owner.paras[m.p].runs) if (!r.object) r.lang = lcid;
+    if (many) many.forEach(rerender); else rerender(m.page);
+    spellAsk({ page: m.page, key: spellKey(m) });
+  }
   function spellAdd() {
     const m = spell.now;
     if (!m || m.twice) return;
     send({ cmd: 'spellAdd', lang: m.lang, word: m.word });
+    spell.added = { lang: m.lang, word: m.word, key: spellSame(m), from: { page: m.page, key: spellKey(m) } };
+    $('spadded').firstElementChild.textContent = `\u201c${m.word}\u201d is in the dictionary now.`;
+    $('spadded').hidden = false;
     spellSkip(true);
+  }
+  /** Undo beside "is in the dictionary now": out again, and the word is asked about once more. */
+  function spellUnadd() {
+    const w = spell.added;
+    if (!w) return;
+    spell.added = null;
+    $('spadded').hidden = true;
+    spell.all.delete(w.key);
+    spell.back = w.from;
+    send({ cmd: 'spellRemove', lang: w.lang, word: w.word });
+  }
+  /** "Check ignored words again". */
+  function spellRecheck() {
+    spell.all.clear();
+    spell.once.clear();
+    spell.changed = 0;
+    spellAsk({ page: current });
   }
   function hideSpelling() {
     if (!spellOpen()) return;
@@ -9775,18 +10134,19 @@
     if (!ch) { clearList(); return; }
     lastBullet = ch;
     format({ para: (p) => {
-      const had = !!p.bullet;
-      p.bullet = { text: ch };
+      const had = !!p.bullet, size = p.bullet && p.bullet.size;
+      p.bullet = size ? { text: ch, size } : { text: ch };
       if (!had) listIndent(p);
     } });
   }
-  function setNumbering(fmt, start) {
+  /** `sep`: what stands round the numbers, for a list from a file whose style isn't in the menu. */
+  function setNumbering(fmt, start, sep) {
     if (fmt == null || fmt < 0) { clearList(); return; }
     lastNumber = fmt;
     format({ para: (p, i, list, first) => {
       const had = !!p.bullet;
-      p.bullet = { text: '', number: fmt };
-      if (first && start > 1) p.bullet.start = Math.min(32767, Math.round(start));
+      p.bullet = sep != null ? { text: '', number: fmt, separator: sep } : { text: '', number: fmt };
+      if (first && start >= 1) p.bullet.start = Math.min(32767, Math.round(start));
       if (!had) listIndent(p);
     } });
   }
@@ -9800,13 +10160,69 @@
       }
     } });
   }
+  /** The number the line has that the cursor (or the start of the selection) is in; 0 for none. */
+  function numberNow() {
+    // (the first line with words, as the ribbon shows: its box, and its place there)
+    const now = differing(), all = textSel ? [] : targetOwners();
+    const owner = textSel ? textSel.owner : (now.lead && all.find((o) => o.paras.includes(now.lead))) || all[0];
+    if (!owner) return 0;
+    const ps = editing ? readFlow(editing.flow, editing.owner.paras) : owner.paras, from = editing ? editing.owner : owner;
+    const line = textSel ? (now.line != null ? now.line : textSel.a.p) : now.lead ? ps.indexOf(now.lead) : 0, at = Math.max(0, Math.min(line, ps.length - 1));
+    const lead = at === 0 && from._lead;
+    if (lead && lead.cut) { // (it began in the box before, and was counted there)
+      const c = OpenPubListCounter(null);
+      lead.before.forEach(c);
+      return c(lead.cut);
+    }
+    const count = OpenPubListCounter(from);
+    let n = 0;
+    for (let i = 0; i <= at; i++) n = count(ps[i]);
+    return n;
+  }
+  /** "Start at": the line's number; empty, it goes on from the line before (0.4.15). */
+  function setListStart(v) {
+    const st = currentStyle(), b = st && st.para.bullet, n = Math.round(parseFloat(v));
+    if (String(v).trim() === '') {
+      if (b && b.start != null) format({ para: (p, i, list, first) => { if (first && p.bullet) delete p.bullet.start; } });
+      return;
+    }
+    // (a list already: only the number it starts at changes, and lines without one stay so)
+    if (n >= 1 && b && b.number != null) format({ para: (p, i, list, first) => { if (first && p.bullet) p.bullet = Object.assign({}, p.bullet, { start: Math.min(32767, n) }); } });
+    else if (n >= 1) setNumbering(lastNumber, n); else syncToolbar();
+  }
+  /** The size of the bullets, in points (null: that of the words). */
+  function setBulletSize(v) {
+    format({ para: (p) => {
+      if (!p.bullet || p.bullet.number != null) return;
+      if (v) p.bullet.size = Math.max(1, Math.min(400, v)); else delete p.bullet.size;
+    } });
+  }
+  /** The room from the bullets or numbers to the words; the bullets stay where they are. */
+  function setListGap(v) {
+    if (v == null || !(v >= 0) || v > 10 * CM) { syncToolbar(); return; }
+    format({ para: (p) => {
+      if (!p.bullet) return;
+      p.left = Math.max(0, (p.left || 0) + (p.first || 0)) + v;
+      p.first = -v;
+    } });
+  }
+  /** How far paragraphs stand in from an edge of their box ('left' or 'right'). In a list the left
+   * is where the bullets are. */
+  function setIndent(side, v) {
+    if (v == null || !(v >= 0) || v > 30 * CM) { syncToolbar(); return; }
+    format({ para: (p) => {
+      if (side === 'right') { p.right = v; return; }
+      if (p.bullet && p.first < 0) p.left = v - p.first;
+      else { p.left = v; if ((p.first || 0) < -v) p.first = -v; }
+    } });
+  }
   function toggleBullets() {
     const st = currentStyle();
-    if (st && st.para.bullet && st.para.bullet.number == null) clearList(); else setBullet(lastBullet);
+    if (st && st.para.bullet && st.para.bullet.number == null && !differing().has('p.bullet')) clearList(); else setBullet(lastBullet);
   }
   function toggleNumbering() {
     const st = currentStyle();
-    if (st && st.para.bullet && st.para.bullet.number != null) clearList(); else setNumbering(lastNumber);
+    if (st && st.para.bullet && st.para.bullet.number != null && !differing().has('p.bullet')) clearList(); else setNumbering(lastNumber);
   }
   function indent(dir) {
     format({ para: (p) => {
@@ -9843,7 +10259,7 @@
   /** The drop cap of the paragraph the cursor is in, or of the selected box's first one. */
   function dropNow() {
     const owner = editing ? editing.owner : textSel ? textSel.owner : (targetOwners() || [])[0];
-    const p = owner && owner.paras[!editing && !textSel ? 0 : Math.min((editing ? (caretNow() || { a: { p: 0 } }).a.p : textSel.a.p), owner.paras.length - 1)];
+    const p = wholePara(owner && owner.paras[!editing && !textSel ? 0 : Math.min((editing ? (caretNow() || { a: { p: 0 } }).a.p : textSel.a.p), owner.paras.length - 1)]);
     return (p && p.drop) || null;
   }
   /** Makes the first letters of the paragraph large, `lines` lines tall (0 takes it off). A whole
@@ -10030,16 +10446,60 @@
       if (isHex(d.color)) o.color = d.color;
       if (['left', 'center', 'right', 'justify'].includes(d.align)) o.align = d.align;
       if (typeof d.after === 'number' && d.after >= 0 && d.after <= 1600) o.after = d.after;
+      // (0.4.15) the rest of the look: a style made before says nothing of it, and leaves it alone
+      for (const k of ['underline', 'strike', 'spacing_exact']) if (typeof d[k] === 'boolean') o[k] = d[k];
+      if (typeof d.underline_style === 'string') o.underline_style = d.underline_style;
+      if ([0, 1, 2].includes(d.caps)) o.caps = d.caps;
+      if (d.tracking === 0 || (d.tracking >= 0.1 && d.tracking <= 6)) o.tracking = d.tracking;
+      for (const k of ['before', 'left', 'right']) if (typeof d[k] === 'number' && d[k] >= 0 && d[k] <= 1600) o[k] = d[k];
+      if (typeof d.first === 'number' && Math.abs(d.first) <= 1600) o.first = d.first;
+      if (typeof d.spacing === 'number' && d.spacing >= 0.1 && d.spacing <= 1600) o.spacing = d.spacing;
+      if (d.bullet && typeof d.bullet === 'object') o.bullet = (safePara({ runs: [], bullet: d.bullet }) || {}).bullet || { text: '' };
     }
     return o;
   }
-  const styleRunLook = (look) => { const o = {}; for (const k of ['font', 'size', 'bold', 'italic', 'color']) if (look[k] != null) o[k] = look[k]; return o; };
-  const styleParaLook = (p, look, name) => { p.style = name; if (look.align) p.align = look.align; if (look.after != null) p.after = look.after; };
-  /** Gives the paragraphs of the selection (the one the cursor is in; all of a selected box) a style. */
-  function applyStyle(name) {
+  const styleRunLook = (look) => { const o = {}; for (const k of ['font', 'size', 'bold', 'italic', 'color', 'underline', 'strike', 'caps', 'tracking']) if (look[k] != null) o[k] = look[k]; if (look.underline != null) o.underline_style = (look.underline && look.underline_style) || null; return o; };
+  const styleParaLook = (p, look, name) => {
+    p.style = name;
+    if (look.align) p.align = look.align;
+    for (const k of ['after', 'before', 'left', 'right', 'first']) if (look[k] != null) p[k] = look[k];
+    if (look.spacing != null) { p.spacing = look.spacing; if (look.spacing_exact) p.spacing_exact = true; else delete p.spacing_exact; }
+    if (look.bullet) {
+      const start = p.bullet && p.bullet.number != null && p.bullet.number === look.bullet.number ? p.bullet.start : null;
+      if (!look.bullet.text && look.bullet.number == null) delete p.bullet;
+      else { p.bullet = clone(look.bullet); delete p.drop; if (start != null) p.bullet.start = start; }
+    }
+  };
+  // What a paragraph has of its own when a style is updated stays (a list among the ordinary
+  // paragraphs of "Body"): only what was as the style had it follows the style.
+  const STYLE_USUAL = { underline: false, strike: false, caps: 0, tracking: 0, before: 0, left: 0, right: 0, first: 0, spacing: 1, bullet: { text: '' } };
+  function styleChange(was, now, p) {
+    const look = Object.assign({}, now), kind = (b) => (b ? [b.text || '', b.number == null ? '' : b.number, b.size || 0].join('|') : '||0'), has = (k) => (was[k] == null ? STYLE_USUAL[k] : was[k]);
+    // (a list and its indents belong together)
+    if (['left', 'first'].some((k) => Math.abs((p[k] || 0) - has(k)) > 0.05) || kind(p.bullet) !== kind(has('bullet'))) for (const k of ['left', 'first', 'bullet']) delete look[k];
+    for (const k of ['before', 'right']) if (Math.abs((p[k] || 0) - has(k)) > 0.05) delete look[k];
+    if (Math.abs((p.spacing || 1) - has('spacing')) > 0.005 || !!p.spacing_exact !== !!was.spacing_exact) delete look.spacing;
+    return look;
+  }
+  /** The part of a style's look for one stretch of words: a link stays underlined, and (`was`: the
+   * look it had) words that were underlined, crossed out... by hand stay so. */
+  function runChange(look, was, r) {
+    const o = styleRunLook(look);
+    for (const k of ['underline', 'strike', 'caps', 'tracking']) if (o[k] != null && ((k === 'underline' && r.link) || (was && (r[k] || 0) !== ((was[k] == null ? STYLE_USUAL[k] : was[k]) || 0)))) {
+      delete o[k];
+      if (k === 'underline') delete o.underline_style;
+    }
+    return o;
+  }
+  /** Gives the paragraphs of the selection (the one the cursor is in; all of a selected box) a
+   * style. `was` (a style made from the words there): what those words have by hand stays. */
+  function applyStyle(name, was) {
     const look = styleLook(name);
     if (!look || !doc || !(textSel || sel)) return false;
-    format(Object.assign(styleRunLook(look), { wholeParas: true, para: (p) => styleParaLook(p, look, name) }));
+    const plain = styleRunLook(look), run = {}, own = (k) => (v, r) => { const o = runChange(look, was, r); return k in o ? o[k] : v; };
+    // (the kind of underline first: whether it stays goes by the underline that is there)
+    for (const k of ['underline_style', ...Object.keys(plain)]) if (k in plain) run[k] = ['underline_style', 'underline', 'strike', 'caps', 'tracking'].includes(k) ? own(k) : plain[k];
+    format(Object.assign(run, { wholeParas: true, para: (p) => styleParaLook(p, look, name) }));
     return true;
   }
   /** Takes the style's name off the selection's paragraphs (they keep their look). */
@@ -10054,7 +10514,10 @@
     for (const pg of everyPage()) for (const s of pg.shapes) for (const o of owners(s)) { out.push(o); inRuns(o); }
     return out;
   }
-  const lookOf = (st) => ({ font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0 });
+  const lookOf = (st) => ({ font: st.font, size: st.size, bold: !!st.bold, italic: !!st.italic, color: st.color, align: st.para.align, after: st.para.after || 0,
+    underline: !!st.underline, underline_style: st.underline_style || undefined, strike: !!st.strike, caps: st.caps || 0, tracking: st.tracking || 0,
+    before: st.para.before || 0, left: st.para.left || 0, right: st.para.right || 0, first: st.para.first || 0, spacing: st.para.spacing || 1, spacing_exact: !!st.para.spacing_exact,
+    bullet: st.para.bullet ? Object.assign(clone(st.para.bullet), { start: undefined }) : { text: '' } });
   /** What is wrong with a name for a style ('' for nothing). `self`: the style that is getting it. */
   function styleNameFault(name, self) {
     if (!name) return 'Type a name for the style first.';
@@ -10076,7 +10539,7 @@
     if (!doc.styles || typeof doc.styles !== 'object') doc.styles = {};
     doc.styles[name] = look;
     const undos = undoStack.length;
-    applyStyle(name);
+    applyStyle(name, look);
     // (one step to undo: the style and the text given it)
     undoStack.length = Math.min(undoStack.length, undos);
     setDirty(true);
@@ -10123,19 +10586,19 @@
     const st = currentStyle();
     const name = st && st.para && st.para.style;
     if (!name || !styleNames().includes(name)) return -1;
-    const look = lookOf(st);
+    const look = lookOf(st), was = styleLook(name) || {};
     commitEdit();
     pushUndo();
     if (!doc.styles || typeof doc.styles !== 'object') doc.styles = {};
     doc.styles[name] = look;
-    const run = styleRunLook(look);
     let n = 0;
     for (const o of allOwners()) {
       for (const p of o.paras || []) {
         if (p.style !== name) continue;
         n++;
-        styleParaLook(p, look, name);
-        for (const r of p.runs) if (!r.object) Object.assign(r, run);
+        const own = styleChange(was, look, p);
+        styleParaLook(p, own, name);
+        for (const r of p.runs) if (!r.object) Object.assign(r, runChange(own, was, r));
       }
     }
     setDirty(true);
@@ -10348,15 +10811,28 @@
     $('stylename').focus();
   }
 
+  /** The entry of the numbering menu a list is like (lists from files keep what stands round the
+   * numbers apart), or null. */
+  function numberCode(b) {
+    const s = b.separator;
+    if (s == null || (s === '.' && ![1, 3, 5, 8, 9].includes(b.number))) return b.number;
+    const like = s === ')' ? { 0: 1, 2: 3, 4: 5 }[b.number] : s === '()' && b.number === 0 ? 8 : null;
+    return like == null ? null : like;
+  }
   /** Formatting at the start of the selection (for showing in the toolbar). */
   function currentStyle() {
     let para = null, run = null;
+    // (the first words that are selected: an empty line, or a line the selection only touches, doesn't count)
+    const words = (textSel && !noRange(textSel)) || (!textSel && sel) ? differing() : null;
     const typing = editing && textSel && textSel.a.p === textSel.b.p && textSel.a.o === textSel.b.o ? lookAtCaret() : null;
     if (typing) {
       // (only a cursor in the text: the look typing has there, which the page knows best)
       const div = typing.closest('.op-para');
       run = JSON.parse(typing.dataset.r);
       para = div && div.dataset.p ? JSON.parse(div.dataset.p) : textSel.owner.paras[0];
+    } else if (words && words.run) {
+      para = words.para;
+      run = words.run;
     } else if (textSel) {
       para = textSel.owner.paras[Math.min(textSel.a.p, textSel.owner.paras.length - 1)];
       if (para) {
@@ -10375,7 +10851,8 @@
       run = para && para.runs.find((r) => !r.object);
     }
     if (!run) return null;
-    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, lang: run.lang || 0, caps: run.caps || 0, effect: run.effect || 0, tracking: run.tracking || 0, letters: run.letters || '', guide: run.guide || null, align: para.align, para };
+    para = wholePara(para);
+    return { font: run.font, size: run.size, bold: !!run.bold, italic: !!run.italic, underline: !!run.underline, underline_style: (run.underline && run.underline_style) || null, strike: !!run.strike, script: run.script || 0, color: run.color, highlight: run.highlight || null, link: run.link || null, lang: run.lang || 0, caps: run.caps || 0, effect: run.effect || 0, tracking: run.tracking || 0, letters: run.letters || '', guide: run.guide || null, align: para.align, para };
   }
 
   /** A length in points as a number in the unit chosen under File > Options (`rough`: only to read). */
@@ -10423,34 +10900,47 @@
     // (not a box being typed in, nor a list while it is open)
     const setv = (id, v) => { const e = $(id); if (e && (e !== active || e === putBack || (e.tagName === 'SELECT' && dropList.sel !== e))) e.value = v; };
     const tog = (id, on) => { for (const e of [$(id), $('m-' + id)]) if (e) { e.classList.toggle('on', !!on); e.setAttribute('aria-pressed', String(!!on)); } };
+    const mixed = st || lettering().length > 1 ? differing() : new Set(), same = (k, v) => (mixed.has(k) ? '' : v), all = (k, v) => !!v && !mixed.has(k);
     if (st) {
-      setv('font', st.font);
-      setv('size', st.size);
-      setv('m-font', st.font);
-      setv('m-size', st.size);
+      for (const id of ['font', 'm-font']) setv(id, same('font', st.font));
+      for (const id of ['size', 'm-size']) setv(id, same('size', st.size));
       $('color').value = $('m-color').value = isHex(st.color) ? st.color : '#000000';
     }
     const wa0 = !st && lettering()[0];
-    if (wa0) { setv('font', wa0.wordart.font); setv('size', ''); }
-    tog('bold', st ? st.bold : wa0 && wa0.wordart.bold);
-    tog('italic', st ? st.italic : wa0 && wa0.wordart.italic);
-    tog('underline', st && st.underline);
-    tog('strike', st && st.strike);
-    tog('super', st && st.script === 1);
-    tog('sub', st && st.script === 2);
-    tog('al', st && st.align === 'left');
-    tog('ac', st && st.align === 'center');
-    tog('ar', st && st.align === 'right');
-    tog('aj', st && st.align === 'justify');
-    const b = st && st.para.bullet;
+    if (wa0) { setv('font', same('font', wa0.wordart.font)); setv('size', ''); }
+    tog('bold', all('bold', st ? st.bold : wa0 && wa0.wordart.bold));
+    tog('italic', all('italic', st ? st.italic : wa0 && wa0.wordart.italic));
+    tog('underline', all('underline', st && st.underline));
+    tog('strike', all('strike', st && st.strike));
+    tog('super', all('script', st && st.script === 1));
+    tog('sub', all('script', st && st.script === 2));
+    for (const [id, v] of [['al', 'left'], ['ac', 'center'], ['ar', 'right'], ['aj', 'justify']]) tog(id, all('p.align', st && st.align === v));
+    const b = st && !mixed.has('p.bullet') ? st.para.bullet : null;
     tog('bul', b && b.number == null && b.text);
     tog('num', b && b.number != null);
-    setv('numstart', b && b.start ? b.start : 1);
-    setv('spexact', st && st.para.spacing_exact ? fmtPt(st.para.spacing) : '');
-    setv('spbefore', st ? fmtPt(st.para.before || 0) : '');
-    setv('spafter', st ? fmtPt(st.para.after || 0) : '');
-    setv('spfirst', st ? fmtLen(st.para.bullet ? 0 : st.para.first || 0) : '');
-    $('spfirst').disabled = !!(st && st.para.bullet);
+    // (0.4.15) the menus mark what the words have now
+    const mark = (q, how, now) => { for (const x of document.querySelectorAll(q)) x.setAttribute(how, String(!!st && now(x))); };
+    mark('#ulpop [data-ul]', 'aria-checked', (x) => !mixed.has('underline') && !mixed.has('underline_style') && x.dataset.ul === (st.underline ? st.underline_style || 'single' : 'none'));
+    mark('#bulpop [data-bullet]', 'aria-pressed', (x) => !mixed.has('p.bullet') && x.dataset.bullet === (b && b.number == null ? b.text : b ? null : ''));
+    mark('#numpop [data-number]', 'aria-checked', (x) => !mixed.has('p.bullet') && +x.dataset.number === (b && b.number != null ? numberCode(b) : b ? null : -1));
+    mark('#hilitepop [data-hl]', 'aria-pressed', (x) => !mixed.has('highlight') && x.dataset.hl === String(st.highlight || '').toLowerCase());
+    mark('#sppop [data-spacing]', 'aria-checked', (x) => !mixed.has('p.spacing') && !mixed.has('p.spacing_exact') && !st.para.spacing_exact && Math.abs(+x.dataset.spacing - (st.para.spacing || 1)) < 0.005);
+    tog('hilite', all('highlight', st && st.highlight));
+    setv('numstart', b && b.start ? b.start : '');
+    $('numstart').placeholder = b && b.number != null ? String(numberNow() || '') : '';
+    const inList = !!(st && st.para.bullet), hang = st ? st.para.first || 0 : 0;
+    for (const id of ['bulgap', 'numgap']) { $(id).disabled = !inList; setv(id, inList && !mixed.has('p.first') ? fmtLen(Math.max(0, -hang)) : ''); }
+    $('bulsize').disabled = !(inList && st.para.bullet.number == null);
+    setv('bulsize', inList && st.para.bullet.size && !mixed.has('p.bsize') ? fmtPt(st.para.bullet.size) : '');
+    const paced = st && !mixed.has('p.spacing') && !mixed.has('p.spacing_exact');
+    setv('spmult', paced && !st.para.spacing_exact ? fmtPt(st.para.spacing || 1) : '');
+    setv('spexact', paced && st.para.spacing_exact ? fmtPt(st.para.spacing) : '');
+    setv('spbefore', st && !mixed.has('p.before') ? fmtPt(st.para.before || 0) : '');
+    setv('spafter', st && !mixed.has('p.after') ? fmtPt(st.para.after || 0) : '');
+    setv('spleft', st && !mixed.has('p.left') ? fmtLen(Math.max(0, (st.para.left || 0) + (inList ? Math.min(0, hang) : 0))) : '');
+    setv('spright', st && !mixed.has('p.right') ? fmtLen(st.para.right || 0) : '');
+    setv('spfirst', st && !mixed.has('p.first') ? fmtLen(inList ? 0 : hang) : '');
+    $('spfirst').disabled = inList;
 
     // shape format
     const lv = sel ? leaves(sel.shapes).filter((s) => s.kind !== 'table') : [];
@@ -10483,6 +10973,7 @@
     if (shd && isHex(shd.shadow.color)) $('shadowcolor').value = shd.shadow.color;
     const linked = sel && sel.shapes.find((s) => s.link);
     $('linkbtn').classList.toggle('has', !!linked);
+    $('linkopen').disabled = $('linkdel').disabled = !linked;
     {
       // the wrapping of the selection, when it's all the same
       const modes = sel ? [...new Set(sel.shapes.map((x) => wrapModeOf(sel.page, x)))] : [];
@@ -15327,7 +15818,7 @@
   on('copy', () => copyButton(false));
   on('bold', () => format({ bold: 'toggle' }));
   on('italic', () => format({ italic: 'toggle' }));
-  on('underline', () => format({ underline: 'toggle' }));
+  on('underline', () => toggleUnderline());
   on('strike', () => format({ strike: 'toggle' }));
   on('super', () => toggleScript(1));
   on('sub', () => toggleScript(2));
@@ -15374,10 +15865,23 @@
   onChange('fill2', (v) => setGradient(undefined, v));
   on('shadowbtn', () => setShadow(!$('shadowbtn').classList.contains('on')));
   onChange('shadowcolor', (v) => setShadow(true, v));
-  const linkFromMenu = () => { setLink($('linkurlto').value === 'web' ? $('linkurl').value : linkIn('linkurl')); closeMenus(); };
+  // (it stays open when there is no address, or a wrong one, and says so: 0.4.15)
+  const linkWhy = (text) => { $('linkurlwhy').textContent = text || ''; $('linkurlwhy').hidden = !text; };
+  const linkFromMenu = (e) => {
+    const u = linkIn('linkurl');
+    if (!u) {
+      if (e) e.stopPropagation(); // (or the click closes the menu)
+      linkWhy($('linkurl').value.trim() ? 'That isn\u2019t a web address or an e-mail address. Try one like https://www.bbc.co.uk or name@school.org.' : 'Type or paste an address first.');
+      $('linkurl').focus();
+      return;
+    }
+    setLink(u);
+    closeMenus();
+  };
+  $('linkurl').addEventListener('input', () => linkWhy());
   on('linkset', linkFromMenu);
-  $('linkbtn').addEventListener('click', () => { if ($('linkpop').hidden && doc && sel) showLinkIn('linkurl', (sel.shapes.find((s) => s.link) || {}).link || ''); }, true);
-  onChange('linkurlto', () => { linkRow('linkurl'); if ($('linkurlto').value === 'web') $('linkurl').focus(); });
+  $('linkbtn').addEventListener('click', () => { linkWhy(); if ($('linkpop').hidden && doc && sel) showLinkIn('linkurl', (sel.shapes.find((s) => s.link) || {}).link || ''); }, true);
+  onChange('linkurlto', () => { linkWhy(); linkRow('linkurl'); if ($('linkurlto').value === 'web') $('linkurl').focus(); });
   onChange('linkaddrto', () => { linkRow('linkaddr'); if ($('linkaddrto').value === 'web') $('linkaddr').focus(); });
   on('linkdel', () => { setLink(null); closeMenus(); });
   on('linkopen', () => { const u = linkIn('linkurl'); if (!u) return; if (isPageLink(u)) closeMenus(); followLink(u, sel ? sel.page : current); });
@@ -15561,6 +16065,9 @@
   for (const type of [19, 185, 186, 47, 48, 50, 61, 62, 63, 84]) { const b = $('picshapepop').querySelector(`[data-shape="${type}"]`); if (b) b.remove(); }
   for (const b of $('picshapepop').querySelectorAll('[data-shape]')) b.setAttribute('role', 'radio');
   on('findnext', () => findNext());
+  on('findprev', () => findNext(false, true));
+  on('findmaster', findOnMaster);
+  for (const id of ['findcase', 'findword']) $(id).addEventListener('change', () => { findDone = false; findLast = null; clearFindMark(); $('findmsg').textContent = ''; $('findalso').hidden = true; });
   on('findclose', hideFind);
   on('replone', replaceOne);
   on('replall', replaceAll);
@@ -15570,6 +16077,9 @@
   on('spskip', () => spellSkip(false));
   on('spskipall', () => spellSkip(true));
   on('spadd', spellAdd);
+  on('spunadd', spellUnadd);
+  on('sprecheck', spellRecheck);
+  $('splang').addEventListener('change', () => spellSetLang(+$('splang').value));
   $('splist').addEventListener('change', () => { if ($('splist').value) $('spto').value = $('splist').value; });
   $('splist').addEventListener('dblclick', () => { if ($('splist').value) spellChange(false); });
   $('spellpane').addEventListener('keydown', (e) => {
@@ -15579,13 +16089,13 @@
     else if (e.key === 'F7') e.preventDefault();
     else if (e.key === 'Enter' && (e.target.id === 'spto' || e.target.id === 'splist')) { e.preventDefault(); spellChange(false); }
   });
-  $('findq').addEventListener('input', () => { findDone = false; findLast = null; clearFindMark(); $('findmsg').textContent = ''; });
+  $('findq').addEventListener('input', () => { findDone = false; findLast = null; clearFindMark(); $('findmsg').textContent = ''; $('findalso').hidden = true; });
   $('findbar').addEventListener('keydown', (e) => {
     e.stopPropagation(); // typing here is not a command for the page
     const ctrl = e.ctrlKey || e.metaKey;
     if (e.key === 'Escape') { e.preventDefault(); hideFind(); }
     else if (e.key === 'Enter' && e.target.id === 'findr') { e.preventDefault(); replaceOne(); }
-    else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); findNext(); }
+    else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); findNext(false, e.shiftKey); }
     else if (ctrl && (e.key === 'f' || e.key === 'h')) { e.preventDefault(); showFind(e.key === 'h'); }
     else if (ctrl && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); save(e.shiftKey); }
     else if (ctrl && !e.altKey && /^[zy]$/i.test(e.key) && (findDone || e.target.type !== 'text')) {
@@ -15608,19 +16118,30 @@
   on('indl', () => indent(-1));
   on('indr', () => indent(1));
   for (const b of document.querySelectorAll('[data-bullet]')) b.addEventListener('click', () => setBullet(b.dataset.bullet));
-  for (const b of document.querySelectorAll('[data-number]')) b.addEventListener('click', () => setNumbering(parseInt(b.dataset.number, 10), parseInt($('numstart').value, 10) || 1));
+  for (const b of document.querySelectorAll('[data-number]')) b.addEventListener('click', () => setNumbering(parseInt(b.dataset.number, 10), parseInt($('numstart').value, 10) || 0));
   for (const b of document.querySelectorAll('#droppop [data-drop]')) b.addEventListener('click', () => setDrop(+b.dataset.drop, +(b.dataset.up || 0), Math.round(+$('dropn').value) || 1));
   $('dropn').addEventListener('change', () => {
     const d = dropNow();
     if (d) setDrop(d.lines, d.up || 0, Math.round(+$('dropn').value) || 1);
   });
-  $('dropbtn').addEventListener('click', () => { const d = dropNow(); $('dropn').value = d ? d.letters || 1 : 1; }, true);
+  $('dropbtn').addEventListener('click', () => {
+    const d = dropNow(), now = d ? [d.lines, d.up || 0].join() : '0,0';
+    $('dropn').value = d ? d.letters || 1 : 1;
+    for (const b of document.querySelectorAll('#droppop [data-drop]')) b.setAttribute('aria-checked', String([+b.dataset.drop, +(b.dataset.up || 0)].join() === now));
+  }, true);
   for (const b of document.querySelectorAll('[data-spacing]')) b.addEventListener('click', () => setSpacing(parseFloat(b.dataset.spacing), false));
-  onChange('numstart', (v) => {
-    const st = currentStyle();
-    const n = parseInt(v, 10);
-    if (n >= 1) setNumbering(st && st.para.bullet && st.para.bullet.number != null ? st.para.bullet.number : lastNumber, n);
+  onChange('numstart', setListStart);
+  for (const id of ['bulgap', 'numgap']) onChange(id, (v) => setListGap(parseLen(v)));
+  onChange('bulsize', (v) => { const x = parseLen(v, 'pt'); if (x > 0 || !String(v).trim()) setBulletSize(x); else syncToolbar(); });
+  onChange('bulother', (v) => {
+    const ch = signOf(v);
+    $('bulother').value = '';
+    if (ch) setBullet(ch); else if (String(v).trim()) showNotes(['That isn\u2019t a sign or the code of one. Paste the sign itself, or type a code such as 2744.'], 6000);
   });
+  onChange('spmult', (v) => { const x = parseFloat(String(v).replace(',', '.')); if (x >= 0.1 && x <= 10) setSpacing(x, false); else syncToolbar(); });
+  onChange('spleft', (v) => setIndent('left', parseLen(v)));
+  onChange('spright', (v) => setIndent('right', parseLen(v)));
+  for (const b of document.querySelectorAll('[data-ul]')) b.addEventListener('click', () => setUnderline(b.dataset.ul));
   onChange('spexact', (v) => { const x = parseLen(v, 'pt'); if (x > 0) setSpacing(x, true); });
   onChange('spbefore', (v) => setParaSpace('before', parseLen(v, 'pt')));
   onChange('spafter', (v) => setParaSpace('after', parseLen(v, 'pt')));
@@ -15962,7 +16483,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['picstyle', 'picstylepop'], ['picshape', 'picshapepop'], ['picborder', 'picborderpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['shadebtn', 'shadepop'], ['cellmarbtn', 'cellmarpop'], ['bsides', 'bsidepop'], ['tselbtn', 'tselpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
+  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['picstyle', 'picstylepop'], ['picshape', 'picshapepop'], ['picborder', 'picborderpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['ulmenu', 'ulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['shadebtn', 'shadepop'], ['cellmarbtn', 'cellmarpop'], ['bsides', 'bsidepop'], ['tselbtn', 'tselpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
     ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pgborder', 'pgborderpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
@@ -16118,7 +16639,7 @@
   on('m-shrink', () => stepSize(-1));
   on('m-bold', () => format({ bold: 'toggle' }));
   on('m-italic', () => format({ italic: 'toggle' }));
-  on('m-underline', () => format({ underline: 'toggle' }));
+  on('m-underline', () => toggleUnderline());
   on('m-bul', () => toggleBullets());
   on('m-num', () => toggleNumbering());
   // (it stays where it is: a double click has to find the button a second time)
@@ -16232,7 +16753,7 @@
       pasteTimer = setTimeout(() => { pasteTimer = 0; handlePaste(''); }, 150);
       return;
     }
-    if (ctrl && 'biu'.includes(key) && key.length === 1) { e.preventDefault(); format({ [{ b: 'bold', i: 'italic', u: 'underline' }[key]]: 'toggle' }); return; }
+    if (ctrl && 'biu'.includes(key) && key.length === 1) { e.preventDefault(); (key === 'u' ? toggleUnderline() : format({ [key === 'b' ? 'bold' : 'italic']: 'toggle' })); return; }
     if (ctrl && key in ALIGN_KEYS && key.length === 1 && !e.shiftKey) { e.preventDefault(); if (sel) format({ align: ALIGN_KEYS[key] }); return; }
     // Tab steps through the objects on the page, Shift+Tab back (as in Publisher), so a page can
     // be worked with the keyboard alone: Enter then types in the object, the arrows move it.
@@ -16415,9 +16936,9 @@
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       insertPages, picturePixels, wordArtOf, WA_LOOKS, fillWordArt, pasteTable, setPageFill, textureBackground, pictureToBackground, askBackground, applyGuideLayout, setSnap, snapTo, insertAddress, addressLines, mailRows, goPerson, leaveOut, pasteOnPage,
       addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
-      addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleLook, styleNames, fillStyles,
+      addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleNow: currentStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBorder, bordersOf, borderKey, borderEverywhere,
-      findMatches, findNext, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
+      findMatches, findNext, findElsewhere, differing, setUnderline, setBulletSize, setListGap, setListStart, setIndent, numberNow, setTextLang, signOf, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
       replacePicture, setCropMode, cropTo, setCropSide, copySel, pasteClip, handlePaste, setMasterMode, showTab, syncToolbar,
       quiet: (v) => { quiet = !!v; }, holdSends: (on) => { heldSends = on ? [] : null; }, sent: () => heldSends, toLocal, gridHit, rowEdges,
       clean: () => setDirty(false),

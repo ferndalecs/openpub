@@ -313,7 +313,10 @@ const HOSTILE = `<img src="https://203.0.113.9/x.png" onerror="window.__pwned=1"
     await wait(150);
     T.linkCommand();
     await wait(150);
-    check('Ctrl+K with no words selected says what to do', ask.hidden && /Select the words/.test($('notes').textContent) && T.state().editing, $('notes').textContent);
+    check('Ctrl+K with no words selected asks for the words too (0.4.15)', !ask.hidden && !$('linkwordsrow').hidden && !$('linkwords').value, $('linkq').textContent);
+    T.answerLink('cancel');
+    await wait(100);
+    check('Cancel goes back to typing', T.state().editing);
     T.commitEdit();
     // an object
     T.addBasic(1);

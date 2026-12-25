@@ -612,10 +612,12 @@
     if (p.bullet && first) {
       const b = el('span', 'op-bullet');
       const numbered = p.bullet.number != null;
-      const brun = Object.assign({}, first, { font: (!numbered && p.bullet.font) || first.font, bold: numbered && !!first.bold, italic: false, underline: false });
+      // (0.4.15) a bullet can have a size of its own: then it stands on the words' line
+      const own = !numbered && p.bullet.size > 0 && p.bullet.size !== first.size ? p.bullet.size : 0;
+      const brun = Object.assign({}, first, { font: (!numbered && p.bullet.font) || first.font, bold: numbered && !!first.bold, italic: false, underline: false }, own ? { size: own } : {});
       // (not lined up with `ref`: a bullet is a box of its own, and its lines were right as they
       // were - Year 7 booklet p4's table rows grew 0.2pt a paragraph when it was)
-      styleRun(b, brun, p);
+      styleRun(b, brun, p, own ? ref : undefined);
       b.opRun = brun; // (the look it is drawn in: app.js flowLines)
       b.textContent = numbered ? numberLabel(p.bullet.number, ctx.listNo || 1, p.bullet.separator) : symbolText(p.bullet.text, brun.font);
       b.contentEditable = 'false';
@@ -1017,26 +1019,54 @@
     }
   }
   window.OpenPubNumberLabel = numberLabel;
+  window.OpenPubListCounter = (owner) => counterOf(owner);
+  /** The counter for a body of text. A linked box shows part of a story, and its lists count on
+   * from the boxes before it (0.4.15; `_lead`, from chainViews). */
+  function counterOf(owner) {
+    const count = listCounter(), lead = owner && owner._lead;
+    if (!lead) return count;
+    lead.before.forEach(count);
+    if (!lead.cut) return count;
+    count(lead.cut);
+    // (the end of a paragraph that began in the box before: it was counted there)
+    let carried = true;
+    return (p) => { if (!carried) return count(p); carried = false; return 0; };
+  }
+  const leadOf = (story, from) => ({ before: story.slice(0, from.p), cut: from.o > 0 ? story[from.p] || null : null });
 
-  function renderFlow(paras, ctx) {
-    const flow = el('div', 'op-flow');
-    let prev = null, last = null, start = null;
-    for (const p of paras) {
+  /** Counts the numbered paragraphs of a text: called with each in turn, it says the number of
+   * that one (0: it has none). */
+  function listCounter() {
+    let prev = null, start = null, no = 0;
+    return (p) => {
       const b = p.bullet;
       // (a line this person has nothing for isn't counted: the finished copy hasn't got it)
       if (notThere(p)) {
         if (b && b.number != null && b.start != null) start = [b.number, b.start];
-        flow.appendChild(renderPara(p, ctx));
-        continue;
+        return 0;
       }
       if (b && b.number != null) {
         const from = b.start != null ? b.start : start && start[0] === b.number ? start[1] : null;
         const cont = prev && prev.number === b.number && prev.left === p.left && from == null;
         start = null;
-        ctx.listNo = cont ? ctx.listNo + 1 : (from || 1);
+        no = cont ? no + 1 : (from || 1);
         prev = { number: b.number, left: p.left };
-      } else if (p.runs.some((r) => r.text || r.object)) {
-        prev = null; // an empty paragraph doesn't end a list
+        return no;
+      }
+      if (p.runs.some((r) => r.text || r.object)) prev = null; // an empty paragraph doesn't end a list
+      return 0;
+    };
+  }
+
+  function renderFlow(paras, ctx, owner) {
+    const flow = el('div', 'op-flow'), count = counterOf(owner);
+    let last = null;
+    for (const p of paras) {
+      const no = count(p);
+      if (no) ctx.listNo = no;
+      if (notThere(p)) {
+        flow.appendChild(renderPara(p, ctx));
+        continue;
       }
       const d = renderPara(p, ctx);
       // (the space after a paragraph and before the next add up in Publisher: 6 and 6pt are 12.
@@ -2171,7 +2201,7 @@
     // (kept and put back: a frame inside this text - an inline text box - sets its own)
     const noHyphen = ctx.noHyphen;
     ctx.noHyphen = !!body.no_hyphen || (!!frame && frame.w < 30);
-    const flow = renderFlow(body.paras, ctx);
+    const flow = renderFlow(body.paras, ctx, owner);
     ctx.noHyphen = noHyphen;
     if (body.paras.some((p) => p.runs.some((r) => /ss\d|swsh|salt/.test(r.letters || '')))) box.classList.add('op-swash');
     flow.opOwner = owner;
@@ -4493,8 +4523,13 @@
         pos += len;
       }
       const para = Object.assign({}, src, { runs: runs.length ? runs : [Object.assign({}, src.runs[0] || {}, { text: '' })] });
-      if (a > 0) { para.bullet = null; para.drop = null; para.first = 0; para.before = 0; } // a paragraph carried on from the previous frame
+      // (what isn't drawn where it is cut is kept beside it: `_cut` never gets into the publication)
+      if (a > 0) { // a paragraph carried on from the previous frame
+        para._cut = { bullet: src.bullet || null, drop: src.drop || null, first: src.first || 0, before: src.before || 0 };
+        para.bullet = null; para.drop = null; para.first = 0; para.before = 0;
+      }
       if (b < Infinity) {
+        para._cut = Object.assign({}, para._cut, { after: src.after || 0 });
         para.after = 0;
         para[ON] = true;
         // a word broken where the box is full keeps its hyphen (only drawn: a symbol isn't saved)
@@ -4506,21 +4541,74 @@
     return out;
   }
 
-  /** Puts edited paragraphs back into the story in place of the range they were cut from. */
-  function spliceStory(paras, from, to, edited) {
+  /** The part of a paragraph a box shows, with the settings that aren't drawn where it is cut. */
+  const wholeOf = (p) => {
+    const o = Object.assign({}, p);
+    for (const k in (p && p._cut) || {}) if (!o[k]) o[k] = p._cut[k];
+    delete o._cut;
+    return o;
+  };
+  /** The settings of a paragraph of the story that a box shows part of, with what was changed in
+   * that box (`now`, which was `was`): only that, as the part shown has no bullet or space of its
+   * own where it was cut (0.4.15: before, the change was lost). */
+  function joinedProps(para, now, was) {
+    const out = Object.assign({}, para);
+    if (!now || !was) return out;
+    const val = (v) => (v ? JSON.stringify(v) : 0), changed = (k) => val(now[k]) !== val(was[k]);
+    // (the true settings are compared, not those of the part that is drawn)
+    was = wholeOf(was);
+    now = wholeOf(now);
+    for (const k of new Set([...Object.keys(now), ...Object.keys(was)])) {
+      if (k === 'runs' || !changed(k)) continue;
+      if (now[k] == null) delete out[k]; else out[k] = now[k];
+    }
+    if (changed('left') && (out.first || 0) < -(out.left || 0)) out.first = -(out.left || 0);
+    return out;
+  }
+  /** Puts edited paragraphs back into the story in place of the range they were cut from (`was`:
+   * those paragraphs before they were edited). */
+  function spliceStory(paras, from, to, edited, was) {
+    // (as many as before: what was changed about the first and the last is known)
+    const same = was && was.length === edited.length, only = same && edited.length === 1 && from.o > 0 && to && to.o > 0 && from.p === to.p;
+    const first0 = edited[0], last0 = edited[edited.length - 1];
+    // (a paragraph made into two: `middle`, both of it from the middle of one)
+    const n0 = edited.length, more = was && n0 > was.length, fewer = was && n0 < was.length;
+    // (...or the last line is a copy of the paragraph that began in the box before)
+    const middle = (more && was.length === 1 && from.o > 0) || (n0 > 1 && !!last0._cut && 'first' in last0._cut);
     const head = sliceStory(paras, { p: 0, o: 0 }, from);
     const tail = to ? sliceStory(paras, to, null) : [];
     if (from.o > 0 && head.length) {
       // the first edited paragraph continues the last one before it
       const last = head.pop(), first = edited[0];
-      edited = [Object.assign({}, paras[from.p], { runs: last.runs.concat(first ? first.runs : []) })].concat(edited.slice(1));
+      edited = [Object.assign(joinedProps(paras[from.p], same ? first0 : null, same ? was[0] : null), { runs: last.runs.concat(first ? first.runs : []) })].concat(edited.slice(1));
     }
     if (to && to.o > 0 && tail.length) {
       const first = tail.shift(), last = edited.pop();
-      const props = paras[to.p];
+      // (paragraphs joined into one are like the first of them, as in a box of its own)
+      const props = only || (fewer && n0 === 1 && from.o > 0) ? last : fewer ? wholeOf(last0) : joinedProps(paras[to.p], same ? last0 : null, same ? was[was.length - 1] : null);
+      if (more || middle) {
+        // (only the first of the two has the large letter, and starts the list again)
+        if (middle || !last0.drop) delete props.drop;
+        if (props.bullet && props.bullet.start != null && (middle || (last0.bullet && last0.bullet.start == null))) {
+          props.bullet = Object.assign({}, props.bullet);
+          delete props.bullet.start;
+        }
+      }
       edited = edited.concat([Object.assign({}, props, { runs: (last ? last.runs : []).concat(first.runs) })]);
     }
-    return head.concat(edited, tail).map((p) => Object.assign({}, p, { runs: p.runs.filter((r, i, a) => r.object || r.text || a.length === 1) }));
+    // (a new line made from the part of a paragraph that is in this box: it is like that paragraph)
+    edited = edited.map((p) => {
+      if (!p._cut) return p;
+      const q = Object.assign({}, p);
+      for (const k of ['bullet', 'first', 'before', 'after']) if (!q[k] && p._cut[k]) q[k] = p._cut[k];
+      if (!p.bullet && q.bullet) { q.bullet = Object.assign({}, q.bullet); delete q.bullet.start; }
+      return q;
+    });
+    return head.concat(edited, tail).map((p) => {
+      const q = Object.assign({}, p, { runs: p.runs.filter((r, i, a) => r.object || r.text || a.length === 1) });
+      delete q._cut;
+      return q;
+    });
   }
 
   /** Where the text in a rendered frame stops fitting: a story position relative to the paragraphs
@@ -4612,7 +4700,7 @@
   /** Lays a story out from `from` in one frame, off screen: where the frame is full, or null when
    * the rest of the story fits. */
   function fillPoint(doc, page, shape, story, from, base, host) {
-    const body = Object.assign({}, shape.text, { paras: sliceStory(story, from, null), valign: 'top' });
+    const body = Object.assign({}, shape.text, { paras: sliceStory(story, from, null), valign: 'top', _lead: leadOf(story, from) });
     // (laid out unscaled, off the page)
     const tctx = Object.assign({}, base, { tabs: [], after: [], wrapFlows: [], editable: false, wraps: computeWraps(doc.pages[page]), pxPerPt: () => 96 / 72 });
     const frame = el('div');
@@ -4699,8 +4787,9 @@
           });
           view._orig = JSON.stringify(cur);
           view._range = [a, b];
+          Object.defineProperty(view, '_lead', { get: () => leadOf(first.paras, a) }); // (not copied or saved)
           view._commit = (v) => {
-            first.paras = spliceStory(first.paras, a, b, JSON.parse(JSON.stringify(v)));
+            first.paras = spliceStory(first.paras, a, b, JSON.parse(JSON.stringify(v)), JSON.parse(view._orig));
             view._orig = JSON.stringify(v);
           };
           views.set(shape, view);

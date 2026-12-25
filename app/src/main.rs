@@ -1758,10 +1758,14 @@ fn main() -> wry::Result<()> {
                     let mut answer = match msg["cmd"].as_str() {
                         Some("spell") => spell::check(&spell::items(&msg)),
                         Some("spellSuggest") => serde_json::json!({ "suggest": spell::suggest(lang, word) }),
-                        _ => match spell::add(testing, lang, word) {
-                            Ok(()) => serde_json::json!({ "added": word }),
-                            Err(e) => serde_json::json!({ "added": word, "error": e }),
-                        },
+                        cmd => {
+                            let remove = cmd == Some("spellRemove");
+                            let what = if remove { "removed" } else { "added" };
+                            match spell::add(testing, lang, word, remove) {
+                                Ok(()) => serde_json::json!({ what: word }),
+                                Err(e) => serde_json::json!({ what: word, "error": e }),
+                            }
+                        }
                     };
                     answer["token"] = msg["token"].clone();
                     let _ = proxy.send_event(UserEvent::Spelled(answer));
@@ -2067,7 +2071,7 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         },
         // (0.3.84) page parts of one's own (blocks.rs)
         Some("parts") => UserEvent::PartsList,
-        Some("spell" | "spellSuggest" | "spellAdd") => UserEvent::Spell(msg.clone()),
+        Some("spell" | "spellSuggest" | "spellAdd" | "spellRemove") => UserEvent::Spell(msg.clone()),
         Some("partSave") => match (msg["name"].as_str(), msg["doc"].as_str()) {
             (Some(name), Some(doc)) => UserEvent::PartSave { name: name.to_string(), school: msg["school"].as_bool().unwrap_or(false), doc: doc.to_string() },
             _ => return,

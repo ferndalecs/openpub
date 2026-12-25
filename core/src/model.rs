@@ -126,7 +126,8 @@ pub struct FontScheme {
 ///  19  (0.4.5) a picture cut to the shape it fills (`Fill::crop`)
 ///  20  (0.4.10) a page's background with a texture, or a picture cut to the page or seen through
 ///  21  (0.4.13) WordArt with its letters spaced or its lines lined up, text on one side of a shape
-pub const OPUB_FORMAT: u32 = 21;
+///  22  (0.4.15) bullets of a size of their own (`Bullet::size`)
+pub const OPUB_FORMAT: u32 = 22;
 
 /// A web or e-mail address a link may go to: http, https or mailto, with nothing in it that
 /// could break out of where it is written. (`None` for anything else.)
@@ -223,6 +224,32 @@ pub struct TextStyle {
     pub align: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<f64>,
+    /// (0.4.15) The rest of a look: a style made before has none of these, and leaves them alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strike: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracking: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing_exact: Option<bool>,
+    /// The bullet or number of its paragraphs; one with neither character nor number: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<Bullet>,
 }
 
 /// A font's ascent, descent and line gap, as fractions of the font size.
@@ -1037,7 +1064,7 @@ pub struct Tab {
     pub leader: Option<char>,
 }
 
-#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
 #[serde(default)]
 pub struct Bullet {
     /// The bullet character, or empty for numbered lists.
@@ -1056,6 +1083,9 @@ pub struct Bullet {
     /// Overrides the punctuation of `number`: ".", ")", "()" (around), ":" or "" (none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub separator: Option<String>,
+    /// The size of the bullet character in points, where it isn't that of the words (0.4.15).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]

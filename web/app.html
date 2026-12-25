@@ -216,7 +216,19 @@
           <div class="r">
             <button id="bold" class="tog" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
             <button id="italic" class="tog" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
-            <button id="underline" class="tog" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
+            <span class="split">
+              <button id="underline" class="tog" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button><div class="menu"><button id="ulmenu" class="drop" title="Choose a kind of underline" aria-label="Choose a kind of underline" aria-haspopup="true" aria-expanded="false" aria-controls="ulpop">▾</button>
+                <div class="pop ticks" id="ulpop" hidden>
+                  <button data-ul="single" role="menuitemradio" aria-checked="false" title="One line under the words"><span style="text-decoration:underline">Single</span></button>
+                  <button data-ul="double" role="menuitemradio" aria-checked="false" title="Two lines under the words"><span style="text-decoration:underline double">Double</span></button>
+                  <button data-ul="thick" role="menuitemradio" aria-checked="false" title="A thick line under the words"><span style="text-decoration:underline .14em">Thick</span></button>
+                  <button data-ul="dotted" role="menuitemradio" aria-checked="false" title="Dots under the words"><span style="text-decoration:underline dotted">Dotted</span></button>
+                  <button data-ul="dash" role="menuitemradio" aria-checked="false" title="Dashes under the words"><span style="text-decoration:underline dashed">Dashed</span></button>
+                  <button data-ul="wave" role="menuitemradio" aria-checked="false" title="A wavy line under the words"><span style="text-decoration:underline wavy .06em">Wavy</span></button>
+                  <button data-ul="none" role="menuitemradio" aria-checked="false" title="Take the underline off">None</button>
+                </div>
+              </div>
+            </span>
             <button id="strike" class="tog" title="Strikethrough" aria-label="Strikethrough"><s>ab</s></button>
             <button id="super" class="tog" title="Superscript" aria-label="Superscript">x<sup>2</sup></button>
             <button id="sub" class="tog" title="Subscript" aria-label="Subscript">x<sub>2</sub></button>
@@ -272,37 +284,53 @@
                   <button data-bullet="➢" title="Arrow bullet">➢</button>
                   <button data-bullet="✓" title="Tick bullet">✓</button>
                   <button data-bullet="–" title="Dash bullet">–</button>
+                  <button data-bullet="●" title="Large round bullet">●</button>
+                  <button data-bullet="◆" title="Diamond bullet">◆</button>
+                  <button data-bullet="★" title="Star bullet">★</button>
+                  <button data-bullet="☆" title="Hollow star bullet">☆</button>
+                  <button data-bullet="☞" title="Pointing hand bullet">☞</button>
+                  <button data-bullet="♥" title="Heart bullet">♥</button>
+                  <button data-bullet="✗" title="Cross bullet">✗</button>
+                  <button data-bullet="☐" title="Tick box bullet">☐</button>
+                  <button data-bullet="→" title="Plain arrow bullet">→</button>
                   <button data-bullet="" class="wide" title="No bullets">None</button>
+                  <label class="popfield" title="Type or paste any sign, or type its code, such as 2744 for a snowflake">Another sign <input id="bulother" type="text" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Another sign for the bullet"></label>
+                  <label class="popfield" title="How big the bullet is. Leave it empty for the size of the words">Size (pt) <input id="bulsize" type="text" inputmode="decimal" placeholder="as words" autocomplete="off" aria-label="Size of the bullet in points"></label>
+                  <label class="popfield" title="The room from the bullet to the words">Indent list by <input id="bulgap" type="text" inputmode="decimal" autocomplete="off" aria-label="Indent list by, in centimetres"> cm</label>
                 </div>
               </div>
             </span>
             <span class="split">
               <button id="num" class="tog" title="Numbering" aria-label="Numbering"><svg class="i"><use href="#i-num"/></svg></button><div class="menu"><button id="nummenu" class="drop" title="Choose a numbering style" aria-label="Choose a numbering style" aria-haspopup="true" aria-expanded="false" aria-controls="numpop">▾</button>
-                <div class="pop" id="numpop" hidden>
-                  <button data-number="0" title="Number the list 1. 2. 3.">1. 2. 3.</button>
-                  <button data-number="1" title="Number the list 1) 2) 3)">1) 2) 3)</button>
-                  <button data-number="8" title="Number the list (1) (2) (3)">(1) (2) (3)</button>
-                  <button data-number="2" title="Letter the list a. b. c.">a. b. c.</button>
-                  <button data-number="4" title="Letter the list A. B. C.">A. B. C.</button>
-                  <button data-number="6" title="Number the list i. ii. iii.">i. ii. iii.</button>
-                  <button data-number="7" title="Number the list I. II. III.">I. II. III.</button>
-                  <button data-number="-1" title="Take the numbering off">None</button>
-                  <label class="popfield">Start at <input id="numstart" type="number" min="1" max="999" value="1" aria-label="Start numbering at"></label>
+                <div class="pop ticks" id="numpop" hidden>
+                  <button role="menuitemradio" aria-checked="false" data-number="0" title="Number the list 1. 2. 3.">1. 2. 3.</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="1" title="Number the list 1) 2) 3)">1) 2) 3)</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="8" title="Number the list (1) (2) (3)">(1) (2) (3)</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="2" title="Letter the list a. b. c.">a. b. c.</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="4" title="Letter the list A. B. C.">A. B. C.</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="6" title="Number the list i. ii. iii.">i. ii. iii.</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="7" title="Number the list I. II. III.">I. II. III.</button>
+                  <button role="menuitemradio" aria-checked="false" data-number="-1" title="Take the numbering off">None</button>
+                  <label class="popfield" title="The number of this line. Leave it empty to go on from the line before">Start at <input id="numstart" type="number" min="1" max="32767" aria-label="Start numbering at"></label>
+                  <label class="popfield" title="The room from the number to the words">Indent list by <input id="numgap" type="text" inputmode="decimal" autocomplete="off" aria-label="Indent list by, in centimetres"> cm</label>
                 </div>
               </div>
             </span>
             <button id="indl" title="Decrease indent" aria-label="Decrease indent"><svg class="i"><use href="#i-indl"/></svg></button>
             <button id="indr" title="Increase indent" aria-label="Increase indent"><svg class="i"><use href="#i-indr"/></svg></button>
             <div class="menu"><button id="spbtn" class="ib" title="Line and paragraph spacing" aria-label="Line and paragraph spacing" aria-haspopup="true" aria-expanded="false" aria-controls="sppop"><svg class="i"><use href="#i-sp"/></svg>▾</button>
-              <div class="pop" id="sppop" hidden>
-                <button data-spacing="1" title="Single line spacing">Single (1.0)</button>
-                <button data-spacing="1.15" title="Line spacing 1.15 (a little more than single)">1.15</button>
-                <button data-spacing="1.5" title="One and a half line spacing">1.5 lines</button>
-                <button data-spacing="2" title="Double line spacing">Double (2.0)</button>
+              <div class="pop ticks" id="sppop" hidden>
+                <button role="menuitemradio" aria-checked="false" data-spacing="1" title="Single line spacing">Single (1.0)</button>
+                <button role="menuitemradio" aria-checked="false" data-spacing="1.15" title="Line spacing 1.15 (a little more than single)">1.15</button>
+                <button role="menuitemradio" aria-checked="false" data-spacing="1.5" title="One and a half line spacing">1.5 lines</button>
+                <button role="menuitemradio" aria-checked="false" data-spacing="2" title="Double line spacing">Double (2.0)</button>
+                <label class="popfield" title="Any number of lines, such as 1.25 or 0.9">Another spacing <input id="spmult" type="text" inputmode="decimal" autocomplete="off" aria-label="Line spacing, as a number of lines"> lines</label>
                 <label class="popfield">Exactly <input id="spexact" type="text" inputmode="decimal" aria-label="Exact line spacing in points"> pt</label>
                 <hr>
                 <label class="popfield">Space before <input id="spbefore" type="text" inputmode="decimal" aria-label="Space before in points"> pt</label>
                 <label class="popfield">Space after <input id="spafter" type="text" inputmode="decimal" aria-label="Space after in points"> pt</label>
+                <label class="popfield" title="How far the paragraph stands in from the left edge of its box">In from the left <input id="spleft" type="text" inputmode="decimal" autocomplete="off" aria-label="In from the left, in centimetres"> cm</label>
+                <label class="popfield" title="How far the paragraph stands in from the right edge of its box">In from the right <input id="spright" type="text" inputmode="decimal" autocomplete="off" aria-label="In from the right, in centimetres"> cm</label>
                 <label class="popfield" title="How far the first line of a paragraph starts in. A minus number lets the first line stand out to the left of the others.">First line in by <input id="spfirst" type="text" inputmode="decimal" aria-label="First line in by, in centimetres"> cm</label>
                 <button id="tabstops" class="sep" title="Where the Tab key takes the text to, and dots to lead the eye there">Tab stops…</button>
               </div>
@@ -315,12 +343,12 @@
             <button id="ar" class="tog" title="Align right (Ctrl+R)" aria-label="Align right"><svg class="i"><use href="#i-ar"/></svg></button>
             <button id="aj" class="tog" title="Justify (Ctrl+J)" aria-label="Justify"><svg class="i"><use href="#i-aj"/></svg></button>
             <div class="menu"><button id="dropbtn" class="ib" title="Drop cap: make the first letter of the paragraph large" aria-label="Drop cap" aria-haspopup="true" aria-expanded="false" aria-controls="droppop"><svg class="i"><use href="#i-drop"/></svg> ▾</button>
-              <div class="pop" id="droppop" hidden>
-                <button data-drop="0" title="Take the drop cap off">None</button>
-                <button data-drop="2" title="The first letter two lines tall">2 lines tall</button>
-                <button data-drop="3" title="The first letter three lines tall">3 lines tall</button>
-                <button data-drop="4" title="The first letter four lines tall">4 lines tall</button>
-                <button data-drop="3" data-up="2" title="The first letter three lines tall, standing up from the first line">Standing up from the line</button>
+              <div class="pop ticks" id="droppop" hidden>
+                <button role="menuitemradio" aria-checked="false" data-drop="0" title="Take the drop cap off">None</button>
+                <button role="menuitemradio" aria-checked="false" data-drop="2" title="The first letter two lines tall">2 lines tall</button>
+                <button role="menuitemradio" aria-checked="false" data-drop="3" title="The first letter three lines tall">3 lines tall</button>
+                <button role="menuitemradio" aria-checked="false" data-drop="4" title="The first letter four lines tall">4 lines tall</button>
+                <button role="menuitemradio" aria-checked="false" data-drop="3" data-up="2" title="The first letter three lines tall, standing up from the first line">Standing up from the line</button>
                 <label class="popfield">Letters <input id="dropn" type="number" min="1" max="15" value="1" aria-label="How many letters are large"></label>
               </div>
             </div>
@@ -329,7 +357,7 @@
                 <button data-cols="1" role="menuitemradio" aria-checked="false" title="The text goes right across the box">One column</button>
                 <button data-cols="2" role="menuitemradio" aria-checked="false" title="Two columns side by side">Two columns</button>
                 <button data-cols="3" role="menuitemradio" aria-checked="false" title="Three columns side by side">Three columns</button>
-                <label class="popfield">Another number <input id="colother" type="number" min="1" max="9" aria-label="Number of columns, up to 9"></label>
+                <label class="popfield">Another spacing <input id="colother" type="number" min="1" max="9" aria-label="Number of columns, up to 9"></label>
               </div>
             </div>
           </div>
@@ -920,6 +948,7 @@
             <div class="pop" id="linkpop" hidden>
               <label class="popfield wide">Link to <select id="linkurlto" aria-label="What to link to"><option value="web">A web page or e-mail address</option></select></label>
               <label class="popfield wide">Address <input id="linkurl" type="text" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Link address"></label>
+              <p id="linkurlwhy" class="popwhy" role="alert" hidden></p>
               <button id="linkset" class="primary" title="Make the link on the selected object">Set link</button>
               <button id="linkopen" title="Go there now: a web address opens in the web browser (after asking)">Open link…</button>
               <button id="linkdel" title="Take the link off the selected object">Remove link</button>
@@ -1430,16 +1459,21 @@
     <input id="spto" type="text" spellcheck="false" autocomplete="off">
     <label for="splist" id="splistlab">Suggestions</label>
     <select id="splist" size="5"></select>
+    <label for="splang" id="splanglab">Language of this paragraph</label>
+    <select id="splang" title="If these words are in another language, choose it here: they are then checked in that one, or left alone"></select>
     <div class="sb"><button id="spchange" class="primary" title="Change this word (Enter)">Change</button><button id="spall" title="Change this word everywhere in the publication">Change all</button><button id="spskip" title="Leave this word as it is">Ignore</button><button id="spskipall" title="Leave this word as it is everywhere in the publication">Ignore all</button></div>
     <button id="spadd" title="Keep this word in your own Windows dictionary, so that it isn't asked about again in any publication">Add to dictionary</button>
   </div>
   <div id="spmsg" role="status"></div>
+  <div id="spadded" role="status" hidden><span></span><button id="spunadd" title="Take the word out of the dictionary again, and ask about it">Undo</button></div>
+  <button id="sprecheck" hidden title="Ask again about the words that were ignored">Check ignored words again</button>
   <button id="spdone" class="primary" hidden title="Close the spelling check">Close</button>
 </div>
 <div id="findbar" role="dialog" aria-label="Find and replace" hidden>
-  <div class="fr"><label for="findq">Find</label><input id="findq" type="text" spellcheck="false" autocomplete="off"><button id="findnext" class="primary" title="Find the next match (Enter)">Find next</button><button id="findclose" title="Close (Esc)" aria-label="Close">×</button></div>
+  <div class="fr"><label for="findq">Find</label><input id="findq" type="text" spellcheck="false" autocomplete="off"><button id="findnext" class="primary" title="Find the next match (Enter)">Find next</button><button id="findprev" title="Find the match before (Shift+Enter)" aria-label="Find previous">Back</button><button id="findclose" title="Close (Esc)" aria-label="Close">×</button></div>
   <div class="fr"><label for="findr">Replace</label><input id="findr" type="text" spellcheck="false" autocomplete="off"><button id="replone" title="Replace this match and find the next">Replace</button><button id="replall" title="Replace every match in the publication">All</button></div>
-  <div class="fr"><label class="chk"><input id="findcase" type="checkbox"> Match case</label><span id="findmsg" role="status"></span></div>
+  <div class="fr"><label class="chk"><input id="findcase" type="checkbox"> Match case</label><label class="chk" title="Leave out words it is only a part of: cat, but not category"><input id="findword" type="checkbox"> Whole words</label><span id="findmsg" role="status"></span></div>
+  <div class="fr" id="findalso" hidden><span role="status"></span><button id="findmaster" title="Open the master page and look there">Look there</button></div>
 </div>
 <div id="srlive" class="sr" aria-live="polite" aria-atomic="true"></div>
 <footer id="status">
@@ -1644,15 +1678,19 @@
       <div class="howto">
         <div><h3>Change the font, size or colour</h3><p>Select the words (or click the box's edge for all of it), then use the <b>Home</b> tab. The font and size boxes open lists; the colour box opens a palette. With only the cursor in the text, the look goes on the word it is in, or on what you type next. Words you select with the mouse get a small toolbar beside them with the same things (the Mini Toolbar; <b>File</b> &gt; <b>Options</b> turns it off).</p></div>
         <div><h3>Welsh letters (ŵ, ŷ, â...) and symbols</h3><p><b>Insert</b> &gt; <b>Symbol</b> while typing. Or press <kbd>Ctrl+Shift+6</kbd>, then the letter: <kbd>w</kbd> gives ŵ. <kbd>Ctrl+'</kbd> then a letter gives é.</p></div>
-        <div><h3>Check the spelling</h3><p><b>Home</b> or <b>Review</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: select the text and choose its language with <b>Review</b> &gt; <b>Language</b>.</p></div>
+        <div><h3>Check the spelling</h3><p><b>Home</b> or <b>Review</b> &gt; <b>Spelling</b> (or F7) goes through every text box, table and WordArt. For each word it finds, pick a suggestion or type the right word and choose <b>Change</b>, or <b>Ignore</b> it if it is a name. <b>Change all</b> puts it right everywhere. Welsh and other languages are checked too, if they are set up on this computer: change <b>Language of this paragraph</b> in the Spelling box, or select the text and use <b>Review</b> &gt; <b>Language</b>. Added a word to the dictionary by mistake? Choose <b>Undo</b> at the bottom of the box.</p></div>
         <div><h3>Stop OpenPub changing what I type</h3><p>OpenPub corrects small slips as you type, such as "teh", and makes quotation marks curly. Press <kbd>Ctrl+Z</kbd> straight away to get back what you typed. To turn a correction off, use <b>File</b> &gt; <b>Options</b> &gt; <b>Correct as you type</b>.</p></div>
         <div><h3>Capitals and small letters</h3><p>Select the words, then <b>Home</b> &gt; <b>Aa</b> and choose capitals, small letters or a capital for each word. Or press <kbd>Shift+F3</kbd> again and again to go through them.</p></div>
-        <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. To give the same look to several places, double-click <b>Format painter</b>: it then stays until you press <kbd>Esc</kbd>.</p></div>
+        <div><h3>Copy a look (Format painter)</h3><p>Click in text that looks right (or select an object), <b>Home</b> &gt; <b>Format painter</b>, then select the text to change - or click a word, or another object. Whole paragraphs take the bullets, indents and spacing too. To give the same look to several places, double-click <b>Format painter</b>: it then stays until you press <kbd>Esc</kbd>.</p></div>
         <div><h3>Text effects and letter spacing</h3><p>Select some words, then <b>Home</b> &gt; the outlined <b>A</b> (Text effects): small capitals, a shadow, an outline, or letters closer together or further apart. If the font has extra shapes - joined letters, other numbers, letters with flourishes - they are shown there too. Try Gabriola. <b>Clear formatting</b>, beside <b>Aa</b>, takes the effects off again.</p></div>
         <div><h3>Small text above a word</h3><p>To show how a word is said, or what it means in Welsh or English: click in the word, <b>Home</b> &gt; <b>Text effects</b> &gt; <b>Small text above a word…</b> and type it. Do the same again to change it or take it away.</p></div>
         <div><h3>Dots leading to a page number or a price</h3><p>Type the words, press <kbd>Tab</kbd>, then the number. Select the lines, open <b>line spacing</b> on Home, choose <b>Tab stops…</b> and then <b>Dots to the right edge</b>.</p></div>
         <div><h3>A large first letter (drop cap)</h3><p>Click in the paragraph, then <b>Home</b> &gt; <b>Drop cap</b> (in the Paragraph group) and choose how tall.</p></div>
         <div><h3>Highlight words</h3><p>Select the words, then <b>Home</b> &gt; the <b>ab</b> highlighter and pick a colour. <b>No highlight</b> takes it off.</p></div>
+        <div><h3>Lists: bullets and numbers</h3><p>Click in the lines, then the small arrow by <b>Bullets</b> or <b>Numbering</b> on <b>Home</b>. There you can choose another sign for the bullets and how big they are, and how far the words stand from them. To start a list again, type <b>1</b> in <b>Start at</b>; empty the box and it counts on from the line before.</p></div>
+        <div><h3>Space between lines, and indents</h3><p><b>Home</b> &gt; <b>line spacing</b>: choose one, or type any number of lines. The boxes under it set the space before and after paragraphs, and how far they stand in from the left and right.</p></div>
+        <div><h3>Find words, and replace them</h3><p>Press <kbd>Ctrl+F</kbd> (or <b>Home</b> &gt; <b>Find</b>) and type the word. <b>Back</b> goes to the one before. Tick <b>Whole words</b> to find "art" but not "party". WordArt is searched too, and OpenPub tells you if the words are also in a header or footer.</p></div>
+        <div><h3>Kinds of underline</h3><p>Select the words, then the small arrow by <b>U</b> on <b>Home</b>: double, thick, dotted, dashed or wavy.</p></div>
         <div><h3>Words on their side</h3><p>Select the text box, then <b>Text Box</b> &gt; <b>Turn text</b>. Click it again to put the words the right way up.</p></div>
         <div><h3>A red <span class="ovfdemo">!</span> on a text box</h3><p>Some of the text doesn't fit. Click the <b>!</b>, then <b>Make box fit text</b> or <b>Shrink text to fit</b> - or drag the box bigger.</p></div>
         <div><h3>Text that always fits its box</h3><p>Select the box, then <b>Text Box</b> &gt; <b>Text fit</b>. <b>Best fit</b> makes the words as large as the box allows - good for headings and names. <b>Shrink text on overflow</b> only makes them smaller. <b>Grow text box to fit</b> changes the box instead.</p></div>
@@ -1717,7 +1755,7 @@
       </div>
       <h2>Links</h2>
       <div class="howto">
-        <div><h3>Make words a link</h3><p>Select the words and press <kbd>Ctrl+K</kbd> (or <b>Insert</b> &gt; <b>Link</b>), then type the web address. <kbd>Ctrl</kbd>+click the words to open it. Links still work in a PDF or Word file.</p></div>
+        <div><h3>Make words a link</h3><p>Select the words and press <kbd>Ctrl+K</kbd> (or <b>Insert</b> &gt; <b>Link</b>), then type the web address. With nothing selected, you can type the words to show as well. <kbd>Ctrl</kbd>+click the words to open it. Links still work in a PDF or Word file.</p></div>
         <div><h3>Make a button that goes to another page</h3><p>Click a shape, a picture or a text box, then <b>Insert</b> &gt; <b>Link</b> (or <kbd>Ctrl+K</kbd>). In <b>Link to</b>, choose the page, or <b>Next page</b>, <b>First page</b> and so on. It works in the PDF and Word file too, which is handy for a quiz or an e-booklet. <kbd>Ctrl</kbd>+click tries it out here.</p></div>
       </div>
       <h2>Printing and sharing</h2>
@@ -1882,6 +1920,7 @@
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="linkq" aria-describedby="linkd">
     <h2 id="linkq">Link these words</h2>
     <p id="linkd">Type or paste a web address, or an e-mail address. Ctrl+click opens a link.</p>
+    <label class="askfield" id="linkwordsrow">Words to show <input id="linkwords" type="text" maxlength="500" autocomplete="off" aria-label="Words to show"></label>
     <label class="askfield">Link to <select id="linkaddrto" aria-label="What to link to"><option value="web">A web page or e-mail address</option></select></label>
     <label class="askfield">Address <input id="linkaddr" type="text" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Link address"></label>
     <div class="askbtns">

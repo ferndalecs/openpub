@@ -56,6 +56,10 @@ body:not(.has-doc) .ribbon { display: none; }
 #bar .pop.grid { display: grid; grid-template-columns: repeat(3, 40px); min-width: 0; gap: 3px; }
 #bar .pop.grid button { justify-content: center; font-size: 18px; height: 36px; padding: 0; border: 1px solid transparent; }
 #bar .pop.grid button.wide { grid-column: 1 / -1; font-size: 13px; height: 28px; }
+#bar #bulpop { grid-template-columns: repeat(5, 38px); }
+#bar #bulpop .popfield { grid-column: 1 / -1; padding: 1px 4px; }
+#bar #bulpop .popfield input { width: 70px; }
+.popwhy { margin: 2px 8px 6px; max-width: 250px; color: #a4262c; font-size: 12.5px; line-height: 1.35; white-space: normal; }
 .pop hr { border: 0; border-top: 1px solid var(--bar-line); margin: 4px 2px; width: auto; }
 /* the Page number menu: the place chosen, and the tick */
 #bar .pop .pnstyles { display: flex; gap: 2px; padding: 4px; border-top: 1px solid var(--bar-line); }
@@ -261,7 +265,7 @@ kbd { font: inherit; color: var(--muted); }
 
 /* ---- find and replace ------------------------------------------------------------------------ */
 body.copying .sheet, body.copying .sheet * { cursor: copy !important; }
-#findbar { position: fixed; right: 26px; top: 136px; z-index: 30; width: 400px; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.28); padding: 10px 10px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+#findbar { position: fixed; right: 26px; top: 136px; z-index: 30; width: 440px; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.28); padding: 10px 10px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 #findbar[hidden] { display: none; }
 #findbar .fr { display: flex; align-items: center; gap: 6px; }
 #findbar label[for] { width: 52px; color: var(--muted); flex: none; }
@@ -271,7 +275,11 @@ body.copying .sheet, body.copying .sheet * { cursor: copy !important; }
 #findbar button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 #findbar #findclose { border-color: transparent; padding: 0 8px; font-size: 16px; color: var(--muted); }
 #findbar #replone { width: 82px; }
-#findbar #replall { width: 30px; padding: 0; margin-right: 34px; }
+#findbar #replall { width: 52px; padding: 0; margin-right: 34px; }
+#findbar #findmsg { margin-left: auto; text-align: right; }
+#findbar #findalso { color: var(--muted); line-height: 1.35; }
+#findbar #findalso[hidden] { display: none; }
+#findbar #findalso span { flex: 1; }
 #spellpane { position: fixed; right: 26px; top: 136px; z-index: 30; width: 330px; background: #fff; border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.28); padding: 8px 12px 12px; }
 #spellpane.left { right: auto; left: 26px; }
 #spellpane[hidden], #spellpane [hidden] { display: none; }
@@ -284,6 +292,9 @@ body.copying .sheet, body.copying .sheet * { cursor: copy !important; }
 #spellpane input, #spellpane select { font: inherit; border: 1px solid var(--bar-line); border-radius: 5px; padding: 0 8px; user-select: text; box-sizing: border-box; width: 100%; background: #fff; color: inherit; }
 #spellpane input { height: 28px; }
 #spellpane select { padding: 2px 0; height: 104px; }
+#spellpane #splang { height: 28px; padding: 0 6px; }
+#spellpane #spadded { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--bar-line); color: var(--muted); overflow-wrap: anywhere; }
+#spellpane #sprecheck { margin: 10px 8px 0 0; }
 #spellpane option { padding: 1px 8px; }
 #spellpane .sb { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 #spellpane button { font: inherit; color: inherit; min-height: 28px; border: 1px solid var(--bar-line); border-radius: 5px; background: #fff; padding: 0 10px; cursor: pointer; }

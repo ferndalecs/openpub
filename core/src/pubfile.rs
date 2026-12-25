@@ -626,6 +626,8 @@ struct ParaProps {
     spacing: Option<u32>,
     bullet: Option<u32>,
     bullet_font: Option<u32>,
+    /// the bullet's size in EMU (0: that of the words)
+    bullet_size: Option<u32>,
     /// list style: 0 1. 1 I. 2 i. 3 A. 4 a. 5 1st 6 One 7 First; 0x17 = bullet
     list_style: Option<u32>,
     /// list number separator (high word of property 0x58): 0 ")", 2 "."
@@ -740,6 +742,7 @@ fn para_props(bs: &[Block]) -> ParaProps {
     }
     for b in bs {
         match (b.id, &b.val) {
+            (0x02, BVal::Int(v)) => p.bullet_size = Some(*v),
             (0x03, BVal::Int(v)) => p.bullet_font = Some(*v),
             (0x32, BVal::List(l)) => {
                 for t in list(l, 0x28).unwrap_or(&[]) {
@@ -784,6 +787,7 @@ impl ParaProps {
             spacing: self.spacing.or(base.spacing),
             bullet: self.bullet.or(base.bullet),
             bullet_font: self.bullet_font.or(base.bullet_font),
+            bullet_size: self.bullet_size.or(base.bullet_size),
             list_style: self.list_style.or(base.list_style),
             list_sep: self.list_sep.or(base.list_sep),
             list_start: self.list_start.or(base.list_start),

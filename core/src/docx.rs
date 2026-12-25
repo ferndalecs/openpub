@@ -2211,7 +2211,7 @@ impl<'a> Exporter<'a> {
                 let brun = Run {
                     text: b.text.clone(),
                     font: b.font.clone().unwrap_or_else(|| first.font.clone()),
-                    size: first.size,
+                    size: b.size.unwrap_or(first.size),
                     color: first.color.clone(),
                     ..Default::default()
                 };

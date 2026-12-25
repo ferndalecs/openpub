@@ -19,9 +19,9 @@ pub fn items(msg: &Value) -> Vec<(String, String)> {
 #[cfg(windows)]
 mod service {
     use super::*;
-    use windows::Win32::Globalization::{CORRECTIVE_ACTION_DELETE, CORRECTIVE_ACTION_NONE, CORRECTIVE_ACTION_REPLACE, ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory};
+    use windows::Win32::Globalization::{CORRECTIVE_ACTION_DELETE, CORRECTIVE_ACTION_NONE, CORRECTIVE_ACTION_REPLACE, ISpellChecker, ISpellChecker2, ISpellCheckerFactory, SpellCheckerFactory};
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IEnumString};
-    use windows::core::{HSTRING, PWSTR};
+    use windows::core::{HSTRING, Interface, PWSTR};
 
     /// Windows' text, copied and given back.
     unsafe fn take(p: PWSTR) -> String {
@@ -118,6 +118,13 @@ mod service {
             factory.CreateSpellChecker(&HSTRING::from(l.as_str()))?.Add(&HSTRING::from(word))
         })
     }
+
+    pub fn remove(tag: &str, word: &str) -> Result<(), String> {
+        with(|factory, have| unsafe {
+            let Some(l) = pick(tag, have) else { return Ok(()) };
+            factory.CreateSpellChecker(&HSTRING::from(l.as_str()))?.cast::<ISpellChecker2>()?.Remove(&HSTRING::from(word))
+        })
+    }
 }
 
 #[cfg(not(windows))]
@@ -133,6 +140,9 @@ mod service {
     pub fn add(_: &str, _: &str) -> Result<(), String> {
         Err(NONE.into())
     }
+    pub fn remove(_: &str, _: &str) -> Result<(), String> {
+        Err(NONE.into())
+    }
 }
 
 /// The answer to a check: { errors: [{ i, at, len, put?, twice? }], used: { tag: language or null } }
@@ -143,12 +153,13 @@ pub fn check(items: &[(String, String)]) -> Value {
 pub fn suggest(tag: &str, word: &str) -> Value {
     service::suggest(tag, word).unwrap_or_default().into()
 }
-/// Adds a word to the person's Windows dictionary (a test run changes nothing).
-pub fn add(testing: bool, tag: &str, word: &str) -> Result<(), String> {
+/// Adds a word to the person's Windows dictionary, or takes one out of it again (0.4.15). A test
+/// run changes nothing.
+pub fn add(testing: bool, tag: &str, word: &str, remove: bool) -> Result<(), String> {
     if testing || word.is_empty() || word.chars().count() > 100 || word.chars().any(|c| c.is_control()) {
         return Ok(());
     }
-    service::add(tag, word)
+    if remove { service::remove(tag, word) } else { service::add(tag, word) }
 }
 
 #[cfg(test)]

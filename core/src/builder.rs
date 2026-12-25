@@ -752,6 +752,18 @@ impl TextCtx<'_> {
                     sc: self.slot(r.color),
                     align: Some(para.align),
                     after: Some(para.after.clamp(0.0, 1600.0)),
+                    underline: Some(r.underline.unwrap_or(false)),
+                    underline_style: r.underline_kind.filter(|_| r.underline == Some(true)).and_then(underline_name).map(str::to_string),
+                    strike: Some(r.strike.unwrap_or(false)),
+                    caps: Some(if r.all_caps == Some(true) { 2 } else if r.small_caps == Some(true) { 1 } else { 0 }),
+                    tracking: None,
+                    before: Some(para.before.clamp(0.0, 1600.0)),
+                    left: Some(para.left.clamp(0.0, 1600.0)),
+                    right: Some(para.right.clamp(0.0, 1600.0)),
+                    first: Some(para.first.clamp(-1600.0, 1600.0)),
+                    spacing: Some(para.spacing),
+                    spacing_exact: Some(para.spacing_exact),
+                    bullet: Some(para.bullet.map(|b| Bullet { start: None, ..b }).unwrap_or_default()),
                 },
             );
         }
@@ -765,6 +777,7 @@ impl TextCtx<'_> {
         let base_run = q.style_runs.first().cloned().unwrap_or_default();
         let base_para = q.style_paras.first().cloned().unwrap_or_default();
         let mut out = Vec::new();
+        let mut starts = Vec::new();
         let mut i = a;
         while i < b {
             let mut j = i;
@@ -780,6 +793,7 @@ impl TextCtx<'_> {
             let base_run = styled.map(|n| &q.style_runs[n]).unwrap_or(&base_run);
             let pp = raw.over(base_para);
             let mut para = make_para(&pp, self);
+            starts.push(pp.list_start.unwrap_or(1));
             para.style = styled.and_then(|n| q.style_names.get(n).cloned().flatten()).map(|(name, _)| name);
             let mut k = i;
             while k <= mark {
@@ -898,11 +912,77 @@ impl TextCtx<'_> {
                 }
                 k = m;
             }
+            // (a size that is that of the words anyway isn't one of its own: it follows them)
+            if let (Some(b), Some(r)) = (para.bullet.as_mut(), para.runs.first()) {
+                b.size = b.size.filter(|s| (s - r.size).abs() > 0.05);
+            }
             out.push(para);
             i = j + 1;
         }
+        count_lists(&mut out, &starts);
         out
     }
+}
+
+/// The numbers of the lists in a text (0.4.15, measured with tools/makeprobe35.vbs). Every line of
+/// a list stores the number the list starts at: Publisher counts on while that and the kind of
+/// number stay the same, however far in the lines are, and starts again where they change or after
+/// a line that has no number. In the model a paragraph has a `start` only where its number isn't
+/// the one that counting on (`renderFlow` in render.js) would give it. `stored`: each line's own.
+fn count_lists(paras: &mut [Para], stored: &[u32]) {
+    let mut last: Option<(u32, u32, u32)> = None; // (kind, stored start, number)
+    let mut plain: Option<(u32, f64, u32)> = None; // (kind, left, number), as the page counts
+    for (p, &from) in paras.iter_mut().zip(stored) {
+        let left = p.left;
+        if let Some((b, kind)) = p.bullet.as_mut().and_then(|b| b.number.map(|n| (b, n))) {
+            let n = match last {
+                Some((k, s, n)) if k == kind && s == from => n + 1,
+                _ => from,
+            };
+            let counted = match plain {
+                Some((k, l, n)) if k == kind && l == left => n + 1,
+                _ => 1,
+            };
+            b.start = Some(n).filter(|n| *n != counted);
+            last = Some((kind, from, n));
+            plain = Some((kind, left, n));
+        } else {
+            last = None;
+            if p.runs.iter().any(|r| !r.text.is_empty() || r.object.is_some() || r.inline.is_some()) {
+                plain = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn lists_count_as_publisher_does() {
+    // (number kind or none, stored start, left) -> the starts that are kept, and the numbers shown
+    let check = |lines: &[(Option<u32>, u32, f64)], starts: &[Option<u32>]| {
+        let mut paras: Vec<Para> = lines
+            .iter()
+            .map(|(kind, _, left)| {
+                let mut p: Para = serde_json::from_str(r##"{"align":"left","runs":[{"text":"a","font":"Arial","size":12,"color":"#000000"}]}"##).unwrap();
+                p.left = *left;
+                p.bullet = kind.map(|k| Bullet { text: String::new(), font: None, number: Some(k), start: None, separator: None, size: None });
+                p
+            })
+            .collect();
+        count_lists(&mut paras, &lines.iter().map(|l| l.1).collect::<Vec<_>>());
+        let got: Vec<_> = paras.iter().map(|p| p.bullet.as_ref().and_then(|b| b.start)).collect();
+        assert_eq!(got, starts, "{lines:?}");
+    };
+    let n = Some(0);
+    check(&[(n, 1, 18.0), (n, 1, 18.0)], &[None, None]);
+    // 7, 8, 9: each line stores the 7
+    check(&[(n, 7, 18.0), (n, 7, 18.0), (n, 7, 18.0)], &[Some(7), None, None]);
+    // a line further in counts on; the page alone would start it at 1
+    check(&[(n, 1, 18.0), (n, 1, 36.0), (n, 1, 18.0)], &[None, Some(2), Some(3)]);
+    // another start, another kind, or a line without a number between them: a new list
+    check(&[(n, 1, 18.0), (n, 5, 18.0)], &[None, Some(5)]);
+    check(&[(n, 1, 18.0), (Some(4), 1, 18.0)], &[None, None]);
+    check(&[(n, 3, 18.0), (None, 1, 0.0), (n, 3, 18.0)], &[Some(3), None, Some(3)]);
 }
 
 fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
@@ -931,9 +1011,9 @@ fn make_para(p: &ParaProps, cx: &TextCtx) -> Para {
             Some(4) => Some(":".to_string()),
             _ => None,
         };
-        Some(Bullet { text: String::new(), font: None, number: Some(number), start: p.list_start.filter(|s| *s != 1), separator })
+        Some(Bullet { text: String::new(), font: None, number: Some(number), start: p.list_start.filter(|s| *s != 1), separator, size: None })
     } else {
-        p.bullet.filter(|c| *c >= 0x20).map(|code| Bullet { text: char::from_u32(code).unwrap_or('\u{2022}').to_string(), font: p.bullet_font.map(|f| cx.font(Some(f))), number: None, start: None, separator: None })
+        p.bullet.filter(|c| *c >= 0x20).map(|code| Bullet { text: char::from_u32(code).unwrap_or('\u{2022}').to_string(), font: p.bullet_font.map(|f| cx.font(Some(f))), number: None, start: None, separator: None, size: p.bullet_size.map(|v| v as f64 / PT).filter(|v| *v >= 1.0 && *v <= 999.0) })
     };
     // (kinds and leaders measured with tools/makeprobe10.ps1: 1 is a right stop and 2 a centre
     // one; the leader is the character that fills the gap, ".", "-" or "_")

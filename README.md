@@ -77,7 +77,7 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     margins and with other objects, shown by pink guides (Alt to place freely). A right-click
     menu has the common commands. Wrap text (Shape Format): Square, Tight, Top and bottom, In
     front of text or Behind text. Format painter (Home): copies the look of text (font, size,
-    bold, italic, underline, strikethrough, raised/lowered, colour) or of an object (fill,
+    bold, italic, underline, strikethrough, raised/lowered, colour; and of whole paragraphs) or of an object (fill,
     outline, shadow) to selected text, a clicked word or a clicked object.
   * Text: double-click where to type, or click a selected text box again (a drag still moves it),
     or press F2, or select a box and just start typing - a click beside or under the text goes
@@ -353,6 +353,17 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     colour see-through* (`clearColour`). *QR codes* remember what they say (`Shape::qr`) and can be
     changed. In Word a picture's border lies along its edge, as on the page (`inside_border`).
     The file format stays at 21. Suites `controltest7` (tables) and `controltest8` (pictures).
+  * **Every control checked, part 4: words, lists, Find and spelling** (0.4.15). *Ribbon*: a box is
+    empty, and a button not pressed, where the selected words differ (`differing`), and menus tick
+    what is in use. *Lists*: fifteen bullets or any sign, their own size (format 22), the room to the
+    words, *Start at* (also 1 again); any line spacing, indents from both sides. *Underline*: six
+    kinds. *Find*: whole words, *Back*, WordArt, and a note of what is on the master page or hidden
+    (`findMatches`, `findElsewhere`). *Format painter*: paragraphs, tables, groups and WordArt
+    (`paraLook`, `applyLook`). *Styles* keep underline, spacing, indents and bullets
+    (`styleParaLook`); updating one leaves what a paragraph has of its own (`styleChange`). *Links*:
+    the words to show can be typed. *Spelling*: the language of a paragraph, and *Undo* for a word
+    added to the dictionary. From `.pub` files: the size of bullets, and lists that start at another
+    number count on as in Publisher (`count_lists`). Suites `controltest9` to `controltest11`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double
@@ -456,8 +467,8 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     in the Word document to edit. A style belongs to its publication. **Styles from
     Publisher files** (0.3.78): text in a named style keeps the name, and the styles that text
     uses, and any the user made, are in the menu with their look. Publisher's Heading 1 and
-    Heading 2 are Heading and Subheading here. A list style brings its text's look, not its
-    bullets. Not yet: renaming a style, and taking styles from another publication.
+    Heading 2 are Heading and Subheading here. A list style brings its
+    bullets too (0.4.15). Not yet: taking styles from another publication.
   * **Links to pages** (0.3.96), on words and on objects: Ctrl+K or Shape Format > *Link* > *Link to* a page of
     the publication, or the first, last, next or previous one, as in Publisher's own dialog. Ctrl+click
     goes there; in a PDF and in Word documents (a bookmark on each page) they work with a click. A link
@@ -826,7 +837,7 @@ feature samples to Word, opens each in Word and compares them with Publisher's p
 * Spelling is checked by the web view with Windows' own languages: OpenPub can't add a
   dictionary. Whether Welsh words are checked (rather than just left alone) depends on Welsh
   being among the account's preferred languages in Windows with its typing features installed;
-  that has not been tried on a school PC. The Language list has five languages; text in
+  that has not been tried on a school PC. The Language list has eleven languages; text in
   another language read from a `.pub` keeps its mark and shows as "Another language".
 * Pictures can be made black and white, lighter, darker, see-through or a watermark. They
   can be recoloured (0.3.90) in one colour from dark to white; Publisher's light variations and
