@@ -416,7 +416,9 @@ await section('tables', async () => {
   T.setBorders('all');
   check('all borders with the pen width', c11.borders.every((x) => x && x.width === 2.25) && cellAt(TB.table, 1, 0).borders[2].width === 2.25);
   T.setPen({ color: '#ff0000' });
-  check('border colour restyles the selected borders', c11.borders.every((x) => x.color === '#ff0000') && cellAt(TB.table, 0, 1).borders[3].color === '#ff0000');
+  check('a border colour is for the lines chosen next (0.4.14)', c11.borders.every((x) => x.color !== '#ff0000'));
+  T.setBorders('all');
+  check('the lines then chosen have it', c11.borders.every((x) => x.color === '#ff0000') && cellAt(TB.table, 0, 1).borders[3].color === '#ff0000');
   T.selectCells(1, 2, 2, 3);
   T.setPen({ width: 1 });
   T.setBorders('none');

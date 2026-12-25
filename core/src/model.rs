@@ -341,6 +341,9 @@ pub struct Shape {
     /// "alternative text"). Empty: it is there for decoration only, and is passed over.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+    /// What this picture says as a QR code (0.4.14), so that it can be changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qr: Option<String>,
     /// Mail merge (0.4.4): the column of the list this picture frame takes its picture from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_picture: Option<String>,

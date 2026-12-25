@@ -1195,6 +1195,7 @@ impl<'a> Exporter<'a> {
             _ if s.wordart.is_some() => self.wordart(s, out),
             _ => {
                 if s.image.is_some() && s.text.is_none() {
+                    let s = &inside_border(s);
                     let f = Frame::of(s);
                     let g = self.pic(s, &f);
                     out.push(self.anchor(&f, &format!("Picture {}", s.seq), NS_PIC, &g));
@@ -1307,9 +1308,10 @@ impl<'a> Exporter<'a> {
         let lw = s.line.as_ref().map(|l| if l.inset && inset_shape(s) { l.width } else { l.width / 2.0 }).unwrap_or(0.0);
         let mut fill = s.fill.clone();
         if let (Some(i), None) = (s.image, &fill) {
-            fill = Some(Fill { image: Some(i), opacity: 1.0, ..Default::default() });
+            fill = Some(Fill { image: Some(i), crop: s.crop, opacity: 1.0, ..Default::default() });
         } else if let (Some(i), Some(fl)) = (s.image, &mut fill) {
             fl.image = Some(i);
+            fl.crop = s.crop;
         }
         // text measured on the page (the export that has to look the same) is placed line by
         // line in a frame of its own over the shape: `exact_text`
@@ -2957,6 +2959,26 @@ fn para_xml(p: &Para, mark: Option<&Run>, runs: &str, piece: usize, hide: bool, 
 
 // ---- drawing ---------------------------------------------------------------------------------
 
+/// Word draws a picture's border outside its frame, Publisher and OpenPub along the edge (or inside
+/// it): the frame is made smaller by what would stick out, and the picture cropped by as much, so
+/// that both come out where they are on the page (0.4.14).
+fn inside_border(s: &Shape) -> Shape {
+    let mut s = s.clone();
+    let Some(l) = &s.line else { return s };
+    let d = if l.inset && inset_shape(&s) { l.width } else { l.width / 2.0 };
+    if !(d > 0.0 && s.w > 4.0 * d && s.h > 4.0 * d) {
+        return s;
+    }
+    let c = s.crop.unwrap_or_default();
+    let (x, y) = (d / s.w * (1.0 - c[0] - c[2]), d / s.h * (1.0 - c[1] - c[3]));
+    s.crop = Some([c[0] + x, c[1] + y, c[2] + x, c[3] + y]);
+    s.x += d;
+    s.y += d;
+    s.w -= 2.0 * d;
+    s.h -= 2.0 * d;
+    s
+}
+
 fn src_rect(crop: Option<&[f64; 4]>) -> String {
     match crop {
         Some(c) if c.iter().any(|v| v.abs() > 1e-6) => {
@@ -2985,7 +3007,8 @@ fn color_xml(c: &str, opacity: f64) -> String {
 /// Distance and direction (DrawingML units) of a shadow offset.
 fn shadow_offset(sh: &Shadow) -> Option<(i64, i64)> {
     let dist = sh.dx.hypot(sh.dy);
-    if !(dist > 0.01) {
+    // (none: a soft shadow all round shows, a hard one doesn't)
+    if !dist.is_finite() || (dist <= 0.01 && !(sh.blur > 0.0)) {
         return None;
     }
     let dir = sh.dy.atan2(sh.dx).to_degrees().rem_euclid(360.0);
@@ -3632,8 +3655,8 @@ fn path_xml(d: &str, geo: &[f64; 4], k: f64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, lum_percent, name_merge_fields, over_white, rpr, rpr_raised, rpr_spaced, web_link};
-    use crate::model::{AsPicture, Document, ExactText, Image, Page, Para, Run, Shape, TextBody, VisLine, VisPiece};
+    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, inside_border, lum_percent, name_merge_fields, over_white, rpr, rpr_raised, rpr_spaced, web_link};
+    use crate::model::{AsPicture, Document, ExactText, Image, Line, Page, Para, Run, Shape, TextBody, VisLine, VisPiece};
     use std::io::Read as _;
 
     fn part(path: &std::path::Path, name: &str) -> Option<String> {
@@ -3856,6 +3879,24 @@ mod tests {
         let xml = part(&out, "word/document.xml").unwrap();
         assert!(xml.contains("This one") && !xml.contains("Not this"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Word draws a picture's border outside its frame: the frame is made smaller to suit.
+    #[test]
+    fn a_pictures_border_lies_along_its_edge() {
+        let line = |width: f64, inset: bool| Some(Line { width, inset, color: "#000000".into(), ..Default::default() });
+        let s = Shape { kind: "picture".into(), shape_type: 75, x: 10.0, y: 20.0, w: 100.0, h: 50.0, image: Some(0), line: line(10.0, false), ..Default::default() };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let p = inside_border(&s);
+        assert!(near(p.x, 15.0) && near(p.y, 25.0) && near(p.w, 90.0) && near(p.h, 40.0));
+        let c = p.crop.unwrap();
+        assert!(near(c[0], 0.05) && near(c[1], 0.1) && near(c[2], 0.05) && near(c[3], 0.1));
+        // a border inside the edge, on a picture that is cropped already
+        let p = inside_border(&Shape { line: line(5.0, true), crop: Some([0.5, 0.0, 0.0, 0.0]), ..s.clone() });
+        assert!(near(p.x, 15.0) && near(p.w, 90.0) && near(p.crop.unwrap()[0], 0.525) && near(p.crop.unwrap()[2], 0.025));
+        // no border, or one as thick as the picture: as it is
+        assert!(inside_border(&Shape { line: None, ..s.clone() }).crop.is_none());
+        assert!(near(inside_border(&Shape { line: line(40.0, false), ..s }).w, 100.0));
     }
 
     #[test]

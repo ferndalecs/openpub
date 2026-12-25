@@ -1689,6 +1689,33 @@
   const selFrame = () => picIn(single());
   /** The selected picture, also one in a group with its caption. */
   const selAnyPicture = () => { const p = selFrame(); return p && p.image != null ? p : null; };
+  /** All the pictures selected, also those in groups (0.4.14). */
+  const selPics = () => (sel ? leaves(sel.shapes).filter((s) => s.image != null && !s.wordart && s.kind !== 'table') : []);
+  /** The picture Crop works on: the selected one, or the one in a group with its caption. (Not in
+   * a group that is turned or flipped: the picture isn't where its own numbers say.) */
+  const straight = (s) => groupsRound(s).every((g) => !g.rotation && !g.flip_h && !g.flip_v);
+  const cropPic = () => { const p = selAnyPicture(); return p && (p === single() || straight(p)) ? p : null; };
+  /** A picture in a group has another frame (it was `o`): the words that go with it keep their
+   * places by it, and the group is as big as what is in it. */
+  function groupFollows(pic, o) {
+    const groups = groupsRound(pic);
+    if (!groups.length) return;
+    const axis = (s, at, len, span) => {
+      const p0 = o[at], p1 = o[at] + o[len], d0 = pic[at] - p0, d1 = pic[at] + pic[len] - p1, c0 = s[at], c1 = s[at] + s[len];
+      if (c0 <= p0 + 1 && c1 >= p1 - 1) return span ? [d0, d1] : [d1, d1]; // (as wide as the picture: it stays so)
+      const off = (c0 + c1 - p0 - p1) / 2, d = Math.abs(off) < 1 ? (d0 + d1) / 2 : off > 0 ? d1 : d0;
+      return [d, d];
+    };
+    for (const g of groups) {
+      for (const s of (g.children || []).filter(isCaption)) {
+        // (words over the picture keep their height, at its foot; the card behind it, and words beside it, don't)
+        const x = axis(s, 'x', 'w', true), y = axis(s, 'y', 'h', !s.text || s.x >= o.x + o.w - 1 || s.x + s.w <= o.x + 1);
+        setFrame(s, { x: s.x + x[0], y: s.y + y[0], w: Math.max(1, s.w + x[1] - x[0]), h: Math.max(1, s.h + y[1] - y[0]) });
+      }
+    }
+    // (from the innermost out)
+    for (const g of groups) { const u = union(g.children.map(aabb)); Object.assign(g, { x: u.x, y: u.y, w: u.w, h: u.h }); }
+  }
   /** Shapes with groups opened up. */
   function leaves(list) {
     const out = [];
@@ -1710,6 +1737,7 @@
   }
   function showSel() {
     hideSel();
+    if (cropMode && !cropPic()) cropMode = false; // (its group was turned or flipped)
     updateSelInfo();
     drawRulers();
     if (!sel) return;
@@ -1721,10 +1749,12 @@
       b.className = 'selbox' + (multi ? ' multi' : '') + (sh.from_master ? ' master' : '') + (sh.kind === 'line' && !multi ? ' line' : '');
       if (editing && editing.shape === sh) b.classList.add('editing');
       if (sh.locked) b.classList.add('locked');
-      placeBox(b, sh.x, sh.y, sh.w, sh.h, seenTurn(sh));
+      // (cropping a picture that has a caption: the box is the picture's own, 0.4.14)
+      const cut = cropMode && !multi ? cropPic() : null, box = cut || sh;
+      placeBox(b, box.x, box.y, box.w, box.h, seenTurn(box));
       b.opShape = sh;
       if (!multi) {
-        if (cropMode && sh.image != null) addCropBits(b, sh);
+        if (cut) addCropBits(b, cut);
         else addHandles(b, sh);
         if (cellSel && cellSel.shape === sh && !editing) addCellMarks(b, sh);
       }
@@ -1916,6 +1946,7 @@
     if (s.wordart) return 'WordArt';
     if (s.merge_picture) return 'Picture from the list: ' + s.merge_picture;
     if (s.placeholder && s.image == null) return 'Picture placeholder';
+    if (s.qr) return 'QR code';
     if (s.kind === 'picture' || s.image != null) return 'Picture';
     if (s.kind === 'line') return 'Line';
     if (s.kind === 'text') return plainBox(s) ? 'Text box' : 'Shape'; // (one given another shape: Change shape)
@@ -1937,12 +1968,13 @@
         const n = rangeCells(cellSel).length;
         t = n === 1 ? '1 cell selected' : n + ' cells selected';
       } else if (sel.shapes.length > 1) t = sel.shapes.length + ' objects selected';
-      else if (cropMode) t = kindName(sel.shape) + ' – cropping';
+      else if (cropMode) t = 'Cropping – drag a black handle to cut, or the picture to move it (Esc when done)';
       else if (editing && editing.shape === sel.shape) t = kindName(sel.shape) + ' – typing (Esc when done)';
       else if (typesOnClick(sel.page, sel.shape)) t = kindName(sel.shape) + ' – click in it or start typing';
       else if (sel.shape.merge_picture) t = `Picture frame \u2013 each copy gets the picture named in the list's "${sel.shape.merge_picture}" column`;
       else if (sel.shape.placeholder) t = 'Picture placeholder – press Enter to put a picture in it';
-      else t = kindName(sel.shape);
+      else if (sel.shape.qr) t = 'QR code – double-click to change it';
+      else t = kindName(sel.shape) + (sel.shape.kind === 'group' && leaves([sel.shape]).some((s) => s.kind === 'table') ? ' – ungroup it first to change its table' : '');
     }
     if (!text && waEdit) t = 'WordArt – type the words, then press Esc or click away';
     if (masterMode) t = 'Master page' + (t ? ' · ' + t : '');
@@ -2094,6 +2126,11 @@
       if (why) showNotes([why], 6000);
       return;
     }
+    if (tool && tool.kind === 'clear') {
+      e.preventDefault();
+      if (page !== tool.page) showNotes(['Click on the picture that is selected.'], 4000); else clearAt(sheetPoint(sheetEl, e.clientX, e.clientY));
+      return;
+    }
     if (tool) {
       e.preventDefault();
       commitEdit();
@@ -2109,6 +2146,16 @@
     }
     const hd = e.target.classList.contains('h') && e.target.dataset.h;
     if (hd && sel) { e.preventDefault(); startHandle(e, hd); return; }
+    // cropping: the picture itself is dragged about behind its frame (0.4.14)
+    const cut = cropMode && sel && sel.page === page ? cropPic() : null;
+    if (cut && overWhole(cut, sheetPoint(sheetEl, e.clientX, e.clientY))) {
+      e.preventDefault();
+      view.focus({ preventScroll: true });
+      if (lockedSel()) return;
+      drag = { kind: 'pan', page, pic: cut, vc0: visCrop(cut), vc: visCrop(cut), x0: e.clientX, y0: e.clientY, moved: false };
+      capture(e);
+      return;
+    }
     const wordLink = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.button === 0 ? linkAt(e.target) : null;
     if (wordLink) {
       e.preventDefault();
@@ -2124,6 +2171,16 @@
     if (link) { e.preventDefault(); followLink(link, page); return; }
     const tsh = selTable();
     if (tsh && shape === tsh && sel.page === page && !ctrl) { tableDown(e, page, tsh, sheetEl); return; }
+    const lines = ctrl ? null : linesAt(page, shape, sheetEl, e);
+    if (lines) {
+      // (just left of a row, or just above a column: all of it, and on over others with the button down)
+      e.preventDefault();
+      const c = e.shiftKey && cellsHere(), from = c ? (lines.axis === 'row' ? c.anchor.r0 : c.anchor.c0) : lines.i;
+      selectLines(lines.axis, from, lines.i);
+      drag = { kind: 'lines', page, sheetEl, axis: lines.axis, from, i: lines.i, x0: e.clientX, y0: e.clientY };
+      capture(e);
+      return;
+    }
     e.preventDefault();
     view.focus({ preventScroll: true });
     if (!shape) {
@@ -2205,8 +2262,11 @@
     const several = sel.shapes.length > 1, o = several ? union(sel.shapes.map(aabb)) : { x: sh.x, y: sh.y, w: sh.w, h: sh.h };
     drag = { kind: cropMode ? 'crop' : 'size', h: hd, x0: e.clientX, y0: e.clientY, o, n: null, several };
     if (cropMode) {
-      const vc = visCrop(sh);
-      Object.assign(drag, { vc0: vc, vc, iw: o.w / Math.max(0.01, 1 - vc[0] - vc[2]), ih: o.h / Math.max(0.01, 1 - vc[1] - vc[3]) });
+      const pic = cropPic();
+      if (!pic) { drag = null; return; }
+      Object.assign(o, { x: pic.x, y: pic.y, w: pic.w, h: pic.h });
+      const vc = visCrop(pic);
+      Object.assign(drag, { pic, vc0: vc, vc, iw: o.w / Math.max(0.01, 1 - vc[0] - vc[2]), ih: o.h / Math.max(0.01, 1 - vc[1] - vc[3]) });
     }
     capture(e);
   }
@@ -2443,7 +2503,7 @@
       dragObjects(d, e);
     } else if (d.kind === 'size' || d.kind === 'crop') {
       if (!sel) return;
-      const sh = sel.shape, o = d.o, h = d.h, rot = d.several ? 0 : seenTurn(sh), a = rad(rot);
+      const sh = d.pic || sel.shape, o = d.o, h = d.h, rot = d.several ? 0 : seenTurn(sh), a = rad(rot);
       const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
       // (Ctrl: the middle stays where it is, 0.4.13)
       const middle = d.kind === 'size' && (e.ctrlKey || e.metaKey);
@@ -2495,6 +2555,14 @@
       if (d.several) { d.frames = sel.shapes.map((s) => scaledFrame(s, o, d.n)); d.frames.forEach((q, i) => placeBox(selBoxes[i], q.x, q.y, q.w, q.h, seenTurn(sel.shapes[i]))); }
       if (d.kind === 'crop') placeGhost(box, d.n.w, d.n.h, d.vc);
       updateSelInfo(`${fmtLen(d.n.w)} × ${fmtLen(d.n.h)} ${prefs.unit}`);
+    } else if (d.kind === 'pan') {
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 3) return;
+      d.moved = true;
+      const a = rad(seenTurn(d.pic));
+      d.vc = pannedCrop(d.pic, d.vc0, dx * Math.cos(a) + dy * Math.sin(a), -dx * Math.sin(a) + dy * Math.cos(a));
+      placeGhost(selBoxes[0], d.pic.w, d.pic.h, d.vc);
+      const el = shapeEl(d.page, d.pic), held = el && el.querySelector('.op-pic > div'), c = visCrop(d.pic, d.vc);
+      if (held) { held.style.left = -c[0] / Math.max(0.01, 1 - c[0] - c[2]) * 100 + '%'; held.style.top = -c[1] / Math.max(0.01, 1 - c[1] - c[3]) * 100 + '%'; }
     } else if (d.kind === 'tip') {
       if (!sel || (!d.f && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 2)) return;
       const q = sheetPoint(d.sheetEl, e.clientX, e.clientY), other = d.ends[1 - d.which];
@@ -2583,6 +2651,9 @@
       }
       d.r = { x: Math.min(p.x, d.p0.x), y: Math.min(p.y, d.p0.y), w: Math.abs(p.x - d.p0.x), h: Math.abs(p.y - d.p0.y) };
       placeBox(d.box, d.r.x, d.r.y, d.r.w, d.r.h, 0);
+    } else if (d.kind === 'lines') {
+      const t = selTable(), at = t && besideTable(d.page, t, toLocal(t, sheetPoint(d.sheetEl, e.clientX, e.clientY)), d.axis);
+      if (at && at.i !== d.i) { d.i = at.i; selectLines(d.axis, d.from, d.i); }
     } else if (d.kind === 'cells') {
       const t = document.elementFromPoint(e.clientX, e.clientY);
       const td = t && t.closest && t.closest('td');
@@ -2699,8 +2770,10 @@
       const sh = sel.shape;
       pushUndo(page);
       if (d.kind === 'crop') {
-        Object.assign(sh, d.n);
-        setCropArr(sh, visCrop(sh, d.vc));
+        const o = { x: d.pic.x, y: d.pic.y, w: d.pic.w, h: d.pic.h };
+        Object.assign(d.pic, d.n);
+        setCropArr(d.pic, visCrop(d.pic, d.vc));
+        groupFollows(d.pic, o);
       } else {
         (d.several ? sel.shapes : [sh]).forEach((s, i) => {
           const n = d.several ? d.frames[i] : d.n, ddx = n.x - s.x, ddy = n.y - s.y;
@@ -2710,6 +2783,8 @@
       }
       rerender(page);
       if (d.kind === 'size') settlePlace();
+    } else if (d.kind === 'pan') {
+      if (d.moved) panTo(d.pic, d.vc);
     } else if (d.kind === 'tip' && d.f) {
       const s = sel.shape, f = d.f, ddx = f.x - s.x, ddy = f.y - s.y;
       // (its ends on top of each other: a line of no length could not be seen or picked again)
@@ -2774,12 +2849,14 @@
     if (live && !tool) {
       const page = live.opSheet.index, shape = topShape(clicked(e, live), live);
       if (shape && !(sel && sel.page === page && sel.shapes.includes(shape)) && !(editing && editing.shape === shape)) outline = shape;
-      const tsh = selTable();
-      if (shape && shape === tsh && sel.page === page) {
+      const tsh = selTable(), cut = cropMode && sel && sel.page === page && !e.target.closest('.h') ? cropPic() : null;
+      if (cut && overWhole(cut, sheetPoint(live, e.clientX, e.clientY))) { cur = 'move'; outline = null; }
+      else if (shape && shape === tsh && sel.page === page) {
         const g = !editing && gridHit(page, tsh, toLocal(tsh, sheetPoint(live, e.clientX, e.clientY)));
         if (g) cur = g.axis === 'col' ? 'col-resize' : 'row-resize';
         else if (e.target.closest('td')) cur = 'text';
-      } else if (shape && (typesOnClick(page, shape) || (editing && editing.shape === shape))) cur = 'text';
+      } else if (!editing && !e.ctrlKey && linesAt(page, shape, live, e)) { cur = LINE_POINTER[linesAt(page, shape, live, e).axis]; outline = null; }
+      else if (shape && (typesOnClick(page, shape) || (editing && editing.shape === shape))) cur = 'text';
       else if (shape) cur = e.target.closest('.op-ask') ? 'pointer' : 'move';
     }
     if (hoverSheet && hoverSheet !== live) hoverSheet.style.cursor = '';
@@ -2808,7 +2885,8 @@
     const frame = frameAt(target);
     if (frame) { select(page, shape); if (!frame.merge_picture) pickPicture(page, frame); return; }
     const td = target.closest('td');
-    const flow = target.closest('.op-flow') || (td && td.querySelector('.op-flow'));
+    const flow = target.closest('.op-flow') || (td && td.querySelector('.op-flow')), code = !flow && picIn(shape);
+    if (code && code.qr) { select(page, shape); qrCommand(true); return; }
     // already typing in this text: the second click put the cursor there, or the browser has just
     // selected the word that was double-clicked (as in Word). Starting again would finish the
     // typing, redraw the page and leave the cursor in text that is no longer on it.
@@ -3109,6 +3187,7 @@
     // (finishing other typing redraws its page: the text box is found again on the page)
     if (!flow.isConnected) flow = findFlow(page, shape, owner);
     if (!flow) return;
+    cropMode = false; // (typing in a caption, or anywhere else: cropping is over)
     editing = { flow, owner: flow.opOwner, shape, page, before: JSON.stringify(flow.opOwner.paras), wasClean: !dirty };
     for (const e of flow.querySelectorAll('.op-empty')) {
       e.textContent = '';
@@ -4833,20 +4912,41 @@
   // Insert > QR code asks for a web address; the program makes the code (app/src/main.rs
   // "addQr") and it arrives as a picture, as a pasted one does.
   const qrAskOpen = () => !$('qrask').hidden;
-  function qrCommand() {
+  let qrFor = null; // (the code being changed, 0.4.14)
+  const MAIL = /^[^\s@:/]+@[^\s@/]+\.[^\s@/]+$/;
+  /** `change`: the code selected is changed; otherwise it is a new one. */
+  function qrCommand(change) {
     if (!doc || busy) return;
     commitEdit();
-    $('qrtext').value = '';
+    const p = change === true ? selAnyPicture() : null, old = p && p.qr ? p : null;
+    if (old && lockedSel()) return;
+    qrFor = old && { page: sel.page, shape: old };
+    $('qrq').textContent = old ? 'Change the QR code' : 'QR code';
+    $('qrok').textContent = old ? 'Change' : 'Add';
+    $('qrok').title = old ? 'Make the code again with this address (Enter)' : 'Add the code to the page (Enter)';
+    $('qrcancel').title = old ? 'Leave the code as it is (Esc)' : 'Add nothing (Esc)';
+    $('qrtext').value = old ? qrWords(old.qr) : '';
     $('qrask').hidden = false;
     $('qrtext').focus();
+    $('qrtext').select();
+  }
+  // (without its "mailto:" only if that is put back on)
+  const qrWords = (t) => { const w = String(t).replace(/^mailto:/i, ''); return MAIL.test(w) ? w : String(t); };
+  const qrAlt = (t) => 'QR code: ' + qrWords(t);
+  /** Gives picture `s` the code in picture `index`, which says `text`. */
+  function giveQr(s, index, text) {
+    if (s.alt == null || (s.qr && s.alt === qrAlt(s.qr))) s.alt = qrAlt(text);
+    s.image = index;
+    s.qr = text;
+    delete s.crop;
   }
   /** Asks the program for a QR code of `text`; says whether there was anything to ask for. */
-  let qrPending = false; // (a QR code is a new object: it doesn't fill the picture frame that is selected, 0.4.12)
-  function addQr(text) {
+  let qrPending = null; // (a QR code is a new object: it doesn't fill the picture frame that is selected, 0.4.12)
+  function addQr(text, change) {
     const t = String(text == null ? '' : text).trim();
     if (!doc || !t) return false;
     if (t.length > 600) { showNotes(['That is too long for a QR code: 600 letters at most.'], 6000); return false; }
-    qrPending = true;
+    qrPending = { text: t, change: change || null };
     send({ cmd: 'addQr', text: t });
     return true;
   }
@@ -4855,7 +4955,10 @@
     if (what === 'add' && !t) { $('qrtext').focus(); return; }
     $('qrask').hidden = true;
     // (a bare "www.school.wales" is made a web address, as for links)
-    if (what === 'add') addQr(/^[a-z][a-z0-9+.-]*:/i.test(t) || !/^[^\s@]+\.[^\s@]+$/.test(t) ? t : 'https://' + t);
+    const change = qrFor;
+    qrFor = null;
+    const site = /^[^\s@:/?#]+\.[^\s@:/?#]+(:\d+)?([/?#]\S*)?$/;
+    if (what === 'add') addQr(MAIL.test(t) ? 'mailto:' + t : site.test(t) ? 'https://' + t : t, change);
     view.focus();
   }
   function qrKey(e) {
@@ -6115,27 +6218,29 @@
   }
   /** dir: null = no gradient, a number = its angle, 'middle' = from the edges in; color2: the second
    * colour (of a pattern too). What isn't given stays as it is, a file's own gradient as well (0.4.13). */
+  function blendIn(g, dir, color2, second) {
+    if (dir === null) { for (const k of ['stops', 'radial', 'blend', 'rect', 'shaped', 'color2', 'angle']) delete g[k]; return; }
+    if (color2 && g.pattern) { g.back = color2; return; }
+    const fresh = !g.color2;
+    for (const k of ['pattern', 'back']) delete g[k];
+    if (fresh || color2) {
+      // (two colours: what a file had between them goes, its direction stays)
+      delete g.stops;
+      g.color2 = color2 || second;
+      if (g.color2 === g.color) g.color2 = g.color === '#ffffff' ? '#1e88e5' : '#ffffff'; // (else nothing would be seen)
+    }
+    if (fresh || dir !== undefined) {
+      for (const k of ['radial', 'rect', 'shaped', 'angle']) delete g[k];
+      if (dir === 'middle') g.radial = true; else g.angle = dir === undefined ? 180 : dir;
+      g.blend = 'soft'; // (as Publisher blends the gradients made in it: 0.4.2)
+    }
+  }
   function setGradient(dir, color2) {
     editShapes((s) => {
       // (a box with no fill, or a picture in it: the gradient starts from the colour of the Fill box)
       if (dir !== null && (!s.fill || s.fill.image != null) && s.image == null && (s.kind === 'shape' || s.kind === 'text')) s.fill = { color: $('fill').value, opacity: 1 };
       if (!s.fill || s.fill.image != null || s.kind === 'line') return;
-      const g = s.fill;
-      if (dir === null) { for (const k of ['stops', 'radial', 'blend', 'rect', 'shaped', 'color2', 'angle']) delete g[k]; return; }
-      if (color2 && g.pattern) { g.back = color2; return; }
-      const fresh = !g.color2;
-      for (const k of ['pattern', 'back']) delete g[k];
-      if (fresh || color2) {
-        // (two colours: what a file had between them goes, its direction stays)
-        delete g.stops;
-        g.color2 = color2 || $('fill2').value;
-        if (g.color2 === g.color) g.color2 = g.color === '#ffffff' ? '#1e88e5' : '#ffffff'; // (else nothing would be seen)
-      }
-      if (fresh || dir !== undefined) {
-        for (const k of ['radial', 'rect', 'shaped', 'angle']) delete g[k];
-        if (dir === 'middle') g.radial = true; else g.angle = dir === undefined ? 180 : dir;
-        g.blend = 'soft'; // (as Publisher blends the gradients made in it: 0.4.2)
-      }
+      blendIn(s.fill, dir, color2, $('fill2').value);
     });
   }
   const noDepth = (s) => { delete s.extrude; if (s.wordart) delete s.wordart.extrude; };
@@ -6449,9 +6554,16 @@
     rerender(sel.page);
     syncToolbar();
   }
-  function setPicture(change) {
-    editShapes((s) => {
-      if (s.image == null) return;
+  /** Changes the pictures among what is selected, and nothing else (not their captions). */
+  function editPics(fn) {
+    const l = new Set(selPics());
+    if (l.size) editShapes((s) => { if (l.has(s)) fn(s); });
+  }
+  /** The shape a picture shows in (1: its own rectangle). */
+  const picShapeOf = (p) => ([0, 1, 75, 201, 202].includes(p.shape_type || 0) && !p.path ? 1 : p.shape_type);
+  function setPicture(wanted) {
+    editPics((s) => {
+      let change = wanted;
       // (adjusted in Publisher: the value typed takes the place of Publisher's own, 0.4.12)
       if (!('lum_bright' in change) && (s.lum_bright || s.lum_contrast)) {
         const more = change;
@@ -6465,16 +6577,188 @@
         const t = Math.max(0, Math.min(0.95, +change.transparency || 0));
         if (t > 0) s.transparency = Math.round(t * 100) / 100; else delete s.transparency;
       }
-      if ('shape_type' in change && change.shape_type) s.shape_type = change.shape_type;
+      if (change.shape_type) {
+        s.shape_type = change.shape_type === 1 ? 75 : change.shape_type;
+        delete s.adjust; // (the new shape's own proportions)
+        delete s.path;
+      }
     });
   }
   /** How see-through a watermark is. */
   const WATERMARK = 0.8;
   /** Makes the selected picture a watermark (faint, for putting behind text) - or, if it is one, solid again. */
   function toggleWatermark() {
-    const p = selAnyPicture();
-    if (p) setPicture({ transparency: p.transparency >= 0.5 ? 0 : WATERMARK });
+    const l = selPics();
+    if (l.length) setPicture({ transparency: l.every((p) => p.transparency >= 0.5) ? 0 : WATERMARK });
   }
+  /** The line round the pictures: { color, width, dash }, or null for none. */
+  function setPicBorder(change) {
+    if (change && 'width' in change && !(change.width > 0)) change = null;
+    editPics((s) => {
+      if (!change) { delete s.line; delete s.border_art; return; }
+      delete s.border_art;
+      s.line = Object.assign({ color: '#000000', width: 2.25 }, s.line, change);
+      if (change.color) delete s.line.sc;
+      if (!s.line.dash) delete s.line.dash;
+    });
+  }
+  // ---- picture styles (0.4.14; Publisher's gallery of the same name): [name, what it looks like]
+  const LOOK_KEYS = ['line', 'shadow', 'soft_edge', 'reflection', 'glow', 'bevel', 'extrude', 'border_art', 'adjust', 'path'];
+  const DROP = { color: '#808080', dx: 3, dy: 3, blur: 6, opacity: 0.6 }, ROUND = { color: '#808080', dx: 0, dy: 0, blur: 10, opacity: 0.7 };
+  const PIC_LOOKS = [
+    ['Plain', () => ({})],
+    ['Photo print', () => ({ line: { color: '#ffffff', width: 7 }, shadow: DROP })],
+    ['Thin line', () => ({ line: { color: '#000000', width: 1 } })],
+    ['Thick black', () => ({ line: { color: '#1a1a1a', width: 6 } })],
+    ['Double line', () => ({ line: { color: '#1a1a1a', width: 6, compound: 1 } })],
+    ['Colour frame', (C) => ({ line: { color: C.m, width: 5 } })],
+    ['Rounded', () => ({ shape: 2 })],
+    ['Rounded, shadow', () => ({ shape: 2, shadow: DROP })],
+    ['Rounded, colour', (C) => ({ shape: 2, line: { color: C.m, width: 4 } })],
+    ['Shadow', () => ({ shadow: ROUND })],
+    ['Soft edges', () => ({ soft_edge: 10 })],
+    ['Oval', () => ({ shape: 3 })],
+    ['Soft oval', () => ({ shape: 3, soft_edge: 10 })],
+    ['Oval, colour', (C) => ({ shape: 3, line: { color: C.m, width: 4 } })],
+    ['Reflection', () => ({ reflection: REFLECTIONS[0].look })],
+    ['Raised edges', () => ({ bevel: { kind: 'circle', w: 6, h: 6 } })],
+  ];
+  function dressPicture(s, i, C) {
+    const look = clone(PIC_LOOKS[i][1](C));
+    for (const key of LOOK_KEYS) delete s[key];
+    s.shape_type = look.shape || 75;
+    delete look.shape;
+    Object.assign(s, look);
+    if (s.bevel && !OpenPub.canBeBevelled(s)) delete s.bevel;
+  }
+  const lookColours = () => { const look = partLook(); return look.palette || OpenPubParts.COLORS[look.color] || OpenPubParts.COLORS[0]; };
+  function setPicStyle(i) {
+    const C = lookColours();
+    // (the shadow falls the same way on the page however the picture is turned)
+    if (PIC_LOOKS[i]) editPics((s) => { dressPicture(s, i, C); if (C.refs && s.line && C.refs.has(s.line.color)) s.line.sc = C.refs.get(s.line.color); if (s.shadow) Object.assign(s.shadow, inShape(s, s.shadow.dx, s.shadow.dy)); });
+  }
+  /** Fills the Styles menu of the Picture tab: the selected picture itself in each. */
+  function fillPicStyles() {
+    const pop = $('picstylepop'), p = selPics()[0];
+    pop.textContent = '';
+    if (!p) return;
+    pop.appendChild(colourRow(pop, partLook(), fillPicStyles));
+    const C = lookColours(), cells = mk('div', 'partcells'), z = Math.min(57 / Math.max(1, p.w), 38 / Math.max(1, p.h)), w = Math.max(12, p.w * z), h = Math.max(8, p.h * z);
+    // (thinner lines and smaller shadows on a small picture, but not so small that they are lost)
+    const f = Math.min(1, Math.max(0.3, z));
+    PIC_LOOKS.forEach(([name], i) => {
+      const b = mk('button', 'part'), pic = mk('span', 'partpic');
+      b.dataset.picstyle = i;
+      b.title = 'Picture style: ' + name;
+      b.append(pic, mk('span', '', name));
+      b.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); setPicStyle(i); });
+      cells.appendChild(b);
+      const s = clone(p);
+      for (const key of ['rotation', 'hidden', 'link', 'text']) delete s[key];
+      dressPicture(s, i, C);
+      Object.assign(s, { x: 6, y: 5, w, h, seq: 1 });
+      if (s.line) s.line.width = Math.max(0.75, s.line.width * f);
+      if (s.shadow) for (const key of ['dx', 'dy', 'blur']) s.shadow[key] *= f;
+      if (s.soft_edge) s.soft_edge *= Math.min(f, 0.5);
+      if (s.bevel) { s.bevel.w *= f; s.bevel.h *= f; }
+      const wrap = OpenPub.renderPage({ width: w + 12, height: h + (s.reflection ? 20 : 10), pages: [{ name: '', number: 1, shapes: [s] }], images: doc.images, fonts: {}, default_tab: 36 }, 0, { scale: 1, imageUrl });
+      wrap.setAttribute('aria-hidden', 'true');
+      for (const e of wrap.querySelectorAll('.op-page')) { e.style.background = 'transparent'; e.style.boxShadow = 'none'; }
+      pic.appendChild(wrap);
+      wrap.opFinish();
+    });
+    pop.appendChild(cells);
+  }
+  // ---- making one colour of a picture see-through (0.4.14; Publisher's Set Transparent Color) ----
+  /** A picture as it is stored (the browser turns a photo as the camera said), on a canvas of cw by ch. */
+  function drawStored(g, img, info) {
+    const [deg, sx, sy] = { 2: [0, -1, 1], 3: [180, 1, 1], 4: [0, 1, -1], 5: [90, 1, -1], 6: [270, 1, 1], 7: [90, -1, 1], 8: [90, 1, 1] }[info.orientation] || [0, 1, 1];
+    g.rotate(deg * Math.PI / 180);
+    g.scale(sx, sy);
+    g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2, img.naturalWidth, img.naturalHeight);
+  }
+  function armClear() {
+    const p = selAnyPicture();
+    closeMenus();
+    if (!p) { showNotes(['Select one picture first.'], 5000); return; }
+    if (lockedSel()) return;
+    if (p !== single() && !straight(p)) { showNotes(['This picture is in a group that is turned or flipped. Ungroup it first.'], 6000); return; }
+    commitEdit();
+    cancelTool();
+    if (cropMode) setCropMode(false);
+    tool = { kind: 'clear', page: sel.page, shape: p };
+    document.body.classList.add('drawing');
+    $('toolhint').firstChild.textContent = 'Click the colour in the picture that should become see-through, such as a white background. (Enter takes the colour at its top left corner.)';
+    $('toolhint').hidden = false;
+    updateSelInfo('Choosing a colour – Esc to cancel');
+    view.focus({ preventScroll: true });
+  }
+  const CLEAR_NEAR = 24, CLEAR_EDGE = 64;
+  /** Pixels like (r, g, b) go clear; those nearly like it, at the edges of what is drawn, partly so.
+   * Returns how many changed. */
+  function clearColour(d, [r, g, b]) {
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const off = Math.max(Math.abs(d[i] - r), Math.abs(d[i + 1] - g), Math.abs(d[i + 2] - b));
+      if (off >= CLEAR_EDGE || !d[i + 3]) continue;
+      n++;
+      if (off <= CLEAR_NEAR) { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 0; continue; }
+      const a = (off - CLEAR_NEAR) / (CLEAR_EDGE - CLEAR_NEAR);
+      // (what is left of the colour once the see-through one is taken out of it)
+      d[i] = (d[i] - r * (1 - a)) / a;
+      d[i + 1] = (d[i + 1] - g * (1 - a)) / a;
+      d[i + 2] = (d[i + 2] - b * (1 - a)) / a;
+      d[i + 3] *= a;
+    }
+    return n;
+  }
+  /** `at`: the point of the page clicked, or null for the picture's top left corner. */
+  async function clearAt(at) {
+    const t = tool;
+    if (!t || t.kind !== 'clear') return false;
+    const { page, shape: p } = t, el = shapeEl(page, p), img = el && el.querySelector('.op-pic img'), info = (doc.images || [])[p.image] || {};
+    let q = { x: 0, y: 0 };
+    if (at) {
+      q = flipPoint(p, toLocal(p, at));
+      if (q.x < 0 || q.y < 0 || q.x > p.w || q.y > p.h) { showNotes(['Click on the picture that is selected.'], 4000); return false; }
+    }
+    if (!img || !img.naturalWidth) { showNotes(['The picture is still being read. Try again in a moment.'], 5000); return false; }
+    const odd = (info.orientation || 1) >= 5, w = odd ? img.naturalHeight : img.naturalWidth, h = odd ? img.naturalWidth : img.naturalHeight, z = Math.min(1, 2600 / Math.max(w, h));
+    const cv = document.createElement('canvas'), c = p.crop || [0, 0, 0, 0];
+    cv.width = Math.max(1, Math.round(w * z));
+    cv.height = Math.max(1, Math.round(h * z));
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.translate(cv.width / 2, cv.height / 2);
+    g.scale(z, z);
+    drawStored(g, img, info);
+    const all = g.getImageData(0, 0, cv.width, cv.height), d = all.data;
+    const px = Math.min(cv.width - 1, Math.max(0, Math.floor((c[0] + q.x / p.w * (1 - c[0] - c[2])) * cv.width))), py = Math.min(cv.height - 1, Math.max(0, Math.floor((c[1] + q.y / p.h * (1 - c[1] - c[3])) * cv.height)));
+    const i = (py * cv.width + px) * 4;
+    if (d[i + 3] < 16) { showNotes([at ? 'That part of the picture is see-through already.' : 'The corner of the picture is see-through already. Click the colour instead.'], 5000); return false; }
+    cancelTool();
+    // (a colour behind the picture that was hidden until now - an empty frame's own - would show in
+    // place of the one taken away)
+    let hid = !c.some((v) => v < 0);
+    for (let j = 3; hid && j < d.length; j += 4) if (d[j] < 255) hid = false;
+    clearColour(d, [d[i], d[i + 1], d[i + 2]]);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.putImageData(all, 0, 0);
+    const was = doc, url = cv.toDataURL('image/png'), got = await addImages([url.slice(url.indexOf(',') + 1)]);
+    if (doc !== was || !doc.pages[page] || !leaves(doc.pages[page].shapes).includes(p)) return false;
+    if (!got || !Number.isInteger(got[0])) { showNotes(["The colour couldn't be made see-through in this picture."], 6000); return false; }
+    commitEdit();
+    pushUndo(page);
+    p.image = got[0];
+    if (hid) delete p.fill;
+    rerender(page);
+    showSel();
+    updateButtons();
+    syncToolbar();
+    announce('That colour is see-through now.');
+    return true;
+  }
+  /** The pictures Fit can put right: those selected, and one in a group with its caption. */
+  const fitable = () => (sel ? sel.shapes.map((t) => { const p = picIn(t); return p && p.image != null && (p === t || straight(p)) ? p : null; }).filter(Boolean) : []);
   /**
    * Puts a squashed or stretched picture right, without redrawing it: 'fit' shows the whole
    * picture inside its frame (the frame gets the picture's proportions), 'fill' keeps the
@@ -6483,10 +6767,7 @@
   function fitPicture(mode) {
     if (!sel) return 0;
     const jobs = new Map();
-    for (const top of sel.shapes) {
-      // (in a group, a picture keeps its frame: the caption is made to go with it)
-      const s = top.kind === 'group' && mode === 'fill' ? picIn(top) : top;
-      if (!s || s.image == null || s.kind === 'group') continue;
+    for (const s of mode === 'fill' ? selPics() : fitable()) {
       const el = shapeEl(sel.page, s), img = el && el.querySelector('.op-pic img');
       if (!img || !img.naturalWidth || !img.naturalHeight || !(s.w > 0) || !(s.h > 0)) continue;
       // (a photo taken with the camera on its side is stored turned: render.js)
@@ -6507,14 +6788,19 @@
         // the middle of the picture, in the frame's proportions
         fillCrop(s, a);
       } else {
+        const o = { x: s.x, y: s.y, w: s.w, h: s.h };
         delete s.crop;
         const w = f > a ? s.h * a : s.w, h = f > a ? s.h : s.w / a;
         s.x += (s.w - w) / 2;
         s.y += (s.h - h) / 2;
         s.w = w;
         s.h = h;
+        groupFollows(s, o);
       }
     });
+    showSel();
+    // (which part shows is for the one who made the poster to say)
+    if (mode === 'fill' && !cropMode && cropPic() && [...jobs.keys()].some((s) => s.crop)) showNotes(['To show another part of the picture, click Crop and drag the picture.'], 6000);
     return jobs.size;
   }
   /** Cuts off what sticks out of a picture's frame (`a`: the picture's width over its height), in the middle. */
@@ -6540,7 +6826,7 @@
       if (!img || !img.naturalWidth) return 0;
       return (info.orientation || 1) >= 5 ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight];
     });
-    const OWN = ['image', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency', 'alt'];
+    const OWN = ['image', 'brightness', 'contrast', 'lum_contrast', 'lum_bright', 'recolor', 'gray', 'transparency', 'alt', 'qr'];
     commitEdit();
     pushUndo(sel.page);
     const had = l.map((s) => Object.fromEntries(OWN.filter((k) => s[k] !== undefined).map((k) => [k, s[k]])));
@@ -7123,10 +7409,7 @@
     g.scale(p.flip_h ? -k : k, p.flip_v ? -k : k);
     g.translate(w / 2 - (l * w + cw / 2), h / 2 - (t * h + ch / 2));
     // (the browser has turned it as the camera said; Publisher shows it as stored: render.js)
-    const [deg, sx, sy] = { 2: [0, -1, 1], 3: [180, 1, 1], 4: [0, 1, -1], 5: [90, 1, -1], 6: [270, 1, 1], 7: [90, -1, 1], 8: [90, 1, 1] }[info.orientation] || [0, 1, 1];
-    g.rotate(deg * Math.PI / 180);
-    g.scale(sx, sy);
-    g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2, img.naturalWidth, img.naturalHeight);
+    drawStored(g, img, info);
     const url = jpeg ? c.toDataURL('image/jpeg', 0.92) : c.toDataURL('image/png');
     return { data: url.slice(url.indexOf(',') + 1), w: c.width, h: c.height };
   }
@@ -7353,7 +7636,7 @@
         // (the frame, not what has been written in it here; and one that is filled lies under
         // everything on the other pages, or it would cover it)
         const fresh = clone(s), to = doc.pages[i].shapes;
-        if (s.kind !== 'group') for (const key of ['text', 'image', 'crop', 'link', 'alt']) delete fresh[key];
+        if (s.kind !== 'group') for (const key of ['text', 'image', 'crop', 'link', 'alt', 'qr']) delete fresh[key];
         mark(fresh);
         if (s.kind === 'group' || isHollow(fresh)) to.push(fresh); else to.splice(to.filter((x) => x.from_master).length, 0, fresh);
       }
@@ -8344,7 +8627,7 @@
     const flow = el && el.querySelector('.op-flow');
     if (flow && flow.opOwner) startEdit(page, shape, flow, null, { a: { p: 1e6, o: 1e9 }, b: { p: 1e6, o: 1e9 } });
   }
-  function showCtx(x, y, page, shape, at) {
+  function showCtx(x, y, page, shape, at, cell) {
     const m = $('ctxmenu');
     m.textContent = '';
     const add = (b) => m.appendChild(b);
@@ -8353,15 +8636,40 @@
       const one = sel && sel.shapes.length === 1;
       add(ctxItem('Cut', 'Ctrl+X', () => copyButton(true)));
       add(ctxItem('Copy', 'Ctrl+C', () => copyButton(false)));
-      add(ctxItem('Paste', 'Ctrl+V', pasteButton));
+      // (in a cell that was being typed in: where the cursor was, not on the page, 0.4.14)
+      add(ctxItem('Paste', 'Ctrl+V', () => {
+        if (cell && !editing) {
+          if (textSel && textSel.shape === shape && textSel.owner === cell) typingAway = textSel;
+          else if (selTable() === shape && !cellsHere()) { const q = cellAt(shape.table, cell.r0, cell.c0); if (q) setCells(page, shape, q); }
+        }
+        pasteButton();
+      }));
       add(ctxItem('Duplicate', '', duplicate));
       if (cellsHere()) {
         add(ctxItem('Empty the cells', 'Del', clearCells));
         add(ctxItem('Delete the whole table', '', removeSelected));
       } else add(ctxItem('Delete', 'Del', removeSelected));
       sep();
+      if (one && selTable() === shape && !calendarHere()) {
+        // (the cells selected, or else the one clicked: 0.4.14)
+        const rg = cellsHere(), c = rg || cell, t = shape.table, g = rg || (cell && normRange(t, cell)), n = g ? [g.r1 - g.r0 + 1, g.c1 - g.c0 + 1] : [1, 1];
+        const on = (fn) => () => { if (!cellsHere()) { const q = cell && cellAt(shape.table, cell.r0, cell.c0); if (q) setCells(page, shape, q); } fn(); };
+        const item = (name, fn, yes) => add(ctxItem(name, '', on(fn), !!c && yes !== false)), many = (k2, s) => (n[k2] > 1 ? `${n[k2]} ${s}s` : s);
+        item(`Insert ${many(0, 'row')} above`, () => insertRows(false));
+        item(`Insert ${many(0, 'row')} below`, () => insertRows(true));
+        item(`Insert ${many(1, 'column')} left`, () => insertCols(false));
+        item(`Insert ${many(1, 'column')} right`, () => insertCols(true));
+        item(`Delete ${many(0, 'row')}`, deleteRows, n[0] < t.rows.length);
+        item(`Delete ${many(1, 'column')}`, deleteCols, n[1] < t.cols.length);
+        if (rg && rangeCells(rg).length > 1) item('Merge cells', mergeCells);
+        if (c && (rg ? rangeCells(rg) : [c]).some((q) => q.r1 > q.r0 || q.c1 > q.c0)) item('Split cells', splitCells);
+        item('Select the row', () => selectFromMenu('row'));
+        item('Select the column', () => selectFromMenu('col'));
+        sep();
+      }
       if (one && !shape.placeholder && (shape.wordart || shape.kind === 'text' || shape.kind === 'shape')) add(ctxItem(shape.wordart ? 'Edit the words' : 'Type text in it', 'Enter', () => editTextOf(page, shape)));
       const pic = one ? picIn(shape) : null;
+      if (pic && pic.qr) add(ctxItem('Change the QR code…', '', () => qrCommand(true)));
       if (pic) add(ctxItem(pic.image == null ? 'Add a picture…' : 'Change picture…', pic === shape && pic.image == null ? 'Enter' : '', () => replacePicture(pic)));
       if (pic && pic.image != null) add(ctxItem('Take the picture out', '', takeOutPicture));
       if (pic && pic.merge_picture) add(ctxItem('No picture from the list', '', () => { commitEdit(); pushUndo(page); const f = selFrame(); if (f) delete f.merge_picture; rerender(page); updateButtons(); }));
@@ -8372,6 +8680,7 @@
       }
       if (pic && canBeBackground(pic)) add(ctxItem('Make it the page background', '', pictureToBackground));
       if (pic && pic.image != null) add(ctxItem('Recolour…', '', () => { openRibbonMenu('picture', 'recbtn'); }));
+      if (pic && pic.image != null) add(ctxItem('Make one colour see-through…', '', armClear));
       if (one && fxShapes().length) add(ctxItem('Soft edges, glow, bevel, 3-D…', '', () => { openRibbonMenu('shape', 'fxbtn'); }));
       if (one) add(ctxItem('Alternative text…', '', altCommand));
       if (swapPair()) add(ctxItem('Swap the two pictures', '', swapPictures));
@@ -8451,10 +8760,18 @@
     const first = m.querySelector('button:not(:disabled)');
     if (first) first.focus({ preventScroll: true });
   }
+  /** A right-click in the cell being typed in, but not on any of its words. */
+  function besideWords(e) {
+    if (!editing || editing.shape.kind !== 'table' || !e.target.closest('td')) return false;
+    const r = document.createRange();
+    r.selectNodeContents(editing.flow);
+    return ![...r.getClientRects()].some((q) => q.width > 1 && e.clientX >= q.left - 3 && e.clientX <= q.right + 3 && e.clientY >= q.top && e.clientY <= q.bottom) || !editing.flow.textContent.replace(/[\u200b\u00ad\s]/g, '');
+  }
   document.addEventListener('contextmenu', (e) => {
     const t = e.target;
     // in text being typed, and in boxes to type in: Windows' own menu (spelling, cut, copy, paste)
-    if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
+    // (but not beside the words of a table's cell: there it is ours, with rows and columns, 0.4.14)
+    if ((t.isContentEditable && !besideWords(e)) || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
     e.preventDefault();
     if ($('ctxmenu').contains(t)) return; // (the Menu key let go: the menu it opened stays)
     if (performance.now() - menuKey < 700) return;
@@ -8484,7 +8801,7 @@
       const at = cellAt(shape.table, c.r0, c.c0);
       if (at) setCells(page, shape, at);
     }
-    showCtx(e.clientX, e.clientY, page, shape, sheetPoint(sheetEl, e.clientX, e.clientY));
+    showCtx(e.clientX, e.clientY, page, shape, sheetPoint(sheetEl, e.clientX, e.clientY), c || null);
   });
   document.addEventListener('pointerdown', (e) => { if (!$('ctxmenu').contains(e.target)) hideCtx(); }, true);
   $('ctxmenu').addEventListener('keydown', (e) => {
@@ -8505,7 +8822,7 @@
     '#e57373', '#ffb74d', '#fff176', '#81c784', '#4db6ac', '#4fc3f7', '#64b5f6', '#7986cb', '#ba68c8', '#f06292',
     '#ffcdd2', '#ffe0b2', '#fff9c4', '#c8e6c9', '#b2dfdb', '#b3e5fc', '#bbdefb', '#c5cae9', '#e1bee7', '#f8bbd0',
   ];
-  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'tblhead', 'tblband', 'bcolor', 'bgc1', 'bgc2', 'pbcolor', 'artcolor'];
+  const COLOUR_INPUTS = ['color', 'm-color', 'pgbg', 'fill', 'fill2', 'shadowcolor', 'linecolor', 'cellfill', 'cellfill2', 'tblhead', 'tblband', 'bcolor', 'bgc1', 'bgc2', 'pbcolor', 'artcolor', 'pcbcolor'];
   const recentColours = [];
   let swatchFor = null;
   /** The colours the publication uses most (up to 10). */
@@ -8559,7 +8876,7 @@
         b.setAttribute('aria-label', names ? names.get(c) : 'Colour ' + c);
         b.addEventListener('mousedown', (e) => e.preventDefault());
         b.addEventListener('click', (e) => {
-          if (input.closest('#bgpop, #pgborderpop, #artpop')) e.stopPropagation(); // (that menu stays open for more)
+          if (input.closest('#bgpop, #pgborderpop, #artpop, #picborderpop, #shadepop')) e.stopPropagation(); // (that menu stays open for more)
           chooseColour(input, c);
         });
         g.appendChild(b);
@@ -8638,7 +8955,7 @@
   // ---- pictures dropped on the page or pasted ----------------------------------------------------
   function pastePicture(file) {
     replaceTarget = null; // (a file window closed without choosing)
-    qrPending = false;
+    qrPending = null;
     if (file.size > 50 * 1024 * 1024) { showNotes(['The pasted picture is too large to add (the limit is 50 MB).']); return; }
     const fr = new FileReader();
     fr.onload = () => {
@@ -8657,7 +8974,21 @@
     cancelTool();
     let page = current, cx = null, cy = null, frame = null;
     const qr = qrPending;
-    qrPending = false;
+    qrPending = null;
+    if (qr && qr.change) {
+      const { page: on, shape: s } = qr.change, it = list[0];
+      if (doc.images && !doc.images[it.index]) doc.images[it.index] = { mime: it.mime || 'image/png', orientation: 1 };
+      if (!doc.pages[on] || !leaves(doc.pages[on].shapes).includes(s)) return;
+      if (current !== on) goTo(on);
+      pushUndo(on);
+      giveQr(s, it.index, qr.text);
+      rerender(on);
+      showSel();
+      updateButtons();
+      syncToolbar();
+      announce('The QR code is changed.');
+      return;
+    }
     if (!at && !qr) { const f = selFrame(); if (f && f.placeholder) { frame = f; page = sel.page; } }
     if (at) {
       const dpr = window.devicePixelRatio || 1;
@@ -8711,7 +9042,9 @@
       if (cx != null) { x = cx - pw / 2 + n * 12; y = cy - ph / 2 + n * 12; } else { const p = visibleSpot(pw, ph); x = p.x + n * 12; y = p.y + n * 12; }
       x = Math.max(0, Math.min(doc.width - pw, x));
       y = Math.max(0, Math.min(doc.height - ph, y));
-      return { kind: 'picture', shape_type: 75, x, y, w: pw, h: ph, image: it.index, seq: nextSeq++ };
+      const made = { kind: 'picture', shape_type: 75, x, y, w: pw, h: ph, image: it.index, seq: nextSeq++ };
+      if (qr) giveQr(made, it.index, qr.text);
+      return made;
     });
     insertShapes(page, added);
     sel = { page, shape: added[added.length - 1], shapes: added };
@@ -10067,7 +10400,19 @@
     try { syncToolbar(); } finally { putBack = null; }
   }
   /** Colour boxes with nothing in them (no fill, no line) are crossed out. */
-  const bare = (id, on) => { const w = $(id).closest('.swatch'); w.classList.toggle('none', !!on); $(id).setAttribute('aria-description', on ? 'None now' : ''); };
+  const bare = (id, on) => { const w = $(id).closest('.swatch, .popfield'); w.classList.toggle('none', !!on); $(id).setAttribute('aria-description', on ? 'None now' : ''); };
+  /** Shows width `w` in a list of widths: its true width, also one that isn't in the list (0.4.13). */
+  function ownWidth(list, w) {
+    for (const o of [...list.querySelectorAll('[data-own]')]) o.remove();
+    let opt = [...list.options].find((o) => Math.abs(o.value - w) < 0.01);
+    if (!opt) {
+      opt = mk('option', '', fmtPt(w) + ' pt');
+      opt.value = String(w);
+      opt.dataset.own = '1';
+      list.insertBefore(opt, [...list.options].find((o) => +o.value > w) || null);
+    }
+    list.value = opt.value;
+  }
   function syncToolbar() {
     updateSelGeom();
     syncPageUi();
@@ -10075,7 +10420,8 @@
     fitRibbon(); // (groups come and go with what is selected)
     const st = currentStyle();
     const active = document.activeElement;
-    const setv = (id, v) => { const e = $(id); if (e && (e !== active || e === putBack)) e.value = v; };
+    // (not a box being typed in, nor a list while it is open)
+    const setv = (id, v) => { const e = $(id); if (e && (e !== active || e === putBack || (e.tagName === 'SELECT' && dropList.sel !== e))) e.value = v; };
     const tog = (id, on) => { for (const e of [$(id), $('m-' + id)]) if (e) { e.classList.toggle('on', !!on); e.setAttribute('aria-pressed', String(!!on)); } };
     if (st) {
       setv('font', st.font);
@@ -10172,25 +10518,26 @@
       for (const b of document.querySelectorAll('[data-waal]')) b.setAttribute('aria-checked', String((q.align || '') === b.dataset.waal));
     }
     // picture adjustments
-    const picSel = selAnyPicture();
-    setv('picbri', picSel ? Math.round((picSel.brightness || 0) + (picSel.lum_bright || 0) * 200) : '');
-    setv('piccon', picSel ? Math.round((picSel.contrast || 0) + (picSel.lum_contrast > 0 ? (picSel.lum_contrast <= 1 ? picSel.lum_contrast - 1 : 1 - 1 / picSel.lum_contrast) * 100 : 0)) : '');
-    setv('pictransp', picSel ? Math.round((picSel.transparency || 0) * 100) : '');
-    tog('picmark', picSel && picSel.transparency >= 0.5);
+    // (of several: blank where they differ, 0.4.14)
+    const pics = selPics(), ofPics = (f) => { const v = pics.map(f); return v.length && v.every((x) => x === v[0]) ? v[0] : ''; };
+    setv('picbri', ofPics((p) => Math.round((p.brightness || 0) + (p.lum_bright || 0) * 200)));
+    setv('piccon', ofPics((p) => Math.round((p.contrast || 0) + (p.lum_contrast > 0 ? (p.lum_contrast <= 1 ? p.lum_contrast - 1 : 1 - 1 / p.lum_contrast) * 100 : 0))));
+    setv('pictransp', ofPics((p) => Math.round((p.transparency || 0) * 100)));
+    tog('picmark', pics.length > 0 && pics.every((p) => p.transparency >= 0.5));
+    if (pics.length) {
+      const now = ofPics((p) => String(picShapeOf(p)));
+      for (const b of document.querySelectorAll('#picshapepop [data-shape]')) b.setAttribute('aria-checked', String(b.dataset.shape === now));
+      const bc = ofPics((p) => (p.line && isHex(p.line.color) ? p.line.color : ''));
+      if (bc) $('pcbcolor').value = bc;
+      bare('pcbcolor', pics.every((p) => !p.line));
+      setv('pcbwidth', ofPics((p) => (p.line ? Math.round((p.line.width || 0) * 100) / 100 : '')));
+      $('pcbdash').value = String(ofPics((p) => (p.line && p.line.dash) || 0));
+      $('pcbnone').disabled = pics.every((p) => !p.line && !p.border_art);
+    }
     syncTextLang(st, !!editing || !!textSel || (!!sel && targetOwners().length > 0));
-    if (picSel) { setv('picshape', String(picSel.shape_type)); if ($('picshape').selectedIndex < 0) $('picshape').value = '75'; }
     if (sel) {
-      const lw = l ? l.line.width : 0, list = $('linewidth');
-      // (its true width, also one that isn't in the list, 0.4.13)
-      for (const o of [...list.querySelectorAll('[data-own]')]) o.remove();
-      let opt = [...list.options].find((o) => Math.abs(o.value - lw) < 0.01);
-      if (!opt) {
-        opt = mk('option', '', fmtPt(lw) + ' pt');
-        opt.value = String(lw);
-        opt.dataset.own = '1';
-        list.insertBefore(opt, [...list.options].find((o) => +o.value > lw) || null);
-      }
-      list.value = opt.value;
+      const lw = l ? l.line.width : 0;
+      ownWidth($('linewidth'), lw);
       setv('linew', l ? fmtPt(lw) : '');
       const kind = l ? l.line.compound || 0 : -1;
       const several = lv.some((s) => OpenPub.canBeDouble(s));
@@ -10257,14 +10604,39 @@
       // (the colours of the first row and of every other one are the table's own)
       for (const [id, r] of [['tblhead', 0], ['tblband', 2]]) { const c = cellAt(rg.shape.table, r, 0); if (c && c.fill && isHex(c.fill.color)) $(id).value = c.fill.color; }
     }
-    const bl = cell && cell.borders.find((x) => x);
-    if (bl) {
-      pen.color = isHex(bl.color) ? bl.color : pen.color;
-      pen.width = bl.width || pen.width;
+    // (the pen is that of the cell selected, until one is chosen for this table: 0.4.14)
+    if (rg && penFor !== rg.shape.seq) {
+      penFor = null;
+      const bl = cell && cell.borders.find((x) => x);
+      if (bl) {
+        pen.color = isHex(bl.color) ? bl.color : pen.color;
+        pen.width = bl.width || pen.width;
+      }
     }
     $('bcolor').value = pen.color;
-    const bopt = [...$('bwidth').options].reduce((a, o) => (Math.abs(o.value - pen.width) < Math.abs(a.value - pen.width) ? o : a));
-    $('bwidth').value = bopt.value;
+    ownWidth($('bwidth'), pen.width);
+    if (rg) {
+      const t = rg.shape.table, agree = (list) => (list.every((v) => Math.abs(v - list[0]) < 0.3) ? fmtLen(list[0]) : '');
+      setv('rowh', agree(lineSizes('row')));
+      setv('colw', agree(lineSizes('col')));
+      const m0 = cell ? cell.margins : [], like = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.05), oneM = inside.length > 0 && inside.every((c) => like(c.margins, m0));
+      for (const b of document.querySelectorAll('#cellmarpop [data-cmar]')) b.setAttribute('aria-checked', String(oneM && like(m0, CELL_MARGINS[b.dataset.cmar])));
+      setv('cellmarown', oneM && like(m0, new Array(4).fill(m0[0])) ? fmtLen(m0[0]) : '');
+      for (const b of document.querySelectorAll('#bsidepop [data-bside]')) {
+        const s = sidesOf(t, rg, b.dataset.bside).filter(([c, n]) => !goesPast(rg, c, n));
+        b.disabled = !s.length;
+        b.setAttribute('aria-checked', String(s.length > 0 && s.every(([c, n]) => c.borders[n])));
+      }
+      const fc = inside.filter((c) => c.fill), g = fc[0] && fc[0].fill;
+      const op = fc.map((c) => (c.fill.opacity == null ? 1 : c.fill.opacity));
+      setv('celltransp', op.length && op.every((v) => v === op[0]) ? Math.round((1 - op[0]) * 100) : '');
+      $('celltransp').disabled = !fc.length;
+      const kinds = inside.map(({ fill: f }) => (!f || !f.color2 ? '' : f.radial ? 'middle' : String(f.angle || 0)));
+      setv('cellgrad', kinds.every((v) => v === kinds[0]) ? kinds[0] || '' : 'asis');
+      if ($('cellgrad').selectedIndex < 0) $('cellgrad').value = 'asis';
+      if (g && isHex(g.color2)) $('cellfill2').value = g.color2;
+      bare('cellfill2', !(g && g.color2));
+    }
 
     // picture
     const frame = selFrame(), empty = !!frame && frame.image == null, group = !!sel && sel.shape.kind === 'group';
@@ -10272,11 +10644,13 @@
     en(['replacepic', 'capbtn'], !!frame && !busy);
     en(['altbtn'], !!frame && !empty && !busy);
     en(['swappic'], !!swapPair() && !busy);
-    en(['takepic', 'picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape'], !!frame && !empty && !busy);
-    en(['picreset'], !!picSel && !empty && !busy && (!!(picSel.brightness || picSel.contrast || picSel.lum_contrast || picSel.lum_bright || picSel.recolor || picSel.gray || picSel.transparency) || (picSel.shape_type || 75) !== 75));
-    en(['picfit'], !!frame && !empty && !group && !busy);
-    const pic = selPicture();
+    en(['takepic'], !!frame && !empty && !busy);
+    en(['picfill', 'picbri', 'piccon', 'pictransp', 'recbtn', 'picmark', 'picshape', 'picstyle', 'picborder'], pics.length > 0 && !busy);
+    en(['picreset'], !busy && pics.some((p) => p.brightness || p.contrast || p.lum_contrast || p.lum_bright || p.recolor || p.gray || p.transparency || picShapeOf(p) !== 1));
+    en(['picfit'], fitable().length > 0 && !busy);
+    const pic = cropPic();
     en(['resetcrop'], !!pic && !busy && !!pic.crop);
+    syncCrop(); // (its group may just have been turned)
     const c = pic ? visCrop(pic) : null;
     ['crl', 'crt', 'crr', 'crb'].forEach((id, i) => setv(id, c ? Math.round(c[i] * 1000) / 10 : ''));
     $('crop').setAttribute('aria-pressed', String(cropMode));
@@ -10293,6 +10667,8 @@
     }
   }
   function updateButtons() {
+    // (undone, deleted or no longer selected: the picture whose colour was to be chosen)
+    if (tool && tool.kind === 'clear' && (!sel || sel.page !== tool.page || selAnyPicture() !== tool.shape)) cancelTool();
     drawObjects();
     const has = !!doc && !busy;
     const s = !!sel && !busy;
@@ -10348,12 +10724,13 @@
       $('calnext').textContent = y ? 'Next year \u203a' : 'Next month \u203a';
     }
     if (hid !== $('calgrp').hidden) fitRibbon();
-    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bnone', 'bdiag', 'bcolor', 'bwidth'], !!ts && !busy);
+    en(['rowabove', 'rowbelow', 'colleft', 'colright', 'cellfill', 'cellnofill', 'celltexbtn', 'cvt', 'cvm', 'cvb', 'ball', 'bout', 'bnone', 'bdiag', 'bcolor', 'bwidth', 'bsides', 'shadebtn', 'cellmarbtn', 'rowh', 'colw', 'evenrows', 'evencols', 'tselbtn'], !!ts && !busy);
+    en(['tselrow', 'tselcol'], cs);
     en(['bin'], !!ts && !busy && (cs ? rangeCells(cellSel) : ts.table.cells).length > 1);
     en(['delrows', 'delcols'], cs);
     en(['merge'], cs && rangeCells(cellSel).length > 1);
     en(['split'], cs && rangeCells(cellSel).some((c) => c.r1 > c.r0 || c.c1 > c.c0));
-    en(['crop', 'crl', 'crt', 'crr', 'crb'], !!selPicture() && !busy);
+    syncCrop();
     $('undo').disabled = !undoStack.length;
     $('redo').disabled = !redoStack.length;
     updateTabs();
@@ -10473,7 +10850,7 @@
     $('t-shape').hidden = !sel;
     $('t-textbox').hidden = !lv.some((x) => x.text && x.kind !== 'table');
     $('t-table').hidden = !selTable();
-    $('t-picture').hidden = !selFrame() && !swapPair();
+    $('t-picture').hidden = !selFrame() && !swapPair() && !selPics().length;
     if ($('t-' + activeTab).hidden) showTab('home');
   }
   for (const t of TABS) $('t-' + t).addEventListener('click', () => showTab(t));
@@ -10819,6 +11196,7 @@
       out.push(...kids);
     }
     sel = out.length ? { page, shape: out[out.length - 1], shapes: out } : null;
+    cropMode = false;
     textSel = null;
     cellSel = null;
     rerender(page);
@@ -10898,16 +11276,17 @@
     if (lockedSel()) return;
     editShapes((s) => setSeenTurn(s, seenTurn(s) + d), true);
   }
+  /** Fill `was` in another colour: how see-through it is, its blend and its pattern stay. */
+  function recoloured(was, color) {
+    const old = was && was.image == null ? was : null, f = { color, opacity: old && old.opacity != null ? old.opacity : 1 };
+    if (old && old.color2) for (const key of ['color2', 'angle', 'blend', 'radial', 'rect', 'shaped']) if (old[key]) f[key] = clone(old[key]); // (its direction stays)
+    if (old && old.pattern) { f.pattern = old.pattern; f.back = old.back || '#ffffff'; }
+    return f;
+  }
   function setFill(color) {
     editShapes((s) => {
       if (s.kind === 'line') return;
-      if (color) {
-        const old = s.fill && !s.fill.image ? s.fill : null;
-        s.fill = { color, opacity: old && old.opacity != null ? old.opacity : 1 };
-        if (old && old.color2) for (const key of ['color2', 'angle', 'blend', 'radial', 'rect', 'shaped']) if (old[key]) s.fill[key] = clone(old[key]); // (its direction stays)
-        if (old && old.pattern) { s.fill.pattern = old.pattern; s.fill.back = old.back || '#ffffff'; }
-      }
-      else delete s.fill;
+      if (color) s.fill = recoloured(s.fill, color); else delete s.fill;
     });
   }
   function setTransparency(pct) {
@@ -11058,8 +11437,11 @@
     return best;
   }
   function fitTable(sh) {
+    const o = { x: sh.x, y: sh.y, w: sh.w, h: sh.h }, turn = seenTurn(sh);
     sh.w = sh.table.cols.reduce((a, b) => a + b, 0);
     sh.h = sh.table.rows.reduce((a, b) => a + b, 0);
+    // (a turned one keeps its top left corner where it is, 0.4.14)
+    if (turn) Object.assign(sh, reframe(o, [0, 0, sh.w - o.w, sh.h - o.h], turn));
   }
   function emptyPara(p) {
     const q = clone(p || DEFAULT_PARA);
@@ -11228,11 +11610,139 @@
   }
   function setCellFill(color) {
     tableEdit((t, rg) => {
+      for (const c of rangeCells(rg)) if (color) c.fill = recoloured(c.fill, color); else delete c.fill;
+    });
+  }
+  /** How see-through the colour of the selected cells is, in percent (0.4.14). */
+  function setCellTransparency(pct) {
+    if (!isFinite(pct)) { syncToolbar(); return; }
+    const o = Math.round((1 - Math.max(0, Math.min(100, pct)) / 100) * 1000) / 1000;
+    tableEdit((t, rg) => { for (const c of rangeCells(rg)) if (c.fill) c.fill.opacity = o; });
+  }
+  /** Two colours that blend in the selected cells, as setGradient does it in shapes (0.4.14). */
+  function setCellBlend(dir, color2) {
+    tableEdit((t, rg) => {
       for (const c of rangeCells(rg)) {
-        if (color) c.fill = { color, opacity: 1 }; else delete c.fill;
+        if (dir !== null && (!c.fill || c.fill.image != null)) c.fill = { color: $('cellfill').value, opacity: 1 };
+        if (c.fill && c.fill.image == null) blendIn(c.fill, dir, color2, $('cellfill2').value);
       }
     });
   }
+  /** The room between a cell's lines and its words (0.4.14): left, top, right, bottom. */
+  const CELL_MARGINS = { none: [0, 0, 0, 0], narrow: [2.88, 1.44, 2.88, 1.44], usual: [5.4, 2.88, 5.4, 2.88], wide: [10.8, 7.2, 10.8, 7.2] };
+  function setCellMargins(m) {
+    if (typeof m === 'string') m = CELL_MARGINS[m];
+    else if (typeof m === 'number' && m >= 0) m = new Array(4).fill(Math.min(m, 144));
+    if (!Array.isArray(m)) { syncToolbar(); return; }
+    tableEdit((t, rg) => { for (const c of rangeCells(rg)) c.margins = m.slice(); });
+  }
+  // ---- exact and even sizes (0.4.14) -----------------------------------------------------------
+  /** The sizes of the selected rows or columns ('row', 'col'; all of them with no cells selected),
+   * as they stand: a row can be taller than it was made, for its words. */
+  function lineSizes(axis) {
+    const rg = tableRange(), t = rg.shape.table;
+    if (axis === 'col') return t.cols.slice(rg.c0, rg.c1 + 1);
+    const ys = rowEdges(rg.page, rg.shape);
+    // (what is laid out is in whole pixels)
+    return t.rows.slice(rg.r0, rg.r1 + 1).map((h, i) => { const seen = ys[rg.r0 + i + 1] - ys[rg.r0 + i]; return Math.abs(seen - h) < 1.1 ? h : seen; });
+  }
+  function giveSizes(axis, v, sure) {
+    const put = (t, rg) => { const [list, a, b] = axis === 'col' ? [t.cols, rg.c0, rg.c1] : [t.rows, rg.r0, rg.r1]; for (let i = a; i <= b; i++) list[i] = v; };
+    if (!sure) { tableEdit(put); return; }
+    const rg = tableRange(); // (the same step to undo)
+    put(rg.shape.table, rg);
+    fitTable(rg.shape);
+    if (masterMode) masterBase = { page: rg.page, peers: masterPeers(rg.page) }; // (the other pages get these too)
+    rerender(rg.page);
+    syncToolbar();
+  }
+  function setLineSize(axis, v) {
+    if (!selTable()) return;
+    if (v == null || !(v > 0) || lockedSel()) { syncToolbar(); return; }
+    v = Math.max(4, Math.min(2000, v));
+    giveSizes(axis, v);
+    const most = axis === 'row' ? Math.max(...lineSizes('row')) : v;
+    if (most > v + 1.1) showNotes([`The words need more room than that: ${fmtLen(most)} ${prefs.unit}. Use smaller words, or smaller margins (Table > Margins).`], 7000);
+  }
+  function evenOut(axis) {
+    if (!selTable() || lockedSel()) return;
+    const was = lineSizes(axis);
+    if (was.length < 2) { showNotes([axis === 'row' ? 'Select two or more rows to make them even.' : 'Select two or more columns to make them even.'], 5000); return; }
+    giveSizes(axis, was.reduce((x, y) => x + y, 0) / was.length);
+    // (words that need a taller row than that: they all get the height of the tallest)
+    const now = axis === 'row' ? lineSizes('row') : [], most = Math.max(0, ...now);
+    if (now.some((v) => v < most - 1.1)) giveSizes('row', most, true);
+  }
+  // ---- whole rows and columns (0.4.14) ---------------------------------------------------------
+  /** Selects rows a to b, or columns, of the selected table ('row', 'col', 'all'). */
+  /** Whether Crop can be used, and if not, why. */
+  function syncCrop() {
+    const cut = cropPic(), many = selPics(), n = sel ? sel.shapes.length : 0;
+    en(['crop', 'crl', 'crt', 'crr', 'crb'], !!cut && !busy);
+    $('crop').title = cut || !many.length ? 'Crop: drag the black handles to cut off edges, or drag the picture to choose the part that shows (Esc to finish)'
+      : n > 1 ? 'Crop works on one picture at a time: select just one' : many.length > 1 ? 'Crop works on one picture at a time: ungroup these first (Shape Format > Ungroup)'
+        : 'This picture is in a group that is turned or flipped. Turn the group straight, or ungroup it, to crop the picture';
+  }
+  function selectLines(axis, a, b) {
+    const sh = selTable();
+    if (!sh) return;
+    commitEdit();
+    const t = sh.table, R = t.rows.length - 1, C = t.cols.length - 1, into = (n, m) => Math.max(0, Math.min(m, n));
+    const rg = axis === 'row' ? { r0: into(Math.min(a, b), R), r1: into(Math.max(a, b), R), c0: 0, c1: C } : axis === 'col' ? { r0: 0, r1: R, c0: into(Math.min(a, b), C), c1: into(Math.max(a, b), C) } : { r0: 0, r1: R, c0: 0, c1: C };
+    // (a title merged across the table is left out: with it, every column would be selected)
+    if (axis === 'col' || axis === 'row') {
+      const col = axis === 'col', n = col ? R : C;
+      const fits = (i) => {
+        const q = normRange(t, col ? { r0: i, r1: i, c0: rg.c0, c1: rg.c1 } : { r0: rg.r0, r1: rg.r1, c0: i, c1: i });
+        return col ? q.c0 === rg.c0 && q.c1 === rg.c1 : q.r0 === rg.r0 && q.r1 === rg.r1;
+      };
+      // (cut in parts by such rows: the part with the cell the person is in, or else the longest)
+      const now = cellsHere(), at = now ? (col ? now.r0 : now.c0) : -1;
+      let best = null, mine = false;
+      for (let i = 0, from = -1; i <= n + 1; i++) {
+        if (i <= n && fits(i)) { if (from < 0) from = i; }
+        else if (from >= 0) {
+          const has = at >= from && at < i;
+          if (!best || has || (!mine && i - from > best[1] - best[0] + 1)) best = [from, i - 1];
+          mine = mine || has;
+          from = -1;
+        }
+      }
+      if (best && col) [rg.r0, rg.r1] = best;
+      else if (best) [rg.c0, rg.c1] = best;
+    }
+    cellSel = Object.assign({ page: sel.page, shape: sh, anchor: rg }, normRange(t, rg));
+    textSel = null;
+    view.focus({ preventScroll: true });
+    showSel();
+    updateButtons();
+    syncToolbar();
+  }
+  function selectFromMenu(axis) {
+    const c = cellsHere();
+    if (axis === 'all') selectLines('all');
+    else if (c) selectLines(axis, axis === 'row' ? c.r0 : c.c0, axis === 'row' ? c.r1 : c.c1);
+  }
+  /** Just outside the selected table: beside which row or above which column point `p` is (in the
+   * table's own axes), or null. */
+  function besideTable(page, sh, p, far) {
+    const xs = colEdges(sh.table), ys = rowEdges(page, sh), z = k(), W = xs[xs.length - 1], H = ys[ys.length - 1];
+    const which = (list, v) => Math.max(0, Math.min(list.length - 2, list.findIndex((e, i) => i > 0 && v < e) - 1));
+    if (far) return far === 'row' ? { axis: far, i: p.y >= H ? ys.length - 2 : which(ys, p.y) } : { axis: far, i: p.x >= W ? xs.length - 2 : which(xs, p.x) };
+    const strip = (v) => v < -3 / z && v > -15 / z;
+    if (strip(p.x) && p.y >= 0 && p.y < H) return { axis: 'row', i: which(ys, p.y) };
+    if (strip(p.y) && p.x >= 0 && p.x < W) return { axis: 'col', i: which(xs, p.x) };
+    return null;
+  }
+  /** The same for the pointer: with nothing there but the page, or what the table lies on. */
+  function linesAt(page, shape, sheetEl, e) {
+    const t = selTable();
+    if (!t || sel.page !== page || shape === t) return null;
+    if (shape) { const a = aabb(shape), b = aabb(t), list = doc.pages[page].shapes; if (!(a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h && list.indexOf(shape) < list.indexOf(t))) return null; }
+    return besideTable(page, t, toLocal(t, sheetPoint(sheetEl, e.clientX, e.clientY)));
+  }
+  const arrowPointer = (d, x, y, or) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><path d="${d}" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`)}") ${x} ${y}, ${or}`;
+  const LINE_POINTER = { row: arrowPointer('M1 7h8V3l8 6-8 6v-4H1z', 16, 9, 'e-resize'), col: arrowPointer('M7 1v8H3l6 8 6-8h-4V1z', 9, 16, 's-resize') };
   function setCellVAlign(v) {
     tableEdit((t, rg) => { for (const c of rangeCells(rg)) c.valign = v; });
   }
@@ -11249,21 +11759,46 @@
     }
     return out;
   }
-  /** Borders of the selected cells: 'all', 'outside', 'inside' or 'none', drawn with the pen. */
-  function setBorders(mode) {
-    tableEdit((t, rg) => {
-      const line = () => ({ color: pen.color, width: pen.width });
-      const inside = rangeCells(rg);
-      for (const c of inside) {
-        for (let s = 0; s < 4; s++) {
-          const outer = s === 0 ? c.c0 === rg.c0 : s === 1 ? c.r0 === rg.r0 : s === 2 ? c.c1 === rg.c1 : c.r1 === rg.r1;
-          if (mode === 'all' || (mode === 'outside' && outer) || (mode === 'inside' && !outer)) c.borders[s] = line();
-          else if (mode === 'none') c.borders[s] = null;
-        }
-        if (mode === 'none') { delete c.diagonal; delete c.diagonal_up; }
+  /** The sides that borders `mode` means, as [cell, side] pairs. A shared edge is drawn by
+   * whichever cell comes first, so the neighbours' sides belong to it as well (0.4.14). */
+  function sidesOf(t, rg, mode) {
+    const inside = rangeCells(rg), out = [], AT = { left: 0, top: 1, right: 2, bottom: 3 };
+    for (const c of inside) {
+      for (let s = 0; s < 4; s++) {
+        const outer = s === 0 ? c.c0 === rg.c0 : s === 1 ? c.r0 === rg.r0 : s === 2 ? c.c1 === rg.c1 : c.r1 === rg.r1;
+        if (mode === 'all' || mode === 'none' || (mode === 'outside' && outer) || (mode === 'inside' && !outer) || (AT[mode] === s && outer)
+          || (mode === 'rows' && !outer && s % 2 === 1) || (mode === 'cols' && !outer && s % 2 === 0)) out.push([c, s]);
       }
-      // a shared edge is drawn by whichever cell comes first, so the neighbours must agree
-      if (mode !== 'inside') for (const [c, s] of facing(t, rg, inside)) c.borders[s] = mode === 'none' ? null : line();
+    }
+    // (the neighbour above has its bottom there, and so on round)
+    if (mode in AT) out.push(...facing(t, rg, inside).filter(([, s]) => s === (AT[mode] + 2) % 4));
+    else if (['all', 'outside', 'none'].includes(mode)) out.push(...facing(t, rg, inside));
+    return out;
+  }
+  /** Does side `s` of cell `c` go on past the range (a title over the whole table)? */
+  const goesPast = (rg, c, s) => (s % 2 ? c.c0 < rg.c0 || c.c1 > rg.c1 : c.r0 < rg.r0 || c.r1 > rg.r1);
+  /** Such a side is handed over to the cells across from it, so that part of it can change. */
+  function handOver(t, rg, c, s) {
+    const inside = rangeCells(rg), line = c.borders[s], back = (s + 2) % 4;
+    for (const q of t.cells) {
+      const meets = s === 3 ? q.r0 === c.r1 + 1 : s === 1 ? q.r1 === c.r0 - 1 : s === 2 ? q.c0 === c.c1 + 1 : q.c1 === c.c0 - 1;
+      const beside = s % 2 ? q.c0 <= c.c1 && q.c1 >= c.c0 : q.r0 <= c.r1 && q.r1 >= c.r0;
+      if (meets && beside && line && !q.borders[back] && !inside.includes(q)) q.borders[back] = clone(line);
+    }
+    c.borders[s] = null;
+  }
+  const alike = (b) => !!b && b.color === pen.color && Math.abs((b.width || 0) - pen.width) < 0.01;
+  /** Borders of the selected cells, drawn with the pen: 'all', 'outside', 'inside' or 'none', or
+   * one side ('top', 'bottom', 'left', 'right', 'rows' and 'cols': between them), which a second
+   * click takes off (0.4.14). */
+  function setBorders(mode) {
+    penUsed = true;
+    tableEdit((t, rg) => {
+      const all = sidesOf(t, rg, mode), sides = all.filter(([c, s]) => !goesPast(rg, c, s)), one = !['all', 'outside', 'inside', 'none'].includes(mode);
+      const off = mode === 'none' || (one && sides.length > 0 && sides.every(([c, s]) => alike(c.borders[s])));
+      for (const [c, s] of all) if (goesPast(rg, c, s)) handOver(t, rg, c, s);
+      for (const [c, s] of sides) c.borders[s] = off ? null : { color: pen.color, width: pen.width };
+      if (mode === 'none') for (const c of rangeCells(rg)) { delete c.diagonal; delete c.diagonal_up; }
     });
   }
   /** A line across the selected cells (0.4.1): down to the right, then up, then none, as they are now. */
@@ -11277,19 +11812,15 @@
       }
     });
   }
-  /** Sets the border pen; the selected cells' existing borders take it too. */
+  /** Sets the border pen: the lines chosen next are drawn with it. What is on the table stays as it
+   * is (0.4.14: every line took it, so a thick outside with thin lines inside could not be made). */
+  let penFor = null, penUsed = false; // the table the pen was chosen for; whether borders were ever chosen
   function setPen(change) {
     Object.assign(pen, change);
     const sh = selTable();
-    if (!sh) return;
-    // (cells with no lines, or lines that are like that already: nothing to undo)
-    const other = (b) => !!b && Object.keys(change).some((key) => b[key] !== change[key]), g0 = tableRange(), had = rangeCells(g0);
-    if (!had.some((c) => c.borders.concat(c.diagonal).some(other)) && !facing(sh.table, g0, had).some(([c, s]) => other(c.borders[s]))) { syncToolbar(); return; }
-    tableEdit((t, rg) => {
-      const inside = rangeCells(rg);
-      for (const c of inside) for (const b of c.borders.concat(c.diagonal)) if (b) Object.assign(b, change);
-      for (const [c, s] of facing(t, rg, inside)) if (c.borders[s]) Object.assign(c.borders[s], change);
-    });
+    if (sh) penFor = sh.seq;
+    syncToolbar();
+    if (sh && !penUsed) showNotes(['That is the pen for the next lines. Now choose where they go: all, outside, inside, or Sides for one side.'], 7000);
   }
   function clearCells() {
     tableEdit((t, rg) => { for (const c of rangeCells(rg)) c.paras = [emptyPara(c.paras[0])]; });
@@ -11411,6 +11942,7 @@
   function putInFrame(s, index, w, h) {
     delete s.placeholder;
     delete s.merge_picture;
+    delete s.qr;
     s.kind = 'picture';
     if (s.shape_type === 1) s.shape_type = 75;
     s.image = index;
@@ -11435,8 +11967,9 @@
   }
   /** The alternative text says what the old picture showed: it goes with it (0.4.12). */
   function dropAlt(s) {
-    if (s.alt) showNotes(['The alternative text went with the old picture. Write some for the new one: Picture > Alt text.'], 7000);
+    if (s.alt && !s.qr) showNotes(['The alternative text went with the old picture. Write some for the new one: Picture > Alt text.'], 7000);
     delete s.alt;
+    delete s.qr;
   }
   function emptyFrame(s) {
     dropAlt(s);
@@ -11569,10 +12102,10 @@
   }
   /** Fills the Recolour menu: the selected picture itself in each colour. */
   function fillRecolour() {
-    const pop = $('recpop'), p = selAnyPicture();
+    const pop = $('recpop'), all = selPics(), p = all[0];
     pop.textContent = '';
     if (!p) return;
-    const now = p.gray ? 'gray' : p.recolor && isHex(p.recolor.color) ? p.recolor.color.toLowerCase() : 'none';
+    const shade = (q) => (q.gray ? 'gray' : q.recolor && isHex(q.recolor.color) ? q.recolor.color.toLowerCase() : 'none'), now = all.every((q) => shade(q) === shade(p)) ? shade(p) : '';
     // (as it stands on the page, cropped and all, but upright and without its border)
     // (points: 84 by 56 px at most)
     const z = Math.min(63 / Math.max(1, p.w), 42 / Math.max(1, p.h)), w = Math.max(12, p.w * z), h = Math.max(8, p.h * z);
@@ -11618,6 +12151,12 @@
     c.addEventListener('change', () => { closeMenus(); recolourPicture(c.value); });
     l.appendChild(c);
     pop.appendChild(l);
+    const clear = mk('button', '', 'Make one colour see-through…');
+    clear.id = 'recclear';
+    clear.title = all.length > 1 ? 'Works on one picture at a time' : "Then click the colour in the picture, for example a logo's white background";
+    clear.disabled = !selAnyPicture();
+    clear.addEventListener('click', (e) => { e.stopPropagation(); armClear(); });
+    pop.appendChild(clear);
   }
   /** Starts typing in a group's caption, with its words selected. */
   function typeCaption(g) {
@@ -11660,16 +12199,56 @@
     syncToolbar();
   }
   function setCropMode(on) {
-    if (on && (!selPicture() || lockedSel())) return;
+    if (on && (!cropPic() || lockedSel())) return;
     commitEdit();
     cropMode = !!on;
     if (cropMode) showTab('picture');
     showSel();
     syncToolbar();
   }
+  /** Is `p`, a point of the page, on picture `pic`, with the parts of it that are cut off? */
+  function overWhole(pic, p) {
+    const q = toLocal(pic, p), c = visCrop(pic), iw = pic.w / Math.max(0.01, 1 - c[0] - c[2]), ih = pic.h / Math.max(0.01, 1 - c[1] - c[3]);
+    return q.x >= -c[0] * iw && q.x <= pic.w + c[2] * iw && q.y >= -c[1] * ih && q.y <= pic.h + c[3] * ih;
+  }
+  /** What is cut off (as seen) once the picture has moved by dx, dy points behind its frame. */
+  function pannedCrop(pic, vc, dx, dy) {
+    // (Publisher's pictures can be smaller than their frame: less than nothing is cut off, and they
+    // move about in it)
+    const one = (from, to, by) => { const t = from + to, n = Math.max(Math.min(0, t, from), Math.min(Math.max(0, t, from), from - by)); return [n, t - n]; };
+    const x = one(vc[0], vc[2], dx * Math.max(0.01, 1 - vc[0] - vc[2]) / pic.w), y = one(vc[1], vc[3], dy * Math.max(0.01, 1 - vc[1] - vc[3]) / pic.h);
+    return [x[0], y[0], x[1], y[1]];
+  }
+  /** The picture shows another part of itself (`vc`: what is cut off, as seen). `held`: an arrow key held down. */
+  function panTo(pic, vc, held) {
+    const was = visCrop(pic);
+    if (vc.every((v, i) => Math.abs(v - was[i]) < 1e-6)) {
+      if (was.every((v) => v < 0.0005) && !held) showNotes(['All of the picture shows, so there is no other part to move into view. Drag a black handle to cut something off first.'], 6000);
+      else { rerender(sel.page); showSel(); }
+      return;
+    }
+    const top = undoStack[undoStack.length - 1], on = held && panned && panned.step === top && panned.pic === pic;
+    pushUndo(sel.page);
+    if (on) { undoStack.pop(); if (undoStack[undoStack.length - 1] !== top) undoStack.push(top); }
+    const c = visCrop(pic, vc).map((v) => Math.round(v * 1e6) / 1e6);
+    if (c.every((v) => v === 0)) delete pic.crop; else pic.crop = c;
+    rerender(sel.page);
+    showSel();
+    panned = { step: undoStack[undoStack.length - 1], pic };
+    updateButtons();
+    syncToolbar();
+  }
+  let panned = null;
+  /** An arrow key while cropping: the picture moves behind its frame, by dx, dy points of the page. */
+  function panBy(dx, dy, held) {
+    const pic = cropPic();
+    if (!pic || lockedSel(held)) return;
+    const a = rad(seenTurn(pic));
+    panTo(pic, pannedCrop(pic, visCrop(pic), dx * Math.cos(a) + dy * Math.sin(a), -dx * Math.sin(a) + dy * Math.cos(a)), held);
+  }
   /** Moves the frame edges of the selected picture so `crop` (image sides) is cut off; the picture stays put. */
   function cropTo(c) {
-    const sh = selPicture();
+    const sh = cropPic();
     if (!sh || lockedSel()) return;
     c = c.map((v) => Math.max(0, Math.min(0.95, v || 0)));
     for (const [a, b] of [[0, 2], [1, 3]]) if (c[a] + c[b] > 0.95) c[b] = 0.95 - c[a];
@@ -11679,13 +12258,15 @@
     const v0 = visCrop(sh), v1 = visCrop(sh, c);
     const iw = o.w / Math.max(0.01, 1 - v0[0] - v0[2]), ih = o.h / Math.max(0.01, 1 - v0[1] - v0[3]);
     const d = [(v1[0] - v0[0]) * iw, (v1[1] - v0[1]) * ih, -(v1[2] - v0[2]) * iw, -(v1[3] - v0[3]) * ih];
-    Object.assign(sh, reframe(o, d, sh.rotation || 0));
+    Object.assign(sh, reframe(o, d, seenTurn(sh)));
     setCropArr(sh, c);
+    groupFollows(sh, o);
     rerender(sel.page);
+    showSel();
     syncToolbar();
   }
   function setCropSide(i, frac) {
-    const sh = selPicture();
+    const sh = cropPic();
     if (!sh || !(frac >= 0)) return;
     // (the sides as they are seen: a flipped picture's left is the right of the stored one)
     const c = visCrop(sh);
@@ -12338,6 +12919,14 @@
     pasteTimer = 0;
     pasteOnPage(e.clipboardData || window.clipboardData);
   });
+  /** With cells selected and no cursor: puts the cursor in the first of them, for words to go there
+   * (0.4.14: they came as a text box over the table). */
+  function typeInCells() {
+    const c = cellsHere();
+    // (not cells left selected on a page that was scrolled past)
+    if (editing || !c || !(isPark(c.page) || rowOf(current).includes(c.page))) return false;
+    return editCell(c.page, c.shape, rangeCells(c)[0], null);
+  }
   /** Pastes on the page (not in text) what is on the clipboard: { getData, files }. */
   function pasteOnPage(cd) {
     const text = cd.getData('text/plain');
@@ -12352,6 +12941,7 @@
       let cells = null;
       if (!editing && !(clip && clip.time > extClipTime)) try { cells = !cd.getData(TEXT_CLIP) && OpenPubPaste.tableOf(cd.getData('text/html') || '', { fonts: systemFonts || [] }, [60, 30]); } catch (err) { cells = null; }
       if (cells) pasteTable(cells);
+      else if ((text || (look && look.plain) || '').trim() && !(clip && clip.time > extClipTime) && typeInCells()) pasteTyped(cd);
       else handlePaste(text || (look && look.plain) || '', look && look.styled ? look : null);
     });
   }
@@ -12391,7 +12981,7 @@
     }
     if (plainOnly) {
       const cd = await read();
-      if (cd && !editing) { if (cd.getData('text/plain').trim()) pasteText(cd.getData('text/plain'), null); else showNotes(['There are no words in what was copied.'], 5000); } else if (!cd) cant();
+      if (cd && !editing) { if (cd.getData('text/plain').trim()) { if (typeInCells()) pasteTyped(cd, true); else pasteText(cd.getData('text/plain'), null); } else showNotes(['There are no words in what was copied.'], 5000); } else if (!cd) cant();
       return;
     }
     // objects copied in an OpenPub window come first (the program can tell: askClip)
@@ -14821,7 +15411,12 @@
   on('altcancel', () => answerAlt('cancel'));
   $('altdeco').addEventListener('change', () => { $('alttext').disabled = $('altdeco').checked; if (!$('altdeco').checked) $('alttext').focus(); });
   for (const id of ['fxbtn', 'p-fxbtn']) $(id).addEventListener('click', () => { if ($('fxpop').hidden || $('fxpop').parentNode !== $(id).parentNode) fillEffects(); }, true);
-  onChange('picshape', (v) => setPicture({ shape_type: parseInt(v, 10) }));
+  $('picstyle').addEventListener('click', () => { if ($('picstylepop').hidden) fillPicStyles(); }, true);
+  for (const o of $('dash').options) $('pcbdash').add(new Option(o.text, o.value));
+  onChange('pcbcolor', (v) => setPicBorder({ color: v }));
+  onChange('pcbwidth', (v) => { const w = parseLen(v, 'pt'); if (w != null) setPicBorder({ width: Math.min(100, w) }); });
+  onChange('pcbdash', (v) => setPicBorder({ dash: parseInt(v, 10) || 0 }));
+  on('pcbnone', () => { closeMenus(); setPicBorder(null); });
   on('addqr', qrCommand);
   on('objbtn', () => showObjects(!objOpen()));
   on('objclose', () => { showObjects(false); view.focus(); });
@@ -14934,7 +15529,7 @@
   $('styleadd').addEventListener('click', (e) => { e.stopPropagation(); addStyleFromMenu(); });
   $('stylename').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addStyleFromMenu(); } });
   on('styleclear', () => { closeMenus(); clearStyle(); });
-  on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, recolor: null, gray: false, transparency: 0, shape_type: 75 }));
+  on('picreset', () => setPicture({ brightness: 0, contrast: 0, lum_contrast: 0, lum_bright: 0, recolor: null, gray: false, transparency: 0, shape_type: 1 }));
   onChange('pictransp', (v) => setPicture({ transparency: Math.max(0, Math.min(95, parseFloat(v) || 0)) / 100 }));
   on('picmark', toggleWatermark);
   on('picfit', () => fitPicture('fit'));
@@ -14960,6 +15555,11 @@
   on('pgbgall', () => { const pg = doc && doc.pages[current]; if (pg) setPageBackground(pg.background || null, true, pg.background_fill && clone(pg.background_fill), pg.background_sc); });
   buildShapeGallery($('shapepop'), null, drawFromGallery);
   buildShapeGallery($('chshpop'), (title) => title !== 'Lines', (type) => { closeMenus(); changeShape(type); });
+  buildShapeGallery($('picshapepop'), (title) => title !== 'Lines', (type) => { closeMenus(); setPicture({ shape_type: type }); });
+  // (an arc, brackets and the callouts on a line have nothing to show a picture in; the tails of the
+  // others would be empty, and a bevel's pieces are the whole rectangle)
+  for (const type of [19, 185, 186, 47, 48, 50, 61, 62, 63, 84]) { const b = $('picshapepop').querySelector(`[data-shape="${type}"]`); if (b) b.remove(); }
+  for (const b of $('picshapepop').querySelectorAll('[data-shape]')) b.setAttribute('role', 'radio');
   on('findnext', () => findNext());
   on('findclose', hideFind);
   on('replone', replaceOne);
@@ -15190,6 +15790,19 @@
   on('bdiag', turnDiagonal);
   onChange('bcolor', (v) => setPen({ color: v }));
   onChange('bwidth', (v) => setPen({ width: parseFloat(v) }));
+  for (const b of document.querySelectorAll('#bsidepop [data-bside]')) b.addEventListener('click', () => setBorders(b.dataset.bside));
+  for (const b of document.querySelectorAll('#cellmarpop [data-cmar]')) b.addEventListener('click', () => setCellMargins(b.dataset.cmar));
+  onChange('cellmarown', (v) => setCellMargins(parseLen(v)));
+  onChange('celltransp', (v) => setCellTransparency(parseFloat(v)));
+  onChange('cellgrad', (v) => { if (v !== 'asis') setCellBlend(v === '' ? null : v === 'middle' ? v : parseFloat(v)); });
+  onChange('cellfill2', (v) => setCellBlend(undefined, v));
+  onChange('rowh', (v) => setLineSize('row', parseLen(v)));
+  onChange('colw', (v) => setLineSize('col', parseLen(v)));
+  on('evenrows', () => evenOut('row'));
+  on('evencols', () => evenOut('col'));
+  on('tselrow', () => selectFromMenu('row'));
+  on('tselcol', () => selectFromMenu('col'));
+  on('tselall', () => selectFromMenu('all'));
   // Picture
   on('replacepic', () => replacePicture());
   on('takepic', takeOutPicture);
@@ -15349,7 +15962,7 @@
   $('addsym').addEventListener('click', buildSymbolPop);
   // (Table and Shapes are on the Home tab as well as Insert: the one menu opens under whichever
   // button was clicked - it is moved there - so Home doesn't have to switch to the Insert tab)
-  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
+  for (const [btn, menu] of [['chshbtn', 'chshpop'], ['picstyle', 'picstylepop'], ['picshape', 'picshapepop'], ['picborder', 'picborderpop'], ['linemore', 'linepop'], ['waletters', 'waletpop'], ['borderart', 'artpop'], ['linkbtn', 'linkpop'], ['shapesbtn', 'shapepop'], ['h-shapes', 'shapepop'], ['bulmenu', 'bulpop'], ['nummenu', 'numpop'], ['spbtn', 'sppop'], ['textfx', 'textfxpop'], ['capbtn', 'cappop'], ['texbtn', 'texpop'], ['celltexbtn', 'texpop'], ['shadebtn', 'shadepop'], ['cellmarbtn', 'cellmarpop'], ['bsides', 'bsidepop'], ['tselbtn', 'tselpop'], ['tsbtn', 'tspop'], ['recbtn', 'recpop'], ['fxbtn', 'fxpop'], ['p-fxbtn', 'fxpop'], ['dropbtn', 'droppop'], ['fitbtn', 'fitpop'], ['fieldbtn', 'fieldpop'], ['mailgo', 'mailpop'], ['stylebtn', 'stylepop'], ['pnbtn', 'pnpop'], ['partsbtn', 'partpop'], ['calbtn', 'partpop'], ['borderbtn', 'partpop'], ['advbtn', 'partpop'], ['dtbtn', 'dtpop'], ['addtable', 'tblpop'], ['h-addtable', 'tblpop'], ['addsym', 'sympop'], ['mastersbtn', 'masterpop'], ['marginbtn', 'marginpop'], ['colschbtn', 'colschpop'], ['fontschbtn', 'fontschpop'], ['guidebtn', 'guidepop'], ['wrapbtn', 'wrappop'], ['hilite', 'hilitepop'], ['casebtn', 'casepop'],
     ['pastemenu', 'pastepop'], ['inspagemenu', 'inspagepop'], ['addwa', 'wapop'], ['bgbtn', 'bgpop'], ['pgborder', 'pgborderpop'], ['mailfind', 'mailfindpop'], ['colbtn', 'colpop'], ['fwdmenu', 'fwdpop'], ['bwdmenu', 'bwdpop'], ['h-wrap', 'wrappop'], ['h-align', 'alignpop'], ['h-rot', 'rotpop'], ['rv-lang', 'langpop'], ['m-hilite', 'hilitepop'], ['m-style', 'stylepop']]) {
     $(btn).addEventListener('click', (e) => {
       e.stopPropagation();
@@ -15569,6 +16182,7 @@
     if (e.key === 'F10' && e.altKey && !ctrl) { e.preventDefault(); if (doc) showObjects(!objOpen()); return; }
     const t = e.target;
     if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.tagName === 'SELECT' && !((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)))) return;
+    if (e.key === 'Enter' && !ctrl && tool && tool.kind === 'clear' && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) clearAt(null); return; }
     if (e.key === 'Enter' && !ctrl && tool && ['text', 'line', 'shape'].includes(tool.kind) && !drag && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) placeByKey(); return; }
     // the Menu key, or Shift+F10: the menu of what is selected, beside it; else the page's (0.4.13)
     if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !ctrl && !e.altKey)) && doc && !busy && !drag) {
@@ -15652,6 +16266,7 @@
       else if (cellSel) { cellSel = null; showSel(); updateButtons(); syncToolbar(); }
       else if (sel) { select(0, null); tabOut = true; announce('Nothing selected.'); }
       else if (masterMode) setMasterMode(false);
+    } else if (cropMode && (e.key === 'Enter' || e.key === 'F2')) { e.preventDefault(); setCropMode(false);
     } else if (cellSel && sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); clearCells(); }
     else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeSelected(); }
     else if (sel && (e.key === 'Enter' || e.key === 'F2') && single() && sel.shape.wordart) { e.preventDefault(); editWordArt(sel.page, sel.shape); }
@@ -15697,7 +16312,7 @@
     else if (sel && arrow) {
       e.preventDefault();
       const step = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
-      nudge(adx * step, ady * step, e.repeat);
+      if (cropMode && cropPic()) panBy(adx * step, ady * step, e.repeat); else nudge(adx * step, ady * step, e.repeat);
     }
   });
 
@@ -15786,7 +16401,7 @@
       reorder, groupSel, ungroupSel, nudge, setGeom, setRotation, rotateBy, setFill, setTransparency, setLine,
       setMargin, setVAlign, setColumns, setColumnGap,
       setBullet, setNumbering, clearList, toggleBullets, toggleNumbering, indent, setSpacing, setParaSpace,
-      selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells,
+      selectCells, insertRows, insertCols, deleteRows, deleteCols, mergeCells, splitCells, setCellFill, setCellVAlign, setBorders, setPen, clearCells, selectLines, setLineSize, lineSizes, evenOut, setCellMargins, setCellTransparency, setCellBlend, pen: () => pen,
       addWordArt, setWordArt, setGradient, setShadow, setLink, pageOfLink, linkCommand, normalLink, setTableStyle, setPicture, pagePng, exportPng, applyTemplate, templatePages, TEMPLATES, DESIGN_GROUPS, tryDesign: (id) => { const t = TEMPLATES[id]; commitEdit(); select(0, null); doc.width = t.w; doc.height = t.h; applyTemplate(id); current = 0; buildThumbs(); relayout(false); },
       alignSel, setAlignTo, distributeSel, stepStack, flipSel, setPageSize,
       swapPictures, undescribed, setTexture, setTableLook, altOpen: altCommand, askFill, exportDocx, flowLines, measureExact, shapePictures, clearExact, commonFont, checkFindings: checkPublication,
@@ -15795,6 +16410,7 @@
       insertDate, fillDates, setNumberStyle,
       posterPlan, posterSizes, posterInfo, preparePoster, doPoster,
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
+      cropPic, selPics, setPicStyle, setPicBorder, armClear, clearAt, clearColour, panBy,
       fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       insertPages, picturePixels, wordArtOf, WA_LOOKS, fillWordArt, pasteTable, setPageFill, textureBackground, pictureToBackground, askBackground, applyGuideLayout, setSnap, snapTo, insertAddress, addressLines, mailRows, goPerson, leaveOut, pasteOnPage,

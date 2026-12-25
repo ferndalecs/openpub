@@ -146,7 +146,7 @@ const boxOf = (s) => [s.x, s.y, s.w, s.h].map((v) => Math.round(v * 100) / 100);
     const inG = T.picIn(on()[0]);
     check('a picture pasted goes in the frame inside the group', on().length === 1 && inG && inG.image != null && JSON.stringify(boxOf(inG)) === JSON.stringify(place), on().map((s) => s.kind));
     T.select(p3, on()[0]); T.showTab('picture'); await wait(60);
-    check('and can be changed and adjusted there', !$('takepic').disabled && !$('picbri').disabled && $('crop').disabled && $('picfit').disabled);
+    check('and can be changed, adjusted and cropped there', !$('takepic').disabled && !$('picbri').disabled && !$('crop').disabled && !$('picfit').disabled);
     T.setPicture({ gray: true }); await wait(60);
     check('an adjustment reaches the picture', inG.gray === true);
 

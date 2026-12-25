@@ -99,6 +99,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'controltest4', 120),
   @('samples\Worksheet_8.pub', 'controltest5', 120),
   @('samples\Worksheet_8.pub', 'controltest6', 120),
+  @('samples\Worksheet_8.pub', 'controltest7', 120),
+  @('samples\Worksheet_8.pub', 'controltest8', 120),
   @('samples\Worksheet_8.pub', 'handletest', 120),
   @('samples\Worksheet_8.pub', 'mail2test', 120),
   @('samples\Worksheet_8.pub', 'minitest', 150),

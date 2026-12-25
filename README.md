@@ -107,10 +107,10 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     or one from the publication); colours from a palette with the publication's own and recently used colours; align objects with
     each other or the page, flip; a link to a web or e-mail address (Ctrl+click opens it, after
     asking); add pictures with Insert > Picture, by dropping picture files on the page or by
-    pasting (a screenshot, a picture copied from a web page); replace a picture, crop it with handles or by percentages, brightness, contrast,
-    recolour, show it inside a shape.
+    pasting (a screenshot, a picture copied from a web page); replace a picture, crop it with handles or by percentages and drag it about in its frame, brightness, contrast,
+    recolour, make one colour see-through, borders and ready-made styles, show it inside a shape.
   * Tables: insert (point at the size on a grid, or type it); add/delete rows and columns, merge/split cells, cell fill, vertical
-    alignment, borders and diagonal lines (0.4.1); header-row and banded-row colours.
+    alignment and margins, borders (all, outside, inside or single sides) and diagonal lines (0.4.1), exact sizes; header-row and banded-row colours.
   * Pages: add, duplicate, delete, reorder (buttons or drag in the page list); page size (A2, A6, DL, business card, A4,
     A5, A3, Letter, Legal, Tabloid or custom) and orientation; page background colour (a
     publication's own background colour, gradient or picture is shown); page
@@ -343,6 +343,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     *Keyboard*: Enter places a shape, the Menu key and Shift+F10 open the right-click menu. WordArt
     spacing and alignment and the side for words are read from Publisher files too (format 21). Moved
     handles are kept in Word. Suites `controltest4`, `controltest5`, `controltest6`, `handletest`.
+  * **Every control checked, part 3: tables and pictures** (0.4.14). *Table*: the pen is for the lines
+    chosen next, so a thick outside with thin lines inside works (`setPen`, `setBorders`), and single
+    sides can be drawn; a click just left of a row or above a column selects it (`linesAt`,
+    `selectLines`); exact and even sizes; cell margins; see-through cells and blends; rows and columns
+    on the right-click menu. *Picture*: in *Crop* the picture itself can be dragged behind its frame
+    (`panTo`), with a caption too (`groupFollows`); the tab works on several pictures at once
+    (`selPics`, `editPics`); *Styles* (`PIC_LOOKS`), *Border* and all the filled shapes; *Make one
+    colour see-through* (`clearColour`). *QR codes* remember what they say (`Shape::qr`) and can be
+    changed. In Word a picture's border lies along its edge, as on the page (`inside_border`).
+    The file format stays at 21. Suites `controltest7` (tables) and `controltest8` (pictures).
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

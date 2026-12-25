@@ -111,6 +111,12 @@
     <symbol id="i-ball" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13"/><path d="M8 1.5v13M1.5 8h13"/></symbol>
     <symbol id="i-bout" viewBox="0 0 16 16"><path d="M8 1.5v13M1.5 8h13" stroke-dasharray="1.4 1.4" opacity=".5"/><rect x="1.5" y="1.5" width="13" height="13"/></symbol>
     <symbol id="i-bin" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.4 1.4" opacity=".5"/><path d="M8 1.5v13M1.5 8h13"/></symbol>
+    <symbol id="i-bsides" viewBox="0 0 16 16"><path d="M1.5 1.5h13M1.5 1.5v13M14.5 1.5v13" stroke-dasharray="1.4 1.4" opacity=".5"/><path d="M1.5 14.5h13" stroke-width="2.2"/></symbol>
+    <symbol id="i-cellmar" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13"/><rect x="4.5" y="4.5" width="7" height="7" stroke-dasharray="1.4 1.4"/></symbol>
+    <symbol id="i-shade" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13"/><path d="M2 6l4-4M2 10l8-8M2 14l12-12M6 14l8-8M10 14l4-4" stroke-width="1"/></symbol>
+    <symbol id="i-pickcells" viewBox="0 0 16 16"><path d="M1.5 1.5h13v9M1.5 1.5v13h7M1.5 6h13M6 1.5v13"/><path d="M9 8.5l5.5 2.400-2.400.9-1 2.5z" fill="currentColor"/></symbol>
+    <symbol id="i-evenrows" viewBox="0 0 16 16"><path d="M1.5 1.5h13M1.5 5.800h13M1.5 10.200h13M1.5 14.5h13"/></symbol>
+    <symbol id="i-evencols" viewBox="0 0 16 16"><path d="M1.5 1.5v13M5.800 1.5v13M10.200 1.5v13M14.5 1.5v13"/></symbol>
     <symbol id="i-bdiag" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.4 1.4" opacity=".5"/><path d="M1.5 1.5l13 13"/></symbol>
     <symbol id="i-bnone" viewBox="0 0 16 16"><g stroke-dasharray="1.4 1.4" opacity=".5"><rect x="1.5" y="1.5" width="13" height="13"/><path d="M8 1.5v13M1.5 8h13"/></g></symbol>
     <symbol id="i-frame" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1" stroke-dasharray="2.2 1.6"/><path d="M8 5.5v5M5.5 8h5"/></symbol>
@@ -122,6 +128,8 @@
     <symbol id="i-shapes" viewBox="0 0 16 16"><rect x="1.5" y="6.5" width="8" height="8"/><circle cx="10.5" cy="5.5" r="4"/></symbol>
     <symbol id="i-port" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13"/></symbol>
     <symbol id="i-land" viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="8"/></symbol>
+    <symbol id="i-picframe" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13"/><rect x="4" y="4" width="8" height="8"/><path d="M4.5 11l2.5-2.5 1.5 1.5 1.5-1.5 1.5 1.5"/></symbol>
+    <symbol id="i-picstyle" viewBox="0 0 16 16"><path d="M9 13.5H1.5v-10h13V7"/><path d="M2 11l3-3 2.5 2.5"/><path d="M12 8.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></symbol>
     <symbol id="i-border" viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="3.5" width="7" height="9" stroke-dasharray="1.5 1.2"/></symbol>
     <symbol id="i-alnl" viewBox="0 0 16 16"><path d="M2 1.5v13"/><rect x="4" y="3.5" width="9" height="3.5"/><rect x="4" y="9" width="5.5" height="3.5"/></symbol>
     <symbol id="i-alnc" viewBox="0 0 16 16"><path d="M8 1.5v13" stroke-dasharray="1.6 1.2"/><rect x="3" y="3.5" width="10" height="3.5"/><rect x="5" y="9" width="6" height="3.5"/></symbol>
@@ -940,7 +948,7 @@
         </div>
         <div class="gl">Wrap</div>
       </div>
-      <div class="grp" role="group" data-icon="border" aria-label="Picture border" data-fold="1">
+      <div class="grp" role="group" data-icon="border" aria-label="Border art" data-fold="1">
         <div class="gb col">
           <div class="r">
             <div class="menu"><button id="borderart" class="ib" title="A border made of small pictures around the shape or text box: stars, snowflakes, balloons and more" aria-haspopup="true" aria-expanded="false" aria-controls="artpop"><svg class="i"><use href="#i-border"/></svg>Pictures ▾</button>
@@ -955,7 +963,7 @@
           </div>
           <div class="r"><label class="fld" title="How big each picture of the border is (points)">Size<input id="bordersize" type="text" inputmode="decimal" aria-label="Picture border size in points">pt</label></div>
         </div>
-        <div class="gl">Picture border</div>
+        <div class="gl">Border art</div>
       </div>
       <div class="grp" role="group" data-icon="pen" aria-label="Outline" data-fold="9">
         <div class="gb col">
@@ -1147,6 +1155,15 @@
         </div>
         <div class="gl">Calendar</div>
       </div>
+      <div class="grp" role="group" aria-label="Select">
+        <div class="gb"><div class="menu"><button id="tselbtn" class="big" title="Select the row, the column or the whole table. (Or click just left of a row, or just above a column.)" aria-haspopup="true" aria-expanded="false" aria-controls="tselpop"><svg class="i"><use href="#i-pickcells"/></svg>Select ▾</button>
+          <div class="pop" id="tselpop" hidden role="group" aria-label="Select">
+            <button id="tselrow" title="Select all of this row">Row</button>
+            <button id="tselcol" title="Select all of this column">Column</button>
+            <button id="tselall" title="Select every cell of the table">Whole table</button>
+          </div></div></div>
+        <div class="gl">Select</div>
+      </div>
       <div class="grp" role="group" aria-label="Rows and columns">
         <div class="gb col">
           <div class="r">
@@ -1174,6 +1191,19 @@
         </div>
         <div class="gl">Merge</div>
       </div>
+      <div class="grp" role="group" aria-label="Size of rows and columns" data-icon="size">
+        <div class="gb col">
+          <div class="r">
+            <label class="fld" title="Height of the selected rows">Height<input id="rowh" type="text" inputmode="decimal" aria-label="Row height"></label>
+            <button id="evenrows" class="ib" title="Make the selected rows (or all of them) the same height"><svg class="i"><use href="#i-evenrows"/></svg>Even rows</button>
+          </div>
+          <div class="r">
+            <label class="fld" title="Width of the selected columns">Width<input id="colw" type="text" inputmode="decimal" aria-label="Column width"></label>
+            <button id="evencols" class="ib" title="Make the selected columns (or all of them) the same width"><svg class="i"><use href="#i-evencols"/></svg>Even columns</button>
+          </div>
+        </div>
+        <div class="gl">Size</div>
+      </div>
       <div class="grp" role="group" aria-label="Cell">
         <div class="gb col">
           <div class="r">
@@ -1182,9 +1212,31 @@
             <div class="menu"><button id="celltexbtn" class="ib" title="Fill the selected cells with a texture or a picture" aria-haspopup="true" aria-expanded="false" aria-controls="texpop"><svg class="i"><use href="#i-texture"/></svg>Texture ▾</button></div>
           </div>
           <div class="r">
+            <div class="menu"><button id="shadebtn" class="ib" title="See-through cells, and two colours that blend" aria-haspopup="true" aria-expanded="false" aria-controls="shadepop"><svg class="i"><use href="#i-shade"/></svg>Shading ▾</button>
+              <div class="pop" id="shadepop" hidden role="group" aria-label="Shading of the cells">
+                <label class="popfield" title="How see-through the cells' colour is (0% = solid)">See-through <input id="celltransp" type="number" min="0" max="100" step="10" aria-label="Cell colour see-through in percent">%</label>
+                <label class="popfield" title="Blend the cells' colour into a second colour">Blend <select id="cellgrad" aria-label="Blend of two colours in the cells">
+                  <option value="">None</option>
+                  <option value="180">Top to bottom</option>
+                  <option value="90">Left to right</option>
+                  <option value="135">Corner to corner</option>
+                  <option value="225">Other corners</option>
+                  <option value="middle">Edges to middle</option>
+                  <option value="asis" hidden>As it is</option>
+                </select></label>
+                <label class="popfield" title="The second colour of the blend">Second colour <input id="cellfill2" type="color" value="#ffffff" aria-label="Second colour of the cells"></label>
+              </div></div>
             <button id="cvt" class="tog" title="Align cell text to the top" aria-label="Align cell text to the top"><svg class="i"><use href="#i-vt"/></svg></button>
             <button id="cvm" class="tog" title="Centre cell text vertically" aria-label="Centre cell text vertically"><svg class="i"><use href="#i-vm"/></svg></button>
             <button id="cvb" class="tog" title="Align cell text to the bottom" aria-label="Align cell text to the bottom"><svg class="i"><use href="#i-vb"/></svg></button>
+            <div class="menu"><button id="cellmarbtn" class="ib" title="Margins: the room between a cell's lines and its words" aria-haspopup="true" aria-expanded="false" aria-controls="cellmarpop"><svg class="i"><use href="#i-cellmar"/></svg>Margins ▾</button>
+              <div class="pop ticks" id="cellmarpop" hidden role="group" aria-label="Room round the words in a cell">
+                <button data-cmar="none" title="No room round the words" role="menuitemradio" aria-checked="false">None</button>
+                <button data-cmar="narrow" title="A little room round the words" role="menuitemradio" aria-checked="false">Narrow</button>
+                <button data-cmar="usual" title="As in a new table" role="menuitemradio" aria-checked="false">Usual</button>
+                <button data-cmar="wide" title="More room round the words" role="menuitemradio" aria-checked="false">Wide</button>
+                <label class="popfield" title="The same room on all four sides">All sides <input id="cellmarown" type="text" inputmode="decimal" aria-label="Room on all four sides of the cells"></label>
+              </div></div>
           </div>
         </div>
         <div class="gl">Cell</div>
@@ -1213,8 +1265,8 @@
             <button id="bdiag" title="Diagonal line across the cell. Click again for a line the other way, and once more for none" aria-label="Diagonal line"><svg class="i"><use href="#i-bdiag"/></svg></button>
           </div>
           <div class="r">
-            <label class="swatch" title="Border colour">Pen<input id="bcolor" type="color" value="#000000" aria-label="Border colour"></label>
-            <select id="bwidth" title="Border width" aria-label="Border width">
+            <label class="swatch" title="The colour of the next lines you put on: choose it, then which lines">Pen<input id="bcolor" type="color" value="#000000" aria-label="Border colour"></label>
+            <select id="bwidth" title="How thick the next lines you put on are: choose it, then which lines" aria-label="Border width">
               <option value="0.25">¼ pt</option>
               <option value="0.5">½ pt</option>
               <option value="0.75">¾ pt</option>
@@ -1224,12 +1276,21 @@
               <option value="3">3 pt</option>
               <option value="4.5">4½ pt</option>
             </select>
+            <div class="menu"><button id="bsides" class="ib" title="One side only: the top, the bottom, between rows..." aria-haspopup="true" aria-expanded="false" aria-controls="bsidepop"><svg class="i"><use href="#i-bsides"/></svg>Sides ▾</button>
+              <div class="pop ticks" id="bsidepop" hidden role="group" aria-label="Lines on one side">
+                <button data-bside="top" role="menuitemcheckbox" aria-checked="false" title="A line along the top of the selected cells; again: takes it off">Top</button>
+                <button data-bside="bottom" role="menuitemcheckbox" aria-checked="false" title="A line along the bottom of the selected cells; again: takes it off">Bottom</button>
+                <button data-bside="left" role="menuitemcheckbox" aria-checked="false" title="A line down the left of the selected cells; again: takes it off">Left</button>
+                <button data-bside="right" role="menuitemcheckbox" aria-checked="false" title="A line down the right of the selected cells; again: takes it off">Right</button>
+                <button data-bside="rows" role="menuitemcheckbox" aria-checked="false" title="The lines between the selected rows; again: takes them off">Between rows</button>
+                <button data-bside="cols" role="menuitemcheckbox" aria-checked="false" title="The lines between the selected columns; again: takes them off">Between columns</button>
+              </div></div>
           </div>
         </div>
         <div class="gl">Borders</div>
       </div>
       <div class="grp hint" role="note">
-        <p>Click a cell to type in it; drag over cells, or Shift+click, to select them. Drag grid lines to resize; drag ✥ to move the table.</p>
+        <p>Click a cell to type in it; drag over cells to select them, or click just left of a row or above a column. Drag grid lines to resize; drag ✥ to move the table.</p>
       </div>
     </div>
 
@@ -1251,7 +1312,7 @@
       </div>
       <div class="grp" role="group" aria-label="Crop">
         <div class="gb">
-          <button id="crop" class="big tog" aria-pressed="false" title="Crop: drag the black handles to cut off edges of the picture (Esc to finish)"><svg class="i"><use href="#i-crop"/></svg>Crop</button>
+          <button id="crop" class="big tog" aria-pressed="false" title="Crop: drag the black handles to cut off edges, or drag the picture to choose the part that shows (Esc to finish)"><svg class="i"><use href="#i-crop"/></svg>Crop</button>
           <div class="col">
             <div class="r">
               <label class="fld" title="Cut off the left edge (% of the picture)">L<input id="crl" type="number" min="0" max="95" step="1" aria-label="Crop left in percent"></label>
@@ -1281,19 +1342,33 @@
             </div>
             <div class="menu"><button id="p-fxbtn" class="ib" title="Shadows, soft edges, reflection, glow, bevelled edges and 3-D" aria-label="Effects: shadow, soft edges, reflection, glow, bevel and 3-D" aria-haspopup="true" aria-expanded="false" aria-controls="fxpop"><svg class="i"><use href="#i-fx"/></svg>Effects ▾</button></div>
             <button id="picmark" class="tog ib" title="Watermark: make the picture faint, for putting behind text (then Shape Format > Wrap text > Behind text)"><svg class="i"><use href="#i-wdrop"/></svg>Watermark</button>
-            <label class="fld">Shape<select id="picshape" title="Show the picture inside a shape" aria-label="Picture shape">
-              <option value="75">Rectangle</option>
-              <option value="2">Rounded</option>
-              <option value="3">Ellipse</option>
-              <option value="4">Diamond</option>
-              <option value="9">Hexagon</option>
-              <option value="12">Star</option>
-              <option value="74">Heart</option>
-            </select></label>
             <button id="picreset" class="ib" title="Undo the adjustments and the shape"><svg class="i"><use href="#i-reset"/></svg>Reset picture</button>
           </div>
         </div>
         <div class="gl">Adjust</div>
+      </div>
+      <div class="grp" role="group" aria-label="Picture styles">
+        <div class="gb col">
+          <div class="r">
+            <div class="menu"><button id="picstyle" class="ib" title="Ready-made looks: frames, rounded corners, soft edges, reflection and more" aria-haspopup="true" aria-expanded="false" aria-controls="picstylepop"><svg class="i"><use href="#i-picstyle"/></svg>Styles ▾</button>
+              <div class="pop parts" id="picstylepop" hidden role="group" aria-label="Picture styles"></div>
+            </div>
+          </div>
+          <div class="r">
+            <div class="menu"><button id="picshape" class="ib" title="Show the picture inside a shape: a circle, a star, a heart..." aria-haspopup="true" aria-expanded="false" aria-controls="picshapepop"><svg class="i"><use href="#i-shapes"/></svg>Shape ▾</button>
+              <div class="pop gallery" id="picshapepop" hidden role="group" aria-label="Show the picture inside"></div>
+            </div>
+            <div class="menu"><button id="picborder" class="ib" title="A line round the picture: its colour, width and kind" aria-haspopup="true" aria-expanded="false" aria-controls="picborderpop"><svg class="i"><use href="#i-picframe"/></svg>Border ▾</button>
+              <div class="pop ticks" id="picborderpop" hidden role="group" aria-label="Line round the picture">
+                <label class="popfield">Colour <input id="pcbcolor" type="color" value="#000000" aria-label="Colour of the picture's border"></label>
+                <label class="popfield">Width <input id="pcbwidth" type="text" inputmode="decimal" aria-label="Width of the picture's border in points">pt</label>
+                <label class="popfield">Kind <select id="pcbdash" aria-label="Kind of line round the picture"></select></label>
+                <button id="pcbnone" title="Take the line off">No border</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="gl">Picture styles</div>
       </div>
     </div>
   </div>
@@ -1593,8 +1668,12 @@
         <div><h3>Fill the picture frames of a design, or add your own</h3><p>Click <b>Click to add a picture</b> in a frame and choose one, or drop a picture on it. The picture fills the frame and its edges are cut off to fit. Drop several pictures on a frame and they fill the empty frames on that page. <b>Insert</b> &gt; <b>Placeholder</b> adds a frame of your own. An empty frame's words are never printed. <b>Picture</b> &gt; <b>Take out</b> empties a frame again.</p></div>
         <div><h3>A squashed or stretched picture</h3><p>Select it, then <b>Picture</b> &gt; <b>Fit</b> (the frame takes the picture's shape) or <b>Fill</b> (the frame stays and the edges are cut off).</p></div>
         <div><h3>Text around a picture</h3><p>Select the picture (or shape), then <b>Shape Format</b> &gt; <b>Wrap text</b>: <b>Square</b> or <b>Tight</b> to flow text round it, <b>Top and bottom</b>, <b>In front of text</b>, or <b>Behind text</b> for a background. The same menu has the side the words go on, and how much space is left.</p></div>
+        <div><h3>Choose which part of a picture shows</h3><p>Select it and click <b>Picture</b> &gt; <b>Crop</b>. Drag a black handle to cut a side off, or drag the picture itself to move another part into view. <kbd>Enter</kbd> or <kbd>Esc</kbd> when done.</p></div>
+        <div><h3>Frames, borders and shapes for a picture</h3><p><b>Picture</b> &gt; <b>Styles</b> has ready-made looks; <b>Border</b> puts a line round it, and <b>Shape</b> shows it in a circle, a star or a heart. Select several pictures (<kbd>Ctrl</kbd>+click) to give them all the same.</p></div>
+        <div><h3>Take away a white background</h3><p>Select the picture, for example a logo, then <b>Picture</b> &gt; <b>Recolour</b> &gt; <b>Make one colour see-through</b>, and click the white in it. White inside the picture goes too.</p></div>
+        <div><h3>A QR code</h3><p><b>Insert</b> &gt; <b>QR code</b>: type a web or e-mail address. To change it later, double-click the code. Try it with a phone before you print.</p></div>
         <div><h3>Recolour a picture</h3><p>Click the picture, then <b>Picture</b> &gt; <b>Recolour</b>: black and white, sepia, one of the publication's own colours, or <b>Another colour</b> - your school's, for example. <b>No recolour</b> puts its own colours back.</p></div>
-        <div><h3>Put a caption with a picture</h3><p>Select the picture, then <b>Picture</b> &gt; <b>Caption</b>: choose where the words go and type them. The picture and its caption move together. To crop the picture afterwards, right-click it and choose <b>Ungroup</b> first.</p></div>
+        <div><h3>Put a caption with a picture</h3><p>Select the picture, then <b>Picture</b> &gt; <b>Caption</b>: choose where the words go and type them. The picture and its caption move together. The words follow when you crop the picture.</p></div>
         <div><h3>Describe a picture for people who can't see it</h3><p>Select it, then <b>Picture</b> &gt; <b>Alt text</b>, and say in a sentence what it shows. A screen reader reads it out, in Word documents and PDFs too. <b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> finds pictures without one.</p></div>
         <div><h3>Swap two pictures</h3><p>Click one, hold <kbd>Ctrl</kbd> and click the other, then <b>Picture</b> &gt; <b>Swap</b>. The frames stay where they are.</p></div>
         <div><h3>Shadows, soft edges, glow, bevel and 3-D</h3><p>Click a picture, shape or WordArt, then <b>Shape Format</b> &gt; <b>Effects</b>: a <b>shadow</b> can be soft or hard and go any way, soft edges fade it into the page, a reflection mirrors it below, a <b>glow</b> puts a soft colour round it, a <b>bevel</b> gives it edges that catch the light, and <b>3-D</b> makes a shape or picture a solid block. <b>None</b> takes them off.</p></div>
@@ -1614,6 +1693,8 @@
       <h2>Tables and calendars</h2>
       <div class="howto">
         <div><h3>Make a table look good</h3><p>Click in the table, then <b>Table</b> &gt; <b>Styles</b>: choose a colour, then a look. Undo takes it back. Drag over some cells and press <kbd>Delete</kbd> to empty just those.</p></div>
+        <div><h3>Lines of a table</h3><p>Select the cells, or click in the table and choose <b>Table</b> &gt; <b>Select</b> &gt; <b>Whole table</b>. Then choose the <b>Pen</b>'s colour and width, then where the lines go: outside, inside, all, or <b>Sides</b> for one side. Then another pen for other lines.</p></div>
+        <div><h3>Whole rows and columns</h3><p>Click in the table first. Then click just left of a row, or just above a column, to select it. Type its height or width on the <b>Table</b> tab, or right-click to insert, delete or merge.</p></div>
         <div><h3>Cells from Excel</h3><p>Copy the cells in Excel, click on the page (not in a text box) and press <kbd>Ctrl+V</kbd>: they become a table you can change here.</p></div>
         <div><h3>Tabs and tables</h3><p><kbd>Tab</kbd> while typing makes a tab space, as in Word. In a table it goes to the next cell, and in the last cell it adds a row. <kbd>Esc</kbd> stops typing. For a line across a corner cell, use <b>Table</b> &gt; <b>Diagonal line</b> (in Borders): click it again for a line the other way.</p></div>
         <div><h3>Change a calendar to another month</h3><p>Click the calendar, then <b>Table</b> &gt; <b>Next month</b>, <b>Month before</b> or <b>Another month…</b>, or right-click it. It keeps its colours, fonts and size. Words typed in the days are taken out with the month; <b>Undo</b> brings them back. Calendars from Publisher files can be changed too.</p></div>
@@ -1764,7 +1845,7 @@
 <div id="qrask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="qrq" aria-describedby="qrd">
     <h2 id="qrq">QR code</h2>
-    <p id="qrd">Type or paste the web address the code should open. It is added to the page as a picture with a see-through background: keep it at least 2 cm wide, on something light, so that phones can read it.</p>
+    <p id="qrd">Type or paste the web address the code should open, or an e-mail address. It is a picture with a see-through background: keep it at least 2 cm wide, on something light, so that phones can read it.</p>
     <label class="askfield">Address <input id="qrtext" type="text" maxlength="600" placeholder="https://" spellcheck="false" autocomplete="off" aria-label="Web address for the QR code"></label>
     <div class="askbtns">
       <button id="qrok" class="primary" title="Add the code to the page (Enter)">Add</button>

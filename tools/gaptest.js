@@ -69,8 +69,7 @@ const check = (name, cond, detail) => {
     check('a picture is added', pic && pic.kind === 'picture');
     if (pic) {
       T.showTab('picture');
-      $('picshape').value = '3';
-      $('picshape').dispatchEvent(new Event('change', { bubbles: true }));
+      $('picshapepop').querySelector('[data-shape="3"]').click();
       await wait(300);
       check('...and shown in an ellipse', pic.shape_type === 3, pic.shape_type);
       T.send({ cmd: 'docx', doc: OpenPubApp.docJson(), path: OPENPUB_OUT + 'gap-picshape.docx' });

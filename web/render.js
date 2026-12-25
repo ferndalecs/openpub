@@ -2808,12 +2808,12 @@
       // a see-through picture (a watermark behind text)
       if (shape.transparency > 0) img.style.opacity = String(1 - Math.min(0.95, shape.transparency));
       // a picture given a shape (ellipse, star...) shows inside its outline
-      const outline = ![0, 1, 75, 201, 202].includes(shape.shape_type) && geo.paths.find((p) => p.fill !== false);
-      if (outline) {
+      const outline = ![0, 1, 75, 201, 202].includes(shape.shape_type) && geo.paths.filter((p) => p.fill !== false);
+      if (outline && outline.length) {
         const id = 'opc' + (++gradId);
         const defs = svgEl('svg', { class: 'op-svg', width: 0, height: 0 });
         const cp = svgEl('clipPath', { id, clipPathUnits: 'userSpaceOnUse' });
-        cp.appendChild(svgEl('path', { d: outline.d, transform: `scale(${96 / 72})` }));
+        for (const p of outline) cp.appendChild(svgEl('path', Object.assign({ d: p.d, transform: `scale(${96 / 72})` }, p.evenodd ? { 'clip-rule': 'evenodd' } : {})));
         defs.appendChild(cp);
         d.appendChild(defs);
         pic.style.clipPath = `url(#${id})`;
