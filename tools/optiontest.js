@@ -91,6 +91,8 @@ suite([
     await setList('recent', 5); await setList('start', 'new'); await setList('recovery', 300);
     const now5 = await stored(); check('lists are kept', now5.recent === 5 && now5.start === 'new' && now5.recovery === 300, now5);
     $('optreset').scrollIntoView({ block: 'center' }); await wait(80); await tap('optreset'); await wait(300);
+    check('the usual settings are asked about first', !$('ask').hidden && (await stored()).recent === 5, await stored());
+    $('asksave').click(); await wait(300);
     const none = await stored(); check('the usual settings come back', !Object.keys(none).filter((k) => k !== 'assocAsked').length && optEl('recent').value === '15' && optEl('quotes').checked && optEl('remind').checked, none);
     await toPage();
   }],

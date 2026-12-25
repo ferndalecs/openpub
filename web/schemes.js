@@ -121,7 +121,7 @@
   function each(doc, fn) {
     const area = Math.max(1, doc.width * doc.height), { mark, fill } = eachIn([], area, fn);
     for (const p of everyPage(doc)) { mark(p, ['background'], 1, 'background_sc'); fill(p.background_fill, 1); eachIn(p.shapes, area, fn); }
-    for (const m of doc.masters || []) eachIn(m.shapes, area, fn);
+    for (const m of doc.masters || []) { mark(m, ['background'], 1, 'background_sc'); fill(m.background_fill, 1); eachIn(m.shapes, area, fn); }
     for (const st of Object.values(doc.styles || {})) mark(st, ['color'], 0.0005);
   }
   /** The scheme's own colours, and the shades of them offered: colour -> its mark. */

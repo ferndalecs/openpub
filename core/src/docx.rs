@@ -35,6 +35,21 @@ fn name_merge_fields(s: &mut Shape) {
     s.children.iter_mut().for_each(name_merge_fields);
 }
 
+/// Takes the page number out of an object: its words, a table's cells, and what is in it.
+fn no_page_number(s: &mut Shape) {
+    let of_table = s.table.iter_mut().flat_map(|t| t.cells.iter_mut()).flat_map(|c| c.paras.iter_mut());
+    for r in s.text.iter_mut().flat_map(|t| t.paras.iter_mut()).chain(of_table).flat_map(|p| p.runs.iter_mut()) {
+        if r.field.as_deref() == Some("page") {
+            r.field = None;
+            r.text.clear();
+        }
+        if let Some(o) = r.object.as_deref_mut() {
+            no_page_number(o);
+        }
+    }
+    s.children.iter_mut().for_each(no_page_number);
+}
+
 /// A link to the start of a page of the Word document: this and the page's place, from 1.
 const BOOKMARK: &str = "#op_page_";
 
@@ -116,12 +131,7 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     let without;
     let doc = if doc.hide_first_number && !doc.pages.is_empty() {
         let mut d = doc.clone();
-        for s in d.pages[0].shapes.iter_mut().filter(|s| s.from_master) {
-            for r in s.text.iter_mut().flat_map(|t| t.paras.iter_mut()).flat_map(|p| p.runs.iter_mut()).filter(|r| r.field.as_deref() == Some("page")) {
-                r.field = None;
-                r.text.clear();
-            }
-        }
+        d.pages[0].shapes.iter_mut().filter(|s| s.from_master).for_each(no_page_number);
         without = d;
         &without
     } else {
@@ -3655,7 +3665,7 @@ fn path_xml(d: &str, geo: &[f64; 4], k: f64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, inside_border, lum_percent, name_merge_fields, over_white, rpr, rpr_raised, rpr_spaced, web_link};
+    use super::{alpha_xml, exact_spacing, export_docx, has_exact, hex6, inside_border, lum_percent, name_merge_fields, no_page_number, over_white, rpr, rpr_raised, rpr_spaced, web_link};
     use crate::model::{AsPicture, Document, ExactText, Image, Line, Page, Para, Run, Shape, TextBody, VisLine, VisPiece};
     use std::io::Read as _;
 
@@ -3664,6 +3674,18 @@ mod tests {
         let mut s = String::new();
         zip.by_name(name).ok()?.read_to_string(&mut s).ok()?;
         Some(s)
+    }
+
+    #[test]
+    fn a_hidden_first_number_goes_from_groups_too() {
+        let number = || Run { text: "#".into(), field: Some("page".into()), ..Default::default() };
+        let mut inner = text_box("Calibri", "Page ");
+        inner.text.as_mut().unwrap().paras[0].runs.push(number());
+        let mut group = Shape { kind: "group".into(), children: vec![inner], ..Default::default() };
+        no_page_number(&mut group);
+        let runs = &group.children[0].text.as_ref().unwrap().paras[0].runs;
+        assert!(runs.iter().all(|r| r.field.is_none()));
+        assert_eq!(runs.iter().map(|r| r.text.as_str()).collect::<String>(), "Page ");
     }
 
     fn text_box(font: &str, words: &str) -> Shape {

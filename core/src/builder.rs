@@ -2224,6 +2224,14 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         for m in info.pages.iter().filter(|p| p.is_master) {
             let mut out = Master { id: m.seq, name: m.name.clone(), ..Default::default() };
             out.guides = m.guides.and_then(|g| info.guides.get(&g)).map(|g| g.guides(page_w, page_h)).unwrap_or_default();
+            if let Some(f) = m.background.and_then(|seq| by_seq.get(&seq)).and_then(|sh| cv.fill(sh, true)) {
+                if f.color2.is_some() || f.image.is_some() || f.pattern.is_some() {
+                    out.background_fill = Some(f);
+                } else if !f.color.eq_ignore_ascii_case("#ffffff") {
+                    out.background = Some(f.color);
+                    out.background_sc = f.sc;
+                }
+            }
             if !doc.pages.iter().any(|p| p.master == Some(m.seq)) {
                 let mut v: Vec<u32> = m.shapes.clone();
                 v.sort_by_key(|s| stack.get(s).copied().unwrap_or((usize::MAX, 0)));
@@ -2235,7 +2243,7 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         }
         cv.losses = losses;
         // the usual single master page needs no saying
-        if doc.masters.len() == 1 && doc.masters[0].guides.is_empty() && doc.masters[0].shapes.is_empty() && doc.masters[0].name == "Master Page A" {
+        if doc.masters.len() == 1 && doc.masters[0].guides.is_empty() && doc.masters[0].shapes.is_empty() && doc.masters[0].background.is_none() && doc.masters[0].background_fill.is_none() && doc.masters[0].name == "Master Page A" {
             doc.masters.clear();
         }
     }

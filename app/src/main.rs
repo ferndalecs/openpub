@@ -110,6 +110,10 @@ struct State {
     autosave_test: bool,
     /// Recovery copies written (for tests).
     autosaves: u32,
+    /// The last file or folder exported, for the Open and Show in folder buttons (0.4.16).
+    exported: Option<PathBuf>,
+    /// While testing: what would have been started (other windows, exported files).
+    started: Vec<String>,
 }
 
 /// Lets the current recovery copy go (the publication was saved, or closed on purpose).
@@ -133,8 +137,8 @@ fn recover(state: &Mutex<State>, file: &Path) -> Result<String, String> {
     st.images = images;
     st.scaled.clear();
     st.split.clear();
-    // (the changes recovered are on top of the file as it is now)
-    st.stamp = meta.original.as_deref().and_then(file_stamp);
+    // (the changes are to the file as it was then: if it has been saved since, a save asks)
+    st.stamp = meta.stamp(meta.original.as_deref().and_then(file_stamp));
     st.path = meta.original.clone();
     st.name = name.clone();
     st.dirty = true;
@@ -196,13 +200,53 @@ enum Pending {
     Choose,
     Open(PathBuf),
     New { width: f64, height: f64, template: Option<String> },
+    /// Work that wasn't saved, chosen from the list on File > Open.
+    Unsaved(PathBuf),
+}
+
+/// "595.3,841.9,flyer": the page size of a new publication, and one of the page's own design names.
+fn new_from(s: &str) -> Option<(f64, f64, Option<String>)> {
+    let mut parts = s.split(',');
+    let (w, h) = (parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
+    (w.is_finite() && h.is_finite()).then(|| (w, h, parts.next().and_then(design_name)))
+}
+fn design_name(t: &str) -> Option<String> {
+    (!t.is_empty() && t.len() <= 32 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| t.to_string())
+}
+
+/// Opens a file that was exported with the program Windows has for it, or shows it in its folder.
+fn show_file(path: &Path, in_folder: bool) -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new("explorer.exe");
+    #[cfg(windows)]
+    {
+        // (always in quotation marks: Explorer reads a comma outside them as the end of the name)
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("{}\"{}\"", if in_folder { "/select," } else { "" }, path.display()));
+    }
+    #[cfg(not(windows))]
+    cmd.arg(if in_folder { path.parent().unwrap_or(path) } else { path });
+    cmd.spawn().map(|_| ())
 }
 
 enum UserEvent {
     /// The copies a mail merge made: a publication to open in a window of its own.
     Merged(String),
-    /// Ask for a file and open it.
-    Choose { asked: bool },
+    /// Ask for a file and open it (`window`: in a window of its own, 0.4.16).
+    Choose { asked: bool, window: bool },
+    /// Another OpenPub window, for this file or with this new publication ("--new=...").
+    Window(std::ffi::OsString),
+    /// Work that wasn't saved, from the list on File > Open: open it, or delete the copy.
+    Unsaved { file: PathBuf, asked: bool },
+    DeleteUnsaved(PathBuf),
+    /// A row of the page's list that is out of date.
+    UnsavedGone,
+    /// Open the last file exported, or show it in its folder.
+    ShowExported { folder: bool },
+    /// Save a copy into the template folder: the school's, or the person's own; delete one's own.
+    SaveTemplate { name: String, school: bool, replace: bool, doc: String },
+    DeleteTemplate(PathBuf),
+    /// Keep a recent file at the top of its list, or no longer.
+    Pin { path: PathBuf, on: bool },
     /// The answer to "Save the changes first?": carry on with what was waiting, or drop it.
     Go(bool),
     /// Open a file; `asked`: the person has already agreed to lose unsaved changes.
@@ -251,7 +295,7 @@ enum UserEvent {
     OptionFolder,
     /// Open a web or e-mail address in the person's browser, after asking.
     OpenLink(String),
-    /// Save a picture of a page (PNG data from the page) where the person chooses.
+    /// Save a picture of a page (PNG or JPEG data from the page) where the person chooses.
     SavePng { data: Vec<u8>, name: String, forced: Option<PathBuf> },
     /// Pictures of every page are wanted: ask for a folder and make one inside it for them - or,
     /// with `word` (the page's size in points), ask for a Word document to put them in.
@@ -380,6 +424,15 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "licences.txt" => respond("text/plain; charset=utf-8", LICENCES.as_bytes().into(), false),
         "templatefolder.json" => respond("application/json; charset=utf-8", templates::folder_json().into_bytes().into(), false),
         "templates.json" => respond("application/json; charset=utf-8", templates::json().into_bytes().into(), false),
+        "owntemplates.json" => {
+            let testing = state.lock().unwrap().testing;
+            respond("application/json; charset=utf-8", templates::own_json(testing).into_bytes().into(), false)
+        }
+        // (a test run is shown nobody's unsaved work, but for a test with a folder of its own)
+        "unsaved.json" => {
+            let list = if state.lock().unwrap().testing && recent::test_own().is_none() { "[]".to_string() } else { recovery::json() };
+            respond("application/json; charset=utf-8", list.into_bytes().into(), false)
+        }
         "recent.json" => respond("application/json; charset=utf-8", recent::json().into_bytes().into(), false),
         // the fonts installed on this computer, for the font list
         // (how tall the lines of a font are, for one the publication hasn't used yet: its name in hex)
@@ -393,7 +446,7 @@ fn serve(state: &Mutex<State>, request: Request<Vec<u8>>) -> Response<Cow<'stati
         "state.json" if cfg!(debug_assertions) => {
             let st = state.lock().unwrap();
             let rec = st.recovery.as_ref().map(|a| a.file.to_string_lossy().to_string());
-            let body = serde_json::json!({ "dirty": st.dirty, "recovery": rec, "autosaves": st.autosaves, "path": st.path });
+            let body = serde_json::json!({ "dirty": st.dirty, "recovery": rec, "autosaves": st.autosaves, "path": st.path, "exported": st.exported, "started": st.started });
             respond("application/json; charset=utf-8", body.to_string().into_bytes().into(), false)
         }
         "doc.json" => {
@@ -585,6 +638,7 @@ fn next_pdf(job: &mut PdfJob, proxy: &EventLoopProxy<UserEvent>) {
 fn main() -> wry::Result<()> {
     let mut initial: Option<PathBuf> = None;
     let mut test_script: Option<String> = None;
+    let mut fresh: Option<(f64, f64, Option<String>)> = None;
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // a survey of a folder of Publisher files (no window)
     match survey::parse(&args) {
@@ -617,6 +671,8 @@ fn main() -> wry::Result<()> {
             }
             // development aid: run a script in the page once the document has loaded
             Some(a) if cfg!(debug_assertions) && a.starts_with("--eval=") => test_script = std::fs::read_to_string(&a[7..]).ok(),
+            // (a new publication in a window of its own: File > New with "In a new window")
+            Some(a) if a.starts_with("--new=") => fresh = new_from(&a[6..]),
             _ => initial = Some(PathBuf::from(arg)),
         }
     }
@@ -719,10 +775,17 @@ fn main() -> wry::Result<()> {
     let initial_path = initial.clone();
     if let Some(p) = initial {
         let _ = proxy.send_event(UserEvent::Open { path: p, asked: false });
+    } else if let Some((width, height, template)) = fresh.clone() {
+        let _ = proxy.send_event(UserEvent::New { width, height, template, asked: false });
     }
 
     let note = |webview: &wry::WebView, msg: &str| {
         let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.note({})", js_string(msg)));
+    };
+    // (0.4.16) said when a file has been exported, with buttons to open it and to see where it is
+    let exported = |state: &Mutex<State>, webview: &wry::WebView, path: &Path, msg: &str| {
+        state.lock().unwrap().exported = Some(path.to_path_buf());
+        let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.exported({}, {})", js_string(msg), path.is_dir()));
     };
     let error = |webview: &wry::WebView, msg: &str| {
         let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.error({})", js_string(msg)));
@@ -777,7 +840,11 @@ fn main() -> wry::Result<()> {
     };
     let settle_recover = move |state: &Mutex<State>, window: &tao::window::Window, webview: &wry::WebView, file: &Path, yes: bool| {
         if !yes {
-            recovery::delete(file);
+            // (another window may have opened it meanwhile)
+            if recovery::is_orphan(file) {
+                recovery::delete(file);
+            }
+            let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.unsavedList()");
             return;
         }
         match recover(state, file) {
@@ -788,7 +855,7 @@ fn main() -> wry::Result<()> {
             Err(e) => error(webview, &format!("The copy couldn't be recovered: {e}")),
         }
     };
-    let initial_given = initial_path.is_some();
+    let initial_given = initial_path.is_some() || fresh.is_some();
 
     let mut opened_before = false;
     event_loop.run(move |event, _, control_flow| {
@@ -867,14 +934,93 @@ fn main() -> wry::Result<()> {
                             *control_flow = ControlFlow::Exit;
                             return;
                         }
-                        Pending::Choose => UserEvent::Choose { asked: true },
+                        Pending::Choose => UserEvent::Choose { asked: true, window: false },
                         Pending::Open(path) => UserEvent::Open { path, asked: true },
                         Pending::New { width, height, template } => UserEvent::New { width, height, template, asked: true },
+                        Pending::Unsaved(file) => UserEvent::Unsaved { file, asked: true },
                     });
                 }
             }
-            Event::UserEvent(UserEvent::Choose { asked }) => {
-                if !asked && !discard_ok(&state, &webview, Pending::Choose) {
+            Event::UserEvent(UserEvent::Window(arg)) => {
+                if testing {
+                    state.lock().unwrap().started.push(arg.to_string_lossy().to_string());
+                } else if let Err(e) = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(&arg).spawn()) {
+                    return error(&webview, &format!("The new window couldn't be opened: {e}"));
+                }
+                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.windowOpened()");
+            }
+            Event::UserEvent(UserEvent::Unsaved { file, asked }) => {
+                if !asked && !discard_ok(&state, &webview, Pending::Unsaved(file.clone())) {
+                    return;
+                }
+                // (it may have been opened in another window since the list was made)
+                if recovery::is_orphan(&file) {
+                    settle_recover(&state, &window, &webview, &file, true);
+                } else {
+                    let _ = proxy.send_event(UserEvent::UnsavedGone);
+                }
+            }
+            Event::UserEvent(UserEvent::UnsavedGone) => {
+                error(&webview, "That copy isn't there any more, or is open in another window.");
+                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.unsavedList()");
+            }
+            Event::UserEvent(UserEvent::DeleteUnsaved(file)) => {
+                if recovery::is_orphan(&file) {
+                    recovery::delete(&file);
+                }
+                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.unsavedList()");
+            }
+            Event::UserEvent(UserEvent::ShowExported { folder }) => {
+                let Some(path) = state.lock().unwrap().exported.clone() else { return };
+                if !path.exists() {
+                    return error(&webview, &format!("{} isn't there any more.", file_name(&path)));
+                }
+                if testing {
+                    state.lock().unwrap().started.push(format!("{} {}", if folder { "show" } else { "open" }, file_name(&path)));
+                } else if let Err(e) = show_file(&path, folder) {
+                    error(&webview, &format!("Couldn't open {}: {e}", file_name(&path)));
+                }
+            }
+            Event::UserEvent(UserEvent::SaveTemplate { name, school, replace, doc }) => {
+                let target = if school { templates::target(&name) } else { templates::own_target(testing, &name) };
+                // (the page looks at the name as typed: as a file's name it may be another's)
+                if let Some(t) = target.as_deref().filter(|t| !replace && t.exists()) {
+                    let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.templateSaved({}, {school}, '', true)", js_string(&templates::name(t))));
+                    return;
+                }
+                let result = target.ok_or_else(|| "it needs a name Windows allows, and a folder that can be written to".to_string()).and_then(|t| {
+                    let st = state.lock().unwrap();
+                    document_from(&doc, &st.images).and_then(|mut d| {
+                        d.newer = None;
+                        opub::write(&d, &t).map(|_| templates::name(&t))
+                    })
+                });
+                let _ = webview.evaluate_script(&match result {
+                    Ok(name) => format!("window.OpenPubApp && OpenPubApp.templateSaved({}, {school})", js_string(&name)),
+                    Err(e) => format!("window.OpenPubApp && OpenPubApp.templateSaved('', {school}, {})", js_string(&e)),
+                });
+            }
+            Event::UserEvent(UserEvent::DeleteTemplate(path)) => {
+                if templates::is_own(testing, &path) {
+                    if let Err(e) = std::fs::remove_file(&path) {
+                        error(&webview, &format!("The template couldn't be deleted: {e}"));
+                    }
+                }
+                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.templatesChanged()");
+            }
+            Event::UserEvent(UserEvent::Pin { path, on }) => {
+                if testing && recent::test_own().is_none() {
+                    return;
+                }
+                if !recent::pin(&path, on) {
+                    error(&webview, "There are 20 pinned files already. Unpin one first.");
+                }
+                let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.recentChanged()");
+            }
+            // (a test run never opens a file window on somebody's screen)
+            Event::UserEvent(UserEvent::Choose { .. }) if testing => println!("[runner] a file window would open here"),
+            Event::UserEvent(UserEvent::Choose { asked, window: apart }) => {
+                if !apart && !asked && !discard_ok(&state, &webview, Pending::Choose) {
                     return;
                 }
                 let mut dlg = rfd::FileDialog::new();
@@ -892,6 +1038,10 @@ fn main() -> wry::Result<()> {
                     .set_parent(&window)
                     .pick_file();
                 if let Some(p) = picked {
+                    if apart {
+                        let _ = proxy.send_event(UserEvent::Window(p.into_os_string()));
+                        return;
+                    }
                     // (the unsaved changes are only gone once the new file has loaded)
                     let _ = proxy.send_event(UserEvent::Open { path: p, asked: true });
                 }
@@ -976,7 +1126,7 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     window.set_title(&format!("{} – OpenPub", if template { templates::name(&path) } else { file_name(&path) }));
-                    if !testing && !template {
+                    if (!testing || recent::test_own().is_some()) && !template {
                         recent::add(&path);
                     }
                     if copies {
@@ -986,7 +1136,7 @@ fn main() -> wry::Result<()> {
                     // changes to this publication left over from a window that closed unexpectedly
                     let left = recovery::beside(&path).filter(|f| recovery::is_orphan(f)).or_else(|| recovery::orphans().into_iter().find(|(_, m)| m.original.as_deref() == Some(path.as_path())).map(|(f, _)| f));
                     if let Some(f) = left {
-                        let time = recovery::read(&f).map(|(_, m)| m.time).unwrap_or(0);
+                        let time = recovery::read_meta(&f).map(|m| m.time).unwrap_or(0);
                         if let Some(yes) = ask_recover(&state, &webview, &f, &file_name(&path), time) {
                             settle_recover(&state, &window, &webview, &f, yes);
                         }
@@ -1011,9 +1161,9 @@ fn main() -> wry::Result<()> {
                         }
                     };
                     window.set_title(&title);
-                    if !path.is_file() {
-                        recent::remove(&path);
-                    }
+                    // (a recent file that can't be seen stays on the list: its drive may only be away for
+                    // now, and the list has a button that takes a file off, 0.4.16)
+                    let e = if !path.is_file() && recent::contains(&path) { "it isn't there now. If it is on a network drive or a memory stick, connect that and try again".to_string() } else { e };
                     error(&webview, &format!("Couldn't open {}: {e}", path.display()));
                 }
             },
@@ -1101,7 +1251,7 @@ fn main() -> wry::Result<()> {
                 {
                     let mut st = state.lock().unwrap();
                     st.name = name.clone();
-                    st.json = Some(blank(width.clamp(36.0, 14400.0), height.clamp(36.0, 14400.0), &name, template.as_deref()));
+                    st.json = Some(blank(width.clamp(28.0, 14400.0), height.clamp(28.0, 14400.0), &name, template.as_deref()));
                     st.images = Vec::new();
                     st.scaled.clear();
                     st.split.clear();
@@ -1233,7 +1383,7 @@ fn main() -> wry::Result<()> {
                     }
                     let Some(file) = st.recovery.as_ref().map(|a| a.file.clone()) else { return };
                     st.autosave_busy = true;
-                    let meta = recovery::Meta { name: st.name.clone(), original: st.path.clone(), time: recovery::now() };
+                    let meta = recovery::Meta { name: st.name.clone(), original: st.path.clone(), time: recovery::now(), seen: recovery::Meta::seen_as(st.stamp) };
                     (st.images.clone(), meta, file, st.recovery_gen)
                 };
                 let (images, meta, file, generation) = job;
@@ -1309,7 +1459,7 @@ fn main() -> wry::Result<()> {
                     })
                 };
                 match result {
-                    Ok(()) => note(&webview, &format!("Exported {}", file_name(&target))),
+                    Ok(()) => exported(&state, &webview, &target, &format!("Exported {}", file_name(&target))),
                     Err(e) => error(&webview, &format!("Couldn't export: {e}")),
                 }
             }
@@ -1346,11 +1496,15 @@ fn main() -> wry::Result<()> {
                     next_pdf(j, &proxy);
                     return;
                 }
+                let done = result.is_ok();
                 let msg = match result {
                     Ok(()) => format!("Exported {}", file_name(&target)),
                     Err(e) => format!("Couldn't export: {e}"),
                 };
                 let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.printDone({})", js_string(&msg)));
+                if done {
+                    exported(&state, &webview, &target, &msg);
+                }
             }
             Event::UserEvent(UserEvent::ConvertFolder { to, forced }) => {
                 let picked = forced.or_else(|| {
@@ -1483,16 +1637,17 @@ fn main() -> wry::Result<()> {
                 Err(e) => error(&webview, &e),
             },
             Event::UserEvent(UserEvent::SavePng { data, name, forced }) => {
+                let (kind, ext) = if wordpics::picture_type(&data) == Some("jpg") { ("JPG pictures", "jpg") } else { ("PNG pictures", "png") };
                 let target = forced.or_else(|| {
-                    let mut dlg = rfd::FileDialog::new().set_title("Save page as a picture").add_filter("PNG pictures", &["png"]).set_parent(&window).set_file_name(format!("{name}.png"));
+                    let mut dlg = rfd::FileDialog::new().set_title("Save page as a picture").add_filter(kind, &[ext]).set_parent(&window).set_file_name(format!("{name}.{ext}"));
                     if let Some(dir) = own_folder(&state) {
                         dlg = dlg.set_directory(dir);
                     }
-                    dlg.save_file().map(|p| if p.extension().is_some() { p } else { p.with_extension("png") })
+                    dlg.save_file().map(|p| if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext) || (ext == "jpg" && e.eq_ignore_ascii_case("jpeg"))) { p } else { with_ext(p, ext) })
                 });
                 let Some(target) = target else { return };
                 match std::fs::write(&target, &data) {
-                    Ok(()) => note(&webview, &format!("Saved {}", file_name(&target))),
+                    Ok(()) => exported(&state, &webview, &target, &format!("Saved {}", file_name(&target))),
                     Err(e) => error(&webview, &format!("Couldn't save the picture: {e}")),
                 }
             }
@@ -1581,10 +1736,10 @@ fn main() -> wry::Result<()> {
                             file_name(&dir),
                             dir.parent().map(|p| p.display().to_string()).unwrap_or_default()
                         );
-                        let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.note({}, 15000)", js_string(&said)));
+                        exported(&state, &webview, &dir, &said);
                     }
                     PagesSink::Word(w) => match w.finish() {
-                        Ok(target) => note(&webview, &format!("Exported {}", file_name(&target))),
+                        Ok(target) => exported(&state, &webview, &target, &format!("Exported {}", file_name(&target))),
                         Err(e) => error(&webview, &format!("Couldn't export: {e}")),
                     },
                 }
@@ -1965,8 +2120,10 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
     let Ok(msg) = serde_json::from_str::<serde_json::Value>(body) else { return };
     let doc = || msg["doc"].as_str().unwrap_or("{}").to_string();
     let forced = || if cfg!(debug_assertions) { msg["path"].as_str().map(PathBuf::from) } else { None };
+    // (File > Open and New: "In a new window")
+    let apart = msg["window"] == true;
     let event = match msg["cmd"].as_str() {
-        Some("open") => UserEvent::Choose { asked: false },
+        Some("open") => UserEvent::Choose { asked: false, window: apart },
         // the answer to "Save the changes first?" (Save sends "save" with then: "go")
         Some("go") => UserEvent::Go(true),
         Some("stay") => UserEvent::Go(false),
@@ -1985,11 +2142,13 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         Some("closeWindow") if cfg!(debug_assertions) => UserEvent::Close,
         // only files from the recent list: the page can't name arbitrary paths
         Some("openRecent") => match msg["path"].as_str().map(PathBuf::from) {
+            Some(p) if recent::contains(&p) && apart => UserEvent::Window(p.into_os_string()),
             Some(p) if recent::contains(&p) => UserEvent::Open { path: p, asked: false },
             _ => return,
         },
-        // only publications of the school's template folder: the page can't name arbitrary paths
+        // only the school's templates and the person's own: the page can't name arbitrary paths
         Some("openTemplate") => match msg["path"].as_str().map(PathBuf::from) {
+            Some(p) if templates::contains(&p) && apart => UserEvent::Window(p.into_os_string()),
             Some(p) if templates::contains(&p) => UserEvent::Open { path: p, asked: false },
             _ => return,
         },
@@ -1999,13 +2158,32 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
             }
             return;
         }
-        Some("new") => UserEvent::New {
-            width: msg["width"].as_f64().unwrap_or(595.276),
-            height: msg["height"].as_f64().unwrap_or(841.89),
-            // one of the page's own design names
-            template: msg["template"].as_str().filter(|t| !t.is_empty() && t.len() <= 32 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(str::to_string),
-            asked: false,
+        Some("pinRecent") => match msg["path"].as_str().map(PathBuf::from) {
+            Some(path) if recent::contains(&path) => UserEvent::Pin { path, on: msg["on"] == true },
+            _ => return,
         },
+        // (0.4.16) work that wasn't saved: only what the list on File > Open has
+        Some(cmd @ ("openUnsaved" | "deleteUnsaved")) => {
+            let Some(file) = msg["path"].as_str().map(PathBuf::from) else { return };
+            if state.lock().unwrap().testing && recent::test_own().is_none() {
+                return;
+            }
+            if !recovery::is_listed(&file) {
+                UserEvent::UnsavedGone
+            } else if cmd == "openUnsaved" { UserEvent::Unsaved { file, asked: false } } else { UserEvent::DeleteUnsaved(file) }
+        }
+        Some("openExported") => UserEvent::ShowExported { folder: false },
+        Some("showExported") => UserEvent::ShowExported { folder: true },
+        Some("new") => {
+            let (width, height) = (msg["width"].as_f64().unwrap_or(595.276), msg["height"].as_f64().unwrap_or(841.89));
+            // one of the page's own design names
+            let template = msg["template"].as_str().and_then(design_name);
+            if apart {
+                UserEvent::Window(format!("--new={width},{height}{}", template.map(|t| format!(",{t}")).unwrap_or_default()).into())
+            } else {
+                UserEvent::New { width, height, template, asked: false }
+            }
+        }
         Some("ready") => {
             page_ready.store(true, Ordering::SeqCst);
             UserEvent::Ready
@@ -2099,11 +2277,10 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         },
         Some("save") => UserEvent::Save { doc: doc(), ask: false, then: if msg["then"] == "go" { Then::Go } else { Then::Nothing }, forced: forced(), to: None },
         Some("saveAs") => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: forced(), to: None },
-        // (0.3.70) saved into the school's template folder under a name: a file there and nowhere else
-        Some("saveTemplate") => match msg["name"].as_str().and_then(templates::target) {
-            Some(path) => UserEvent::Save { doc: doc(), ask: true, then: Then::Nothing, forced: Some(path), to: None },
-            None => return,
-        },
+        // (0.3.70) a copy saved into the school's template folder, or the person's own, under a
+        // name: a file there and nowhere else
+        Some("saveTemplate") => UserEvent::SaveTemplate { name: msg["name"].as_str().unwrap_or("").to_string(), school: msg["school"] == true, replace: msg["replace"] == true, doc: doc() },
+        Some("deleteTemplate") => UserEvent::DeleteTemplate(PathBuf::from(msg["path"].as_str().unwrap_or(""))),
         // (0.3.80) the copies made by a mail merge
         Some("merged") => UserEvent::Merged(doc()),
         // the pictures a mail merge list names (a test says which folder; nobody else can)
@@ -2159,8 +2336,8 @@ fn on_message(body: &str, state: &Mutex<State>, proxy: &EventLoopProxy<UserEvent
         Some("savePng") => {
             use base64::Engine;
             let Ok(data) = base64::engine::general_purpose::STANDARD.decode(msg["data"].as_str().unwrap_or("")) else { return };
-            // a PNG and nothing else
-            if !data.starts_with(&[0x89, b'P', b'N', b'G']) {
+            // a PNG or a JPEG and nothing else
+            if !matches!(wordpics::picture_type(&data), Some("png" | "jpg")) {
                 return;
             }
             let name: String = msg["name"].as_str().unwrap_or("Page").chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')).collect();
@@ -2232,6 +2409,16 @@ mod tests {
         assert_eq!(page_picture_name("Poster", 7, 12, false), "Poster - page 07.png");
         assert_eq!(page_picture_name("Poster", 7, 120, true), "Poster - page 007.jpg");
         assert_eq!(page_picture_name("Poster", 1, 1, false), "Poster - page 01.png");
+    }
+
+    #[test]
+    fn a_new_publication_for_another_window() {
+        assert_eq!(new_from("595.276,841.89"), Some((595.276, 841.89, None)));
+        assert_eq!(new_from("841.89,595.276,sports-day"), Some((841.89, 595.276, Some("sports-day".into()))));
+        assert_eq!(new_from("100,200,../x"), Some((100.0, 200.0, None)), "only the page's own names");
+        for bad in ["", "595", "a,b", "NaN,3", "3,inf"] {
+            assert_eq!(new_from(bad), None, "{bad}");
+        }
     }
 
     #[test]

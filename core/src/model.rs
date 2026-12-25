@@ -180,6 +180,18 @@ pub struct Master {
     pub guides: Guides,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<Shape>,
+    /// (0.4.16) What pages that are given this master page have behind them, as in `Page` (which
+    /// has it too: this is for the pages still to come).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_sc: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_fill: Option<Fill>,
+    /// (0.4.16) "left" or "right": one of a pair for the left-hand (even) and right-hand (odd)
+    /// pages, which stay on their sides when pages are added, moved or deleted.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub side: String,
 }
 
 /// Margins, and the columns and rows they are divided into: lines to work to, never printed.

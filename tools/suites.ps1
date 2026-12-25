@@ -104,6 +104,8 @@ $tests = @(
   @('samples\Worksheet_8.pub', 'controltest9', 120),
   @('samples\Worksheet_8.pub', 'controltest10', 120),
   @('samples\Worksheet_8.pub', 'controltest11', 120),
+  @('samples\Worksheet_8.pub', 'controltest12', 120),
+  @('samples\Worksheet_8.pub', 'controltest13', 150),
   @('samples\Worksheet_8.pub', 'handletest', 120),
   @('samples\Worksheet_8.pub', 'mail2test', 120),
   @('samples\Worksheet_8.pub', 'minitest', 150),
@@ -161,6 +163,8 @@ foreach ($t in $tests) {
   if ($t[1] -eq 'sharetest') { Remove-Item out\share-poster*.opub -ErrorAction SilentlyContinue }
   # (smalltest: a window the size of the school test PC's 1024x768 screen)
   $size = $env:OPENPUB_TEST_SIZE
+  # (a run in a small window has a log of its own, so that both can run at once)
+  $small = if ($size) { '-small' } else { '' }
   if ($t[1] -eq 'smalltest') { $env:OPENPUB_TEST_SIZE = '1024,700' }
   # (ownparttest: no parts yet, and a school template folder to share them in)
   if ($t[1] -eq 'ownparttest') {
@@ -177,8 +181,15 @@ foreach ($t in $tests) {
     Set-Content out\school-templates\notes.txt 'not a publication'
     $env:OPENPUB_TEMPLATES = "$PWD\out\school-templates"
   }
-  & "$PSScriptRoot\runtest.ps1" -File $t[0] -Script "tools\$($t[1]).js" -Log "out\log-$($t[1]).txt" -Timeout $t[2] | Select-String 'FAIL|SUMMARY|TIMEOUT' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }
-  Remove-Item env:OPENPUB_TEMPLATES -ErrorAction SilentlyContinue
+  # (controltest13: recent files, pins, templates and unsaved work of its own, never the person's)
+  if ($t[1] -eq 'controltest13') {
+    Remove-Item -Recurse -Force out\own-test, out\templates-test, out\ct13 -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force out\own-test, out\ct13 | Out-Null
+    python tools\make-unsaved.py out\own-test
+    $env:OPENPUB_TEST_OWN = "$PWD\out\own-test"
+  }
+  & "$PSScriptRoot\runtest.ps1" -File $t[0] -Script "tools\$($t[1]).js" -Log "out\log-$($t[1])$small.txt" -Timeout $t[2] | Select-String 'FAIL|SUMMARY|TIMEOUT' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }
+  Remove-Item env:OPENPUB_TEMPLATES, env:OPENPUB_TEST_OWN -ErrorAction SilentlyContinue
   if ($size) { $env:OPENPUB_TEST_SIZE = $size } else { Remove-Item env:OPENPUB_TEST_SIZE -ErrorAction SilentlyContinue }
   if ($t[1] -eq 'pdftest') {
     $f = Get-Item out\pdf-y7.pdf -ErrorAction SilentlyContinue
@@ -199,13 +210,13 @@ foreach ($t in $tests) {
   # (the see-through picture in the Word document, and the pictures of the pages, that pictest wrote)
   if ($t[1] -eq 'pictest') {
     python tools\docx-inside.py piclook out\pic-look.docx | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
-    $n = (Select-String -Path out\log-pictest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
+    $n = (Select-String -Path "out\log-pictest$small.txt" -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
     python tools\pagepics.py out\pagepics Worksheet_8 $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[pagepics] ' + $_.Line }
     python tools\docx-inside.py pagepics out\pic-pages.docx $n | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[docx] ' + $_.Line }
   }
   # (what is parked beside the pages is not printed, and makes no page more)
   if ($t[1] -eq 'parktest') {
-    $n = (Select-String -Path out\log-parktest.txt -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
+    $n = (Select-String -Path "out\log-parktest$small.txt" -Pattern 'PAGES (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
     python tools\parkpdf.py out\park.pdf $n 'Right of page one' 'Made on the scratch area' | Select-String 'FAIL|SUMMARY' | ForEach-Object { '[parkpdf] ' + $_.Line }
   }
   # (the page numbers' style and start, in the Word document numdatetest wrote)

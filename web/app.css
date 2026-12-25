@@ -123,7 +123,7 @@ kbd { font: inherit; color: var(--muted); }
 /* the font and size lists */
 .pickpop { position: fixed; z-index: 60; max-height: min(420px, 60vh); overflow-y: auto; background: #fff; border: 1px solid var(--bar-line); border-radius: 7px; box-shadow: 0 6px 20px rgba(0,0,0,.22); padding: 4px; font-size: 13px; }
 .pickpop[hidden] { display: none; }
-.pickpop .ph, #fieldpop .ph { font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 6px 8px 3px; }
+.pickpop .ph, #fieldpop .ph, #masterpop .ph { font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 6px 8px 3px; }
 .pickpop .pr { padding: 0 10px; height: 28px; line-height: 28px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; font-size: 15px; }
 .pickpop .pr:hover { background: var(--accent-soft); }
 .pickpop .pr.at { background: var(--accent); color: #fff; }
@@ -623,6 +623,26 @@ body.drawing .guideline, .guideline.fixed { pointer-events: none; }
 #masterpop .note { margin-left: auto; color: var(--muted); font-size: 11.5px; padding-left: 14px; }
 #bar .pop button.sep { width: auto; margin: 0; border-top: 1px solid var(--bar-line); border-radius: 0; }
 #masterlist { max-height: 260px; overflow: auto; display: flex; flex-direction: column; }
+#masterlist { max-height: 170px; }
+#masterpop { max-height: calc(100vh - 118px); overflow-y: auto; }
+#masterpop > * { flex: none; }
+#masterfor, #masterfirst, #masterren { border-top: 1px solid var(--bar-line) !important; }
+#masterfor { padding-top: 7px; }
+#bar #masterpop #masterpages { width: 92px; }
+#bar #masterpop #masterpagesgo { width: auto; min-width: 0; height: 26px; padding: 0 10px; justify-content: center; border-radius: 4px; }
+#masterrenbox { display: flex; flex-direction: column; padding: 2px 0 7px 19px; }
+#masterrenbox[hidden] { display: none; }
+#masterrenbox .popfield { flex-direction: column; align-items: stretch; gap: 4px; }
+#bar #masterrenbox .popfield input { width: 100%; margin: 0; box-sizing: border-box; }
+#bar #masterpop #masterrenok { margin: 0 8px; border-radius: 4px; justify-content: center; }
+.popwhy { margin: 2px 8px 4px 27px; font-size: 12px; color: #a3261b; max-width: 215px; white-space: normal; }
+.askwhy { margin: 6px 0 0; font-size: 13px; color: #a3261b; }
+/* schemes of one's own, each with a button that forgets it */
+.schmine { position: relative; display: flex; }
+#bar .pop.schemes .schmine > button:first-child { flex: 1; padding-right: 26px; }
+#bar .pop.schemes .schmine .schx { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 22px; min-height: 22px; height: 22px; padding: 0; justify-content: center; color: var(--muted); font-size: 15px; }
+#bar .pop.schemes .schmine .schx:hover, #bar .pop.schemes .schmine .schx:focus-visible { color: #a4262c; border-color: #a4262c; background: #fff; }
+#bar .schown .ownname input { width: 130px; height: 26px; margin: 0; padding: 0 6px; }
 #marginpop .mgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; border-top: 1px solid var(--bar-line); margin-top: 3px; padding-top: 4px; }
 #marginpop .mgrid .popfield { justify-content: space-between; }
 #bar #marginpop .mgrid input { width: 58px; }
@@ -663,14 +683,36 @@ body.drag #view::after { content: "Drop to open"; position: absolute; inset: 12p
 
 #notes.failed { border-left: 5px solid #e0584f; padding-right: 38px; font-size: 13px; }
 #notes .nsay { font-weight: 600; }
+#notes .nbtns { display: flex; gap: 8px; margin-top: 8px; }
+#notes .nbtns button { height: 28px; padding: 0 12px; border-radius: 5px; border: 1px solid #8d887c; background: #413e38; color: #fff; font: inherit; cursor: pointer; }
+#notes .nbtns button:hover, #notes .nbtns button:focus-visible { background: var(--accent); border-color: #fff; }
+/* File > New, Open, Export: choices beside the buttons they are for */
+.apart[hidden], .exportset[hidden] { display: none; }
+.exportset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0 0 12px; max-width: 760px; }
+.exportset .askfield, .askfield.under { margin: 0; }
+.exportset input, .exportset select, .askfield.under select, #tplwhere { font: inherit; height: 30px; padding: 0 8px; border: 1px solid #8a8578; border-radius: 5px; background: #fff; color: var(--ink); }
+.exportset input { flex: 0 0 auto; width: 110px; }
+.exportset .askwhy { flex-basis: 100%; margin: 0; }
+.exportset button.primary { height: 30px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+.askfield.under { padding: 0 4px 6px 16px; }
+.askfield.under select { min-width: 0; max-width: 100%; }
+#newown { margin-top: 12px; }
+.mini.other { width: 46px; height: 60px; display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--muted); border-style: dashed !important; }
+.owncard { position: relative; }
+.owncard .owndel { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--muted); font-size: 17px; line-height: 1; cursor: pointer; }
+.owncard .owndel:hover, .owncard .owndel:focus-visible { color: #a4262c; border-color: #a4262c; background: #fff; }
+#owncards .card .mini { width: 84px; height: 118px; display: flex; align-items: center; justify-content: center; font-size: 30px; color: var(--accent); }
+#owncards .card b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bar .sortby { flex-wrap: wrap; }
+#bar .sortby select { max-width: 150px; margin-left: auto; }
 #notes .nwhy { margin-top: 5px; color: #cfcabf; overflow-wrap: anywhere; }
 #notes .nclose { position: absolute; top: 5px; right: 6px; width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: #f1efe9; font-size: 18px; line-height: 1; cursor: pointer; }
 #notes .nclose:hover, #notes .nclose:focus-visible { background: rgba(255,255,255,.18); }
 .askcheck { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
 #tplsave .askfield { display: inline-flex; margin-right: 10px; }
 #tplsave input { width: 260px; }
-#ask, #linkask, #guideask, #altask, #tabask, #qrask, #calask, #partask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
-#ask[hidden], #altask[hidden], #linkask[hidden], #guideask[hidden], #tabask[hidden], #qrask[hidden], #calask[hidden], #partask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
+#ask, #linkask, #guideask, #altask, #tabask, #gposask, #qrask, #calask, #partask, #listask, #flowask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+#ask[hidden], #altask[hidden], #linkask[hidden], #guideask[hidden], #tabask[hidden], #gposask[hidden], #qrask[hidden], #calask[hidden], #partask[hidden], #listask[hidden], #flowask[hidden] { display: none; }
 .askcheck { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
 .askcheck[hidden] { display: none; }
 #partsay:empty { display: none; }
@@ -826,6 +868,13 @@ label.optrow:hover { background: var(--hover); }
 .recent .forget { flex: none; opacity: 0; background: none; border: 0; width: 32px; height: 32px; border-radius: 5px; color: var(--muted); font-size: 16px; margin-right: 4px; }
 .recent:hover .forget, .recent .forget:focus-visible { opacity: 1; }
 .recent .forget:hover { background: #ddd8cf; color: var(--ink); }
+.recent .pin { flex: none; opacity: 0; background: none; border: 0; width: 32px; height: 32px; border-radius: 5px; color: var(--muted); display: flex; align-items: center; justify-content: center; }
+.recent:hover .pin, .recent .pin:focus-visible, .recent.pinned .pin { opacity: 1; }
+.recent.pinned .pin { color: var(--accent); }
+.recent.pinned .pin path { fill: currentColor; }
+.recent .pin:hover { background: #ddd8cf; color: var(--ink); }
+#unsaved { display: flex; flex-direction: column; max-width: 760px; }
+#unsaved .forget { opacity: 1; }
 #infogrid { display: grid; grid-template-columns: max-content 1fr; gap: 7px 22px; margin: 14px 0 0; }
 #infogrid dt { color: var(--muted); }
 #infogrid dd { margin: 0; overflow-wrap: anywhere; }
@@ -852,7 +901,7 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   #printbook-out .bside:last-child { break-after: auto; }
   html, body { height: auto; }
   body { display: block; overflow: visible; background: #fff; }
-  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #guideask, #altask, #tabask, #qrask, #calask, #partask, #listask, #flowask, #findbar, #spellpane, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .marks, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
+  #bar, #thumbs, #objpane, #keytips, #notes, #ask, #linkask, #guideask, #altask, #tabask, #gposask, #qrask, #calask, #partask, #listask, #flowask, #findbar, #spellpane, #pastechip, #savebar, #toolhint, #ctxmenu, #swatchpop, .snapline, .marks, .guideline, .marginbox, .colguide, #file, #status, #findbar, #masterbar, .selbox, .hoverbox, .band, .ovf, .waedit, .pickpop { display: none !important; }
   .sheet .op-flow.op-blank::after, .op-frame { display: none !important; }
   main, #work, #view { display: block; overflow: visible; }
   #rcorner, #hruler, #vruler { display: none !important; }
@@ -862,7 +911,8 @@ body.drag #file::after { content: "Drop to open"; position: absolute; inset: 12p
   .sheet { box-shadow: none !important; break-after: page; break-inside: avoid; margin: 0; }
   /* (only the master-page view's dimming: a shape's own filter is its shadow) */
   body.master-mode .sheet .op-own { opacity: 1 !important; filter: none !important; }
-  .sheet.blank, .sheet.park, .parkroom, .op-under { display: none !important; }
+  .sheet.blank, .sheet.park, .sheet.leftout, .parkroom, .op-under { display: none !important; }
+  .sheet.lastout { break-after: auto !important; }
   #pages { margin-left: 0 !important; width: auto !important; }
   #pages > .sheet:last-child { break-after: auto; }
   #view { height: auto; }

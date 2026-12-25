@@ -27,6 +27,29 @@ pub struct Meta {
     pub original: Option<PathBuf>,
     /// When the copy was written (seconds since 1970).
     pub time: u64,
+    /// The file as it was when the work began, or was last saved (nanoseconds since 1970, size):
+    /// a file that isn't like that any more was saved by somebody since (0.4.16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<(u64, u64)>,
+}
+
+/// When a file was changed, and its size.
+pub type Stamp = (std::time::SystemTime, u64);
+
+impl Meta {
+    pub fn seen_as(stamp: Option<Stamp>) -> Option<(u64, u64)> {
+        stamp.map(|(t, n)| (t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0), n))
+    }
+    /// What the publication's file has to be like for a save to write over it without asking.
+    /// `now`: as it is at present, for a copy made before OpenPub kept `seen`.
+    pub fn stamp(&self, now: Option<Stamp>) -> Option<Stamp> {
+        use std::time::{Duration, UNIX_EPOCH};
+        self.original.as_ref()?;
+        match self.seen {
+            Some((t, n)) => Some((UNIX_EPOCH + Duration::from_nanos(t), n)),
+            None => now.map(|s| if s.0 > UNIX_EPOCH + Duration::from_secs(self.time.saturating_add(2)) { (UNIX_EPOCH, 0) } else { s }),
+        }
+    }
 }
 
 /// The recovery copy this window is keeping.
@@ -175,14 +198,18 @@ pub fn is_orphan(file: &Path) -> bool {
 /// The publication and what it is a copy of.
 pub fn read(file: &Path) -> Result<(Document, Meta), String> {
     let doc = crate::opub::read(file)?;
-    let f = File::open(file).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+    Ok((doc, read_meta(file).ok_or("the file is damaged")?))
+}
+
+/// Only what it is a copy of: quick, however many pictures are in it.
+pub fn read_meta(file: &Path) -> Option<Meta> {
+    let mut zip = zip::ZipArchive::new(File::open(file).ok()?).ok()?;
+    zip.by_name("document.json").ok()?;
     let mut json = String::new();
     if let Ok(m) = zip.by_name("recovery.json") {
-        m.take(1 << 20).read_to_string(&mut json).map_err(|e| e.to_string())?;
+        m.take(1 << 20).read_to_string(&mut json).ok()?;
     }
-    let meta: Meta = serde_json::from_str(&json).unwrap_or_default();
-    Ok((doc, meta))
+    Some(serde_json::from_str(&json).unwrap_or_default())
 }
 
 // ---- the list of copies written (so left-over ones are found at the next start) ----------------
@@ -219,17 +246,39 @@ fn index_remove(file: &Path) {
     }
 }
 
+/// Whether `file` is on the list, and left over.
+pub fn is_listed(file: &Path) -> bool {
+    index_read().iter().any(|p| p == file) && is_orphan(file)
+}
+
 /// Left-over copies, newest first, with what they are copies of (copies that no longer exist
-/// are dropped from the list).
+/// are dropped from the list; not those in a folder that is away, such as a network drive's).
 pub fn orphans() -> Vec<(PathBuf, Meta)> {
     let list = index_read();
-    let kept: Vec<PathBuf> = list.iter().filter(|p| p.is_file()).cloned().collect();
+    let kept: Vec<PathBuf> = list.iter().filter(|p| p.is_file() || !p.parent().is_some_and(|d| d.is_dir())).cloned().collect();
     if kept.len() != list.len() {
         index_write(&kept);
     }
-    let mut out: Vec<(PathBuf, Meta)> = kept.into_iter().filter(|p| is_orphan(p)).filter_map(|p| read(&p).ok().map(|(_, m)| (p, m))).collect();
+    let mut out: Vec<(PathBuf, Meta)> = kept.into_iter().filter(|p| is_orphan(p)).filter_map(|p| read_meta(&p).map(|m| (p, m))).collect();
     out.sort_by(|a, b| b.1.time.cmp(&a.1.time));
     out
+}
+
+/// The left-over copies for the page (File > Open, 0.4.16): name, when it was kept, and the folder
+/// of the publication it is a copy of.
+pub fn json() -> String {
+    let items: Vec<serde_json::Value> = orphans()
+        .iter()
+        .map(|(p, m)| {
+            serde_json::json!({
+                "path": p.to_string_lossy(),
+                "name": if m.name.is_empty() { "Publication" } else { &m.name },
+                "when": when(m.time),
+                "folder": m.original.as_deref().and_then(|o| o.parent()).map(|d| d.to_string_lossy().to_string()),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(items).to_string()
 }
 
 pub fn now() -> u64 {
@@ -263,5 +312,28 @@ pub fn when(time: u64) -> String {
             if (y, mo, d) == (ty, tmo, td) { format!("{h:02}:{mi:02} today") } else { format!("{h:02}:{mi:02} on {d:02}/{mo:02}/{y}") }
         }
         _ => "an earlier time".into(),
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn a_file_saved_after_the_copy_is_asked_about() {
+        let at = |s: u64| Some((UNIX_EPOCH + Duration::from_secs(s), 10));
+        let m = Meta { original: Some("a.opub".into()), time: 1000, ..Default::default() };
+        // (a copy from before the file's time was kept with it)
+        assert_eq!(m.stamp(at(900)), at(900), "the file is older than the copy: no question");
+        assert_ne!(m.stamp(at(2000)), at(2000), "saved since: a question");
+        assert_eq!(m.stamp(None), None);
+        // the file as it was goes with the copy, also after a second crash
+        let m = Meta { seen: Meta::seen_as(at(900)), ..m };
+        assert_eq!(m.stamp(at(2000)), at(900));
+        let again: Meta = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(again.stamp(at(2000)), at(900));
+        // one that was never saved has no file
+        assert_eq!(Meta { original: None, ..m }.stamp(at(5)), None);
     }
 }

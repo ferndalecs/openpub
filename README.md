@@ -364,6 +364,16 @@ powershell -File installer/build.ps1 -BuildApp         # installer/dist/OpenPub.
     the words to show can be typed. *Spelling*: the language of a paragraph, and *Undo* for a word
     added to the dictionary. From `.pub` files: the size of bullets, and lists that start at another
     number count on as in Publisher (`count_lists`). Suites `controltest9` to `controltest11`.
+  * **Every control checked, part 5: pages, files, printing and mailings** (0.4.16). *Master pages* can
+    be copied, renamed and deleted, and used on chosen pages, or on right-hand and left-hand pages,
+    where pages added later follow (`setSides`, `settleSides`); a master page's background is kept
+    with it (`Master::background`). *Page numbers* at the bottom, outside edge. *Guides* have a
+    right-click menu and an exact position. *PDF*: chosen pages, three picture qualities.
+    *Pictures of pages*: three sharpnesses, and *Stop*. After an export, the file or its folder can
+    be opened. *Booklet*: the paper can be chosen, so A4 pages print on A3 (`BOOK_PAPERS`). *Files*:
+    open in a new window, *Your templates* (`%APPDATA%\OpenPub\Templates`), pinned recent files, and a
+    list of work that wasn't saved. *Mailings*: sort, keep only or leave out the rows found, and
+    take the list away. The file format stays at 22. Suites `controltest12` and `controltest13`.
   * **Finer details** (0.4.2, `tools/makeprobe33.vbs`): raised and lowered letters at the height the
     font asks for; letter spacing as a share of the font's average width; dots before a tab on
     Publisher's grid; arrowheads that end where the line ends; lines at their full length; double

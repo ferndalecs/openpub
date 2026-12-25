@@ -37,8 +37,10 @@ const waitFor = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.no
     check('the page can\'t open a file outside the folder that way', T.doc().name === before && T.doc().pages.length === pagesBefore, T.doc().name);
     // ---- staff: saving a publication as a template (0.3.70)
     [...document.querySelectorAll('#filenav button')].find((b) => /^Info/.test(b.textContent.trim())).click();
-    await waitFor(() => !$('tplsave').hidden, 4000);
-    check('File > Info has "School template" for someone who may save into the folder', !$('tplsave').hidden && $('tplname').value === before.replace(/\.[a-z]+$/i, ''), [$('tplsave').hidden, $('tplname').value]);
+    await waitFor(() => !$('tplwherebox').hidden, 4000);
+    check('File > Info offers "everybody at school" to someone who may save into the folder, but "me only" is chosen', !$('tplwherebox').hidden && $('tplwhere').value === 'own' && [...$('tplwhere').options].map((o) => o.value).join() === 'own,school', $('tplwhere').value);
+    $('tplwhere').value = 'school';
+    check('...and the name of the publication is filled in', $('tplname').value === before.replace(/\.[a-z]+$/i, ''), $('tplname').value);
     $('tplname').value = 'School newsletter';
     $('tplsavebtn').click();
     await wait(600);

@@ -7,6 +7,9 @@
 //!   2. install:  HKLM\Software\OpenPub           TemplateFolder   (msiexec ... TEMPLATEFOLDER="...")
 //! The value may use environment variables (%USERPROFILE%, %LOGONSERVER%...). Only files
 //! directly in the folder are listed (.opub and .pub), at most 200, by name.
+//!
+//! (0.4.16) Everybody can keep templates of their own too: %APPDATA%\OpenPub\Templates (the part
+//! of a profile that follows somebody from one school PC to another), beside their page parts.
 
 use std::path::{Path, PathBuf};
 
@@ -58,6 +61,37 @@ pub fn folder() -> Option<PathBuf> {
     (dir.is_absolute() && dir.is_dir()).then_some(dir)
 }
 
+const FOLDER: &str = "Templates";
+/// The folders a person's own templates may be in, best first (test runs have one of their own).
+fn own_folders(testing: bool) -> Vec<PathBuf> {
+    if testing {
+        return std::env::current_dir().map(|d| vec![d.join("out").join("templates-test")]).unwrap_or_default();
+    }
+    let mut out: Vec<PathBuf> = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("OpenPub").join(FOLDER)).into_iter().collect();
+    out.extend(crate::recent::app_dir().map(|d| d.join(FOLDER)));
+    out
+}
+
+/// The person's own templates, for the page.
+pub fn own_json(testing: bool) -> String {
+    let mut files: Vec<PathBuf> = own_folders(testing).iter().flat_map(|d| list_in(d)).collect();
+    files.sort_by_key(|p| name(p).to_lowercase());
+    files_json(&files)
+}
+
+/// Whether `p` is one of the person's own templates.
+pub fn is_own(testing: bool, p: &Path) -> bool {
+    own_folders(testing).iter().any(|d| contains_in(d, p))
+}
+
+/// Where a template of the person's own called `name` is saved. `None`: the name has nothing in it
+/// that a file name can keep, or there is nowhere to save it.
+pub fn own_target(testing: bool, name: &str) -> Option<PathBuf> {
+    let clean = file_name_of(name)?;
+    let dir = own_folders(testing).into_iter().find(|d| crate::recent::writable(d))?;
+    Some(dir.join(format!("{clean}.opub")))
+}
+
 fn is_publication(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("opub") || e.eq_ignore_ascii_case("pub"))
 }
@@ -74,13 +108,10 @@ fn list_in(dir: &Path) -> Vec<PathBuf> {
 
 /// For the page: [{ path, name }], names without their ending.
 pub fn json() -> String {
-    let items: Vec<serde_json::Value> = folder()
-        .map(|d| list_in(&d))
-        .unwrap_or_default()
-        .iter()
-        .map(|p| serde_json::json!({ "path": p.to_string_lossy(), "name": name(p) }))
-        .collect();
-    serde_json::Value::Array(items).to_string()
+    files_json(&folder().map(|d| list_in(&d)).unwrap_or_default())
+}
+fn files_json(files: &[PathBuf]) -> String {
+    serde_json::Value::Array(files.iter().map(|p| serde_json::json!({ "path": p.to_string_lossy(), "name": name(p) })).collect()).to_string()
 }
 
 /// For the page: where the folder is, and whether this user may save into it (staff).
@@ -111,10 +142,9 @@ pub fn name(p: &Path) -> String {
     p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Publication".into())
 }
 
-/// Whether `p` is a publication directly in the template folder.
+/// Whether `p` is a template: a publication directly in the school's folder or the person's own.
 pub fn contains(p: &Path) -> bool {
-    let Some(dir) = folder() else { return false };
-    contains_in(&dir, p)
+    folder().is_some_and(|d| contains_in(&d, p)) || is_own(false, p) || (cfg!(debug_assertions) && is_own(true, p))
 }
 fn contains_in(dir: &Path, p: &Path) -> bool {
     let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {

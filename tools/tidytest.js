@@ -40,7 +40,7 @@ suite([
     T.addText(); await wait(150); await type('Words'); T.commitEdit(); await wait(120);
     for (const [t, btn, pop] of [['insert', 'pnbtn', 'pnpop'], ['page', 'guidebtn', 'guidepop'], ['page', 'mastersbtn', 'masterpop'], ['textbox', 'fitbtn', 'fitpop'], ['review', 'rv-lang', 'langpop'], ['home', 'colbtn', 'colpop'], ['home', 'h-align', 'alignpop']]) {
       await open(t); await tap(btn); await wait(130);
-      const rows = [...$(pop).querySelectorAll('button')].filter((b) => seen(b) && !b.closest('.pnstyles, #glayouts'));
+      const rows = [...$(pop).querySelectorAll('button')].filter((b) => seen(b) && !b.closest('.pnstyles, #glayouts, .popfield'));
       const at = rows.map(wordsAt), wide = rows.map((b) => Math.round(b.getBoundingClientRect().width));
       check(`${pop}: its ${rows.length} rows start in line`, rows.length > 2 && new Set(at).size === 1, at);
       check(`${pop}: and are all as wide as the menu`, Math.max(...wide) - Math.min(...wide) < 14, wide);
@@ -62,7 +62,7 @@ suite([
     const pane = async (x) => { await click(mid(document.querySelector(`#filenav [data-pane=${x}]`))); await wait(150); };
     await tap('filebtn'); await wait(200);
     await pane('export');
-    check('Export is in three groups, nothing lost', [...document.querySelectorAll('#fp-export h2')].map((h) => h.textContent).join() === 'PDF,Pictures,Word' && document.querySelectorAll('#fp-export .rowbtn').length === 8);
+    check('Export is in three groups, nothing lost', [...document.querySelectorAll('#fp-export h2')].map((h) => h.textContent).join() === 'PDF,Pictures,Word' && document.querySelectorAll('#fp-export .rowbtn').length === 9);
     await pane('help');
     const tips = [...document.querySelectorAll('#fp-help .howto > div')], keys = [...document.querySelectorAll('#fp-help .keys tr')];
     const vis = () => tips.filter(seen).length;

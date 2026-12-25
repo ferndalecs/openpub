@@ -110,7 +110,7 @@
     s.clip.textContent = '';
     let wrap;
     try {
-      wrap = OpenPub.renderPage(doc, s.index, { scale, imageUrl, imageMask, editable: true, allNumbers: masterMode });
+      wrap = OpenPub.renderPage(doc, s.index, { scale, imageUrl, imageMask, editable: true, allNumbers: masterMode && document.body.classList.contains('master-mode') }); // (not on paper)
       s.clip.appendChild(wrap);
       wrap.opFinish();
     } catch (e) {
@@ -1024,7 +1024,8 @@
           const e = document.createElement('div');
           e.className = 'guideline ' + axis + (fixed ? ' fixed' : '');
           e.dataset.i = i;
-          if (!fixed) e.title = 'A guide: drag it to move it, drag it off the page to remove it';
+          e.dataset.axis = axis;
+          if (!fixed) e.title = 'A guide: drag it to move it, drag it off the page to remove it. Right-click it for its exact position';
           e.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
           // (one on the master page is moved there: here the pointer goes through it)
           if (!fixed) e.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { ev.preventDefault(); ev.stopPropagation(); dragGuide(axis, i, s, ev); } });
@@ -1039,24 +1040,42 @@
     const live = document.createElement('div');
     live.className = 'guideline live ' + axis;
     live.style.pointerEvents = 'none';
+    live.style.display = 'none'; // (until it is moved: the guide itself shows till then)
     s.el.appendChild(live);
     const old = i != null ? s.el.querySelector(`:scope > .guideline.${axis}:not(.fixed)[data-i="${i}"]`) : null;
-    if (old) old.style.visibility = 'hidden';
     const max = axis === 'h' ? doc.height : doc.width;
     const at = (e) => { const p = sheetPoint(s.el, e.clientX, e.clientY); return axis === 'h' ? p.y : p.x; };
+    // (let go over the rulers, the ribbon or the page list, it is off the page, 0.4.16)
+    const inView = (e) => { const b = view.getBoundingClientRect(); return e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom; };
+    let moved = false;
     const move = (e) => {
+      if (!moved && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 3) return;
+      moved = true;
+      if (old) old.style.visibility = 'hidden';
+      // (dragging one out of a ruler shows the guides again, when they were hidden, 0.4.16)
+      if (!guidesOn()) setGuidesShown(true);
       // (a new one is for the page it is brought to, not the one worked on last, 0.4.12)
       const over = i == null && sheets.find((t) => { if (!t || t === s || !t.rendered || isPark(t.index)) return false; const b = t.el.getBoundingClientRect(); return e.clientX >= b.left && e.clientX < b.right && e.clientY >= b.top && e.clientY < b.bottom; });
-      if (over) { s = over; s.el.appendChild(live); }
-      const pos = at(e), on = pos >= 0 && pos <= max;
+      if (over) s = over;
+      if (live.parentNode !== s.el) s.el.appendChild(live);
+      const pos = at(e), on = inView(e) && pos >= 0 && pos <= max;
       live.style.display = on ? '' : 'none';
       live.style[axis === 'h' ? 'top' : 'left'] = pos * k() + 'px';
     };
-    const up = (e) => {
+    const stop = () => {
       window.removeEventListener('pointermove', move, true);
       window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', leave, true);
+      window.removeEventListener('keydown', esc, true);
       live.remove();
-      const pos = at(e), on = pos >= 0 && pos <= max;
+      if (old) old.style.visibility = '';
+    };
+    const leave = () => stop();
+    const esc = (e) => { if (e.key !== 'Escape') return; e.preventDefault(); e.stopImmediatePropagation(); stop(); };
+    const up = (e) => {
+      stop();
+      if (!moved) return; // (only clicked)
+      const pos = at(e), on = inView(e) && pos >= 0 && pos <= max;
       const g = guidesOf(s.index, masterMode);
       if (i == null && !on) return; // (let go before it reached the page)
       if (i != null) g[axis].splice(i, 1);
@@ -1065,7 +1084,52 @@
     };
     window.addEventListener('pointermove', move, true);
     window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', leave, true);
+    window.addEventListener('keydown', esc, true);
     move(ev);
+  }
+  // The exact place of a guide (0.4.16): right-click it > Position
+  let guideAt = null; // { axis, i }: the one asked about
+  const gposAskOpen = () => !$('gposask').hidden;
+  function askGuidePos(axis, i) {
+    const g = guidesOf(current, masterMode);
+    if (!(i >= 0 && i < g[axis].length)) return;
+    commitEdit();
+    guideAt = { axis, i };
+    $('gposd').textContent = axis === 'h' ? 'How far down the page the guide is.' : 'How far across the page the guide is, from its left edge.';
+    $('gposl').textContent = axis === 'h' ? 'From the top' : 'From the left';
+    $('gpos').value = fmtLen(g[axis][i]);
+    $('gposwhy').hidden = true;
+    $('gposask').hidden = false;
+    $('gpos').focus();
+    $('gpos').select();
+  }
+  function answerGuidePos(what) {
+    if (!guideAt) return;
+    const { axis, i } = guideAt, max = axis === 'h' ? doc.height : doc.width;
+    if (what === 'ok') {
+      const v = parseLen($('gpos').value);
+      if (v === null || v < 0 || v > max + 0.05) {
+        $('gposwhy').textContent = `Type a distance from 0 to ${fmtLen(max)}.`;
+        $('gposwhy').hidden = false;
+        $('gpos').focus();
+        $('gpos').select();
+        return;
+      }
+      const g = guidesOf(current, masterMode);
+      if (Math.abs(g[axis][i] - v) > 0.004) { g[axis][i] = Math.min(max, Math.round(v * 100) / 100); setGuideList(current, masterMode, g); }
+    }
+    guideAt = null;
+    $('gposask').hidden = true;
+    view.focus({ preventScroll: true });
+  }
+  function showGuideCtx(x, y, axis, i) {
+    const m = $('ctxmenu'), add = (...q) => m.appendChild(ctxItem(...q));
+    m.textContent = '';
+    add('Position of this guide\u2026', '', () => askGuidePos(axis, i));
+    add('Delete this guide', '', () => removeGuide(axis, i));
+    add(masterMode ? 'Clear guides on this master page' : 'Clear guides on this page', '', removeAllGuides);
+    openCtx(x, y);
   }
   function setGuidesShown(on) {
     document.body.classList.toggle('guides', on);
@@ -1083,7 +1147,7 @@
     // a guide is dragged out of a ruler: the top one gives a line across, the left one a line down
     for (const [id, axis] of [['hruler', 'h'], ['vruler', 'v']]) {
       $(id).addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || !doc || !guidesOn()) return;
+        if (e.button !== 0 || !doc) return;
         const s = sheets[rulerPage()];
         if (!s || !s.rendered) return;
         e.preventDefault();
@@ -1196,6 +1260,7 @@
     updateButtons();
   }
   function restore(from, to) {
+    if (busy) { stillBusy(); return; } // (pictures, a PDF or a printout are being made of the pages as they are)
     // text being typed is committed first, as its own step: Undo then takes back the typing
     const here = editMark(); // (the cursor in it: the typing carries on afterwards)
     commitEdit();
@@ -1363,11 +1428,22 @@
       if (items.length || masterEntry(id)) masterEntry(id, true).shapes = clone(items);
     }
   }
+  // The background of a master page (0.4.16) is kept with it, for the pages that come to use it;
+  // each page has its own copy, so that a page can also have another.
+  const BG = ['background', 'background_sc', 'background_fill'];
+  const bgOf = (o) => (o && (o.background || o.background_fill) ? BG.map((key) => (o[key] == null ? null : o[key])) : null);
+  const sameBg = (p, q) => JSON.stringify(bgOf(p)) === JSON.stringify(bgOf(q));
+  function giveBg(to, from) {
+    const b = bgOf(from);
+    BG.forEach((key, i) => { if (b && b[i] != null) to[key] = clone(b[i]); else delete to[key]; });
+  }
   function useMaster(pages, id) {
-    const items = id > 0 ? clone(masterItems(id)) : [];
+    const items = id > 0 ? clone(masterItems(id)) : [], to = masterEntry(id);
     keepMasters(pages.filter((i) => doc.pages[i].master !== id));
     for (const i of pages) {
-      const pg = doc.pages[i];
+      const pg = doc.pages[i], from = masterEntry(pg.master);
+      // (a page with a background of its own, or without the one its master page has, stays like that)
+      if (pg.master !== id && sameBg(pg, from)) giveBg(pg, to);
       pg.master = id;
       pg.shapes = clone(items).concat(pg.shapes.filter((s) => !s.from_master));
     }
@@ -1395,8 +1471,168 @@
     pushUndo(null);
     masterBase = null;
     useMaster(pages, id);
+    if (masterPair() && !sidesKept()) clearSides();
     afterMasters(pages);
     return true;
+  }
+  // A master page for right-hand pages (1, 3, 5...) and one for left-hand pages, as in Publisher's
+  // two-page master (0.4.16): they are marked, and pages that change sides, because one is added
+  // or taken out before them, change master pages too.
+  const sideOf = (i) => (i % 2 ? 'left' : 'right');
+  function masterPair() {
+    const find = (side) => (doc.masters || []).find((m) => m && m.id > 0 && m.side === side);
+    const l = find('left'), r = find('right');
+    return l && r ? { left: l.id, right: r.id } : null;
+  }
+  function clearSides() { for (const m of doc.masters || []) delete m.side; }
+  function setSides(right, left) {
+    clearSides();
+    masterEntry(right, true).side = 'right';
+    masterEntry(left, true).side = 'left';
+  }
+  /** The two master pages, when every page that uses one of them is on its side. */
+  function sidesKept() {
+    settleMasters();
+    const pair = masterPair();
+    return pair && doc.pages.every((p, i) => (p.master !== pair.left && p.master !== pair.right) || p.master === pair[sideOf(i)]) ? pair : null;
+  }
+  /** After pages were added, moved or taken out: each has the master page of its side again. */
+  function settleSides(pair) {
+    if (!pair) return;
+    const wrong = { left: [], right: [] };
+    doc.pages.forEach((p, i) => { const side = sideOf(i); if ((p.master === pair.left || p.master === pair.right) && p.master !== pair[side]) wrong[side].push(i); });
+    if (wrong.right.length) useMaster(wrong.right, pair.right);
+    if (wrong.left.length) useMaster(wrong.left, pair.left);
+  }
+  /** Master pages > Use this one for > Right-hand (left-hand) pages. */
+  function applySide(side) {
+    if (!doc || busy) return false;
+    commitEdit();
+    const id = masterOf(current), e = masterEntry(id);
+    if (!(id > 0) || (side !== 'left' && side !== 'right')) return false;
+    // (a first page that is different stays so)
+    const front = firstIsDifferent() && masterOf(0) !== id && (masterEntry(masterOf(0)) || {}).first ? 0 : -1;
+    const here = doc.pages.map((p, i) => i).filter((i) => i !== front && sideOf(i) === side);
+    const others = doc.pages.map((p, i) => i).filter((i) => i !== front && sideOf(i) !== side);
+    const todo = here.filter((i) => doc.pages[i].master !== id);
+    const over = [...new Set(others.map((i) => doc.pages[i].master))];
+    const other = over.length === 1 && over[0] !== id && over[0] > 0 ? over[0] : 0;
+    const known = other && e && e.side === side && (masterEntry(other) || {}).side;
+    if (!todo.length && (known || !other)) {
+      showNotes([over.includes(id) ? `Every page uses this master page. For the ${side === 'left' ? 'right' : 'left'}-hand pages to have another: go to one, choose Master pages > Make a copy or New master page, and then ${side === 'left' ? 'Right' : 'Left'}-hand pages.` : `The ${side}-hand pages use this master page already.`], 9000);
+      return false;
+    }
+    pushUndo(null);
+    masterBase = null;
+    if (todo.length) useMaster(todo, id);
+    if (other) { if (side === 'right') setSides(id, other); else setSides(other, id); } else if (!sidesKept()) clearSides();
+    afterMasters(todo);
+    showNotes([other ? `${masterName(id)} is for the ${side}-hand pages now, and ${masterName(other)} for the ${side === 'left' ? 'right' : 'left'}-hand pages. Pages you add get the one for their side.` : `The ${side}-hand pages use ${masterName(id)} now.`], 7000);
+    return true;
+  }
+  /** "2-5, 8" as places in the list of pages; null when it isn't pages of this publication. */
+  function readPages(text) {
+    const parts = String(text).replace(/\s*(?:-|\u2013|\u2014|\bto\b)\s*/gi, '-').split(/[,;\s]+/).filter(Boolean), out = new Set();
+    for (const p of parts) {
+      const m = p.match(/^(\d+)(?:-(\d+))?$/);
+      if (!m) return null;
+      let x = +m[1], y = m[2] ? +m[2] : x;
+      if (x > y) [x, y] = [y, x];
+      if (x < 1 || y > doc.pages.length) return null;
+      for (let i = x; i <= y; i++) out.add(i - 1);
+    }
+    return out.size ? [...out].sort((x, y) => x - y) : null;
+  }
+  const badPages = () => (doc.pages.length === 1 ? 'There is only page 1.' : `Type pages from 1 to ${doc.pages.length}, such as 2-4, 7.`);
+  function applyMasterToPages() {
+    const list = readPages($('masterpages').value), why = $('masterpageswhy');
+    if (!list) { why.textContent = badPages(); why.hidden = false; $('masterpages').focus(); $('masterpages').select(); return; }
+    closeMenus();
+    const id = masterOf(current);
+    if (applyMaster(list, id)) showNotes([`${list.length === 1 ? 'Page' : 'Pages'} ${pageRange(list).replace(/^pages? /, '')} use${list.length === 1 ? 's' : ''} ${id ? masterName(id) : 'no master page'} now.`], 4000);
+  }
+  /** Gives a master page another name; says what is wrong with it, or ''. */
+  function renameMaster(id, name) {
+    name = String(name || '').trim().slice(0, 40);
+    if (!name) return 'Type a name.';
+    const now = masterList().find((m) => m.id === id);
+    if (!now) return 'There is no such master page.';
+    if (now.name === name) return '';
+    if (masterList().some((m) => m.id !== id && m.name.toLowerCase() === name.toLowerCase())) return 'Another master page has that name.';
+    commitEdit();
+    pushUndo(null);
+    masterBase = null;
+    for (const m of masterList()) masterEntry(m.id, true); // (the others keep the names they show)
+    masterEntry(id).name = name;
+    if (masterMode) updateMasterBar();
+    announce('Renamed');
+    return '';
+  }
+  /** A new master page like `id`, with things of its own; not used by any page yet. */
+  function likeMaster(id, name) {
+    for (const m of masterList()) masterEntry(m.id, true);
+    const old = masterEntry(id), e = clone(old), names = new Set(masterList().map((m) => m.name.toLowerCase()));
+    e.id = freshMasterId();
+    delete e.side;
+    delete e.first;
+    let q = name;
+    for (let n = 2; names.has(q.toLowerCase()); n++) q = name + ' ' + n;
+    e.name = q;
+    e.shapes = clone(masterItems(id));
+    // (seq numbers of their own: older versions tell master pages apart by them)
+    for (const s of e.shapes) reseq(s);
+    doc.masters.push(e);
+    return e.id;
+  }
+  /** Master pages > Make a copy for this page. */
+  function copyMaster() {
+    const id = masterOf(current);
+    if (!doc || busy || !(id > 0)) return false;
+    commitEdit();
+    pushUndo(null);
+    masterBase = null;
+    const made = likeMaster(id, masterName(id) + ' copy');
+    useMaster([current], made);
+    if (masterPair() && !sidesKept()) clearSides();
+    afterMasters([current]);
+    showNotes([`Page ${current + 1} uses ${masterName(made)} now. What you change on it shows on this page only.`], 6000);
+    return true;
+  }
+  /** Takes a master page out; the pages that use it get another. */
+  function deleteMaster(id) {
+    if (!doc || busy) return false;
+    commitEdit();
+    const list = masterList(), it = list.find((m) => m.id === id);
+    if (!it || list.length < 2) return false;
+    const pair = masterPair(), used = list.filter((m) => m.id !== id && m.pages.length);
+    const to = pair && pair.left === id ? pair.right : pair && pair.right === id ? pair.left : (used[0] || list.find((m) => m.id !== id)).id;
+    const sides = sidesKept();
+    pushUndo(null);
+    masterBase = null;
+    for (const m of list) masterEntry(m.id, true);
+    if (it.pages.length) useMaster(it.pages, to);
+    if (sides && sides.left !== id && sides.right !== id) settleSides(sides);
+    doc.masters = doc.masters.filter((m) => m.id !== id);
+    if (pair && (pair.left === id || pair.right === id)) clearSides();
+    afterMasters(it.pages);
+    showNotes([it.pages.length ? `${it.name} is gone. ${pageRange(it.pages).replace(/^p/, 'P')} use${it.pages.length === 1 ? 's' : ''} ${[...new Set(it.pages.map((i) => doc.pages[i].master))].map(masterName).join(' and ')} now.` : `${it.name} is gone.`], 6000);
+    return true;
+  }
+  function showMasterRename(on) {
+    $('masterrenbox').hidden = !on;
+    $('masterren').setAttribute('aria-expanded', String(on));
+    $('masterrenwhy').hidden = true;
+    if (!on) return;
+    $('masterrenname').value = masterName(masterOf(current));
+    $('masterrenname').focus();
+    $('masterrenname').select();
+  }
+  function renameMasterFromMenu() {
+    const why = renameMaster(masterOf(current), $('masterrenname').value);
+    if (!why) { closeMenus(); return; }
+    $('masterrenwhy').textContent = why;
+    $('masterrenwhy').hidden = false;
+    $('masterrenname').focus();
   }
   /** Page Design > Master pages > New: a blank master page for the current page, opened to work on. */
   function newMaster() {
@@ -1415,7 +1651,8 @@
     return true;
   }
   /** "Different first page": page 1 has a master page to itself. */
-  const firstIsDifferent = () => !!doc && doc.pages.length > 1 && masterOf(0) > 0 && doc.pages.slice(1).every((p) => p.master !== doc.pages[0].master);
+  // (not when it is the only right-hand page of a left and a right master page)
+  const firstIsDifferent = () => !!doc && doc.pages.length > 1 && masterOf(0) > 0 && doc.pages.slice(1).every((p) => p.master !== doc.pages[0].master) && (sidesKept() || {}).right !== doc.pages[0].master;
   /** On: page 1 gets a master page of its own, with what is on it now but without the header and
    * footer. Off: page 1 uses the second page's master page again. */
   function setDifferentFirst(on) {
@@ -1428,6 +1665,8 @@
       const kept = (doc.masters || []).find((m) => m.first && !doc.pages.some((p) => p.master === m.id));
       const id = kept ? kept.id : freshMasterId();
       if (masterOf(0) > 0) masterEntry(masterOf(0), true);
+      // (the background stays: only the header and footer go)
+      if (!kept) giveBg(masterEntry(id, true), masterEntry(masterOf(0)));
       const items = clone(doc.pages[0].shapes.filter((s) => s.from_master && s !== was && s !== foot));
       useMaster([0], id);
       if (!kept) {
@@ -1438,9 +1677,11 @@
         masterEntry(id).first = true;
       }
     } else {
-      const next = masterOf(1);
-      useMaster([0], next);
+      // (with a left and a right one, the first page is a right-hand page)
+      const next = masterOf(1), pair = masterPair();
+      useMaster([0], pair && next === pair.left ? pair.right : next);
     }
+    if (masterPair() && !sidesKept()) clearSides();
     afterMasters([0]);
     return true;
   }
@@ -1466,8 +1707,21 @@
       b.addEventListener('click', () => { closeMenus(); applyMaster([current], id); });
       box.appendChild(b);
     };
-    for (const m of masterList()) row(m.id, m.name, m.pages.length ? pageRange(m.pages) : 'not used');
+    const pair = masterPair(), all = masterList();
+    for (const m of all) row(m.id, m.name, (pair && m.id === pair.left ? 'left-hand, ' : pair && m.id === pair.right ? 'right-hand, ' : '') + (m.pages.length ? pageRange(m.pages) : 'not used'));
     row(0, 'None');
+    const now = all.find((m) => m.id === mine);
+    $('masterfor').textContent = `Use ${now ? now.name : 'no master page'} for`;
+    $('masterright').disabled = $('masterleft').disabled = !now || doc.pages.length < 2;
+    $('masterpages').value = '';
+    $('masterpages').disabled = $('masterpagesgo').disabled = doc.pages.length < 2;
+    $('masterpages').placeholder = doc.pages.length > 2 ? `2-${doc.pages.length}` : '2';
+    $('masterpageswhy').hidden = true;
+    $('mastercopy').disabled = $('masterren').disabled = !now;
+    // (the last one stays: there is always a master page to go back to)
+    $('masterdel').disabled = !now || all.length < 2;
+    $('masterdel').textContent = now ? `Delete ${now.name}` : 'Delete the master page';
+    showMasterRename(false);
     $('masterfirst').setAttribute('aria-checked', String(firstIsDifferent()));
     $('masterfirst').disabled = doc.pages.length < 2;
     $('masterall').disabled = doc.pages.every((p) => p.master === mine);
@@ -1511,9 +1765,9 @@
     masterMode = !!on;
     masterBase = null;
     if (was && !masterMode) tidyHeaderFooter();
+    document.body.classList.toggle('master-mode', masterMode);
     // (a page number hidden on the first page shows while the master page is edited)
     if (was !== masterMode && doc && doc.hide_first_number) redraw(0);
-    document.body.classList.toggle('master-mode', masterMode);
     if (was && !masterMode && doc) redrawParks();
     $('masterbar').hidden = !masterMode;
     $('mastermode').setAttribute('aria-pressed', String(masterMode));
@@ -3973,6 +4227,7 @@
   /** Takes the last paste back and puts its words in without their look. */
   function keepTextOnly() {
     const plain = pasteChip.plain;
+    if (busy) { stillBusy(); return false; }
     hidePasteChip();
     if (plain == null || !editing) return false;
     restore(undoStack, redoStack); // (the paste was one step: the cursor and selection come back)
@@ -4096,6 +4351,7 @@
   /** Carries the text of a box on into linked boxes on new pages, as many as it needs. */
   function flowOnPages(from) {
     commitEdit();
+    const sides = sidesKept();
     pushUndo(null);
     const src = from.shape.text;
     let chain = chainOf(from.shape);
@@ -4116,6 +4372,7 @@
     const first = box();
     OpenPub.flowOn(doc, src.story, () => (at - from.page < MAX_FLOW ? box() : null));
     const made = at - from.page;
+    settleSides(sides);
     afterPages(first.page);
     select(first.page, first.shape);
     const over = made >= MAX_FLOW && spills({ page: at, shape: doc.pages[at].shapes[doc.pages[at].shapes.length - 1] });
@@ -5141,7 +5398,7 @@
   // repeated down the page for each row, as Publisher's catalogue merge does.
   // `pics`: what the list calls a picture -> [number, width, height], or why there is none.
   // `skip`: the rows left out of the copies (0.4.10).
-  const mail = { list: null, text: '', at: null, pics: null, folder: '', asking: null, skip: new Set() };
+  const mail = { list: null, text: '', at: null, pics: null, folder: '', asking: null, skip: new Set(), sort: null, order: null };
   const mailRows = () => (mail.list ? mail.list.rows.filter((r) => !mail.skip.has(r)) : []);
   /** The columns the publication uses: for words, and for pictures. */
   function mergeNames() {
@@ -5169,6 +5426,7 @@
     const { words, pics } = mergeNames();
     $('listtext').placeholder = [...new Set([...words, ...pics])].join('\t');
     sayList();
+    $('listoff').hidden = !mail.list;
     $('listask').hidden = false;
     $('listtext').focus();
   }
@@ -5243,6 +5501,10 @@
       const notes = [], lost = keepSkipped(l);
       if (lost) notes.push(`${lost === 1 ? 'One of those left out before is' : lost + ' of those left out before are'} not on this list as they were. Check that nobody gets a copy who shouldn't.`);
       mail.list = l;
+      mail.order = l.rows.slice();
+      // (in the order it was in, if it still has that column)
+      if (mail.sort != null && !l.fields.includes(mail.sort)) mail.sort = null;
+      sortRows();
       mail.text = $('listtext').value;
       mail.pics = null;
       mail.lost = '';
@@ -5258,8 +5520,51 @@
     mail.book = null;
     view.focus();
   }
+  /** "Take the list away" (0.4.16): the fields stay where they are, and show their names. */
+  function removeList() {
+    $('listask').hidden = true;
+    const n = mergeNames(), left = n.words.size + n.pics.size;
+    Object.assign(mail, { text: '', pics: null, folder: '', book: null, sort: null, order: null, lost: '', skip: new Set() });
+    mail.list = null;
+    showPerson(null);
+    view.focus();
+    showNotes([left ? 'The list is gone from here. The fields are still on the page: Choose list gives them another list.' : 'The list is gone from here.'], 6000);
+  }
+  /** The rows in the order of `mail.sort` (a column; null: as they are on the list). */
+  function sortRows() {
+    const l = mail.list, at = mail.sort == null ? -1 : l.fields.indexOf(mail.sort), who = mail.at == null ? null : l.rows[mail.at];
+    if (!mail.order || mail.order.length !== l.rows.length) mail.order = l.rows.slice();
+    l.rows = mail.order.slice();
+    if (at >= 0) {
+      const say = (r) => String(r[at] == null ? '' : r[at]).trim();
+      // (numbers by their size, an accent makes no difference, and those without one last)
+      l.rows.sort((p, q) => (!say(p) - !say(q)) || say(p).localeCompare(say(q), undefined, { numeric: true, sensitivity: 'base' }));
+    }
+    if (who) mail.at = l.rows.indexOf(who);
+  }
+  function sortList(field) {
+    if (!mail.list) return;
+    mail.sort = field || null;
+    sortRows();
+    syncMail();
+    fillFound();
+    announce(mail.sort ? 'In order of ' + mail.sort : 'In the order of the list');
+  }
+  /** Leaves out (or keeps only) everybody the words in Find person fit, however many. */
+  function leaveMany(what) {
+    if (!mail.list) return;
+    const found = new Set(foundRows());
+    const back = what === 'others' ? [...found].filter((r) => mail.skip.has(r)).length : 0, some = back > 0 && back < found.size;
+    if (what === 'back') mail.skip.clear();
+    else for (const r of mail.list.rows) if (what === 'these' ? found.has(r) : !found.has(r)) mail.skip.add(r); else if (what === 'others') mail.skip.delete(r);
+    syncMail();
+    fillFound();
+    const n = mailRows().length, all = mail.list.rows.length;
+    showNotes([n === all ? `Everybody is in: ${all} ${all === 1 ? 'row' : 'rows'}.` : n ? `${n} of ${all} ${all === 1 ? 'row' : 'rows'} will get a copy.` : 'Everybody is left out now. Put everybody back puts them in again.',
+      ...(some ? [`${back} of them had been left out before and ${back === 1 ? 'is' : 'are'} in again: check that nobody gets a copy who shouldn't.`] : [])], some ? 9000 : 5000);
+  }
   function listKey(e) {
-    const stops = ['listtext', 'listsheet', 'listok', 'listfile', 'listcancel'].map($).filter((b) => !b.disabled && b.getClientRects().length);
+    const stops = ['listtext', 'listsheet', 'listok', 'listfile', 'listoff', 'listcancel'].map($).filter((b) => !b.disabled && b.getClientRects().length);
     if (e.key === 'Escape') { e.preventDefault(); answerList(false); }
     else if (e.key === 'Tab') {
       e.preventDefault();
@@ -5281,7 +5586,7 @@
   }
   function syncMail() {
     const l = mail.list, n = l ? l.rows.length : 0;
-    const out = l ? n - mailRows().length : 0, off = mail.at != null && mail.skip.has(l.rows[mail.at]);
+    const out = l ? n - mailRows().length : 0, off = !!l && mail.at != null && mail.skip.has(l.rows[mail.at]);
     $('mailcount').textContent = l ? `${n} ${n === 1 ? 'row' : 'rows'}${out ? `, ${out} left out` : ''}` : 'No list yet';
     for (const id of ['fieldbtn', 'mailprev', 'mailgo', 'mailfolder', 'mailfind', 'mailno']) $(id).disabled = !l || busy;
     $('mailprev').classList.toggle('on', mail.at != null);
@@ -5308,14 +5613,35 @@
     if (!mail.skip.delete(row)) mail.skip.add(row);
     syncMail();
   }
-  /** Find person ▾: the rows with these words in any of their cells, 30 at most. */
+  /** The rows with the words typed in Find person in any of their cells. One with a number in it
+   * that is a word of its own somewhere on the list has to be a whole word: the form 8C isn't in
+   * the postcode LL11 8CB. */
+  function foundRows() {
+    const plain = (t) => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' '), whole = plain($('mailfindq').value), want = whole.split(' ').filter(Boolean);
+    const rows = mail.list ? mail.list.rows : [], cells = rows.map((r) => r.map(plain));
+    if (/\d/.test(whole) && cells.some((c) => c.includes(whole))) {
+      const spaced = (t) => ' ' + t.split(/[\s,;()]+/).filter(Boolean).join(' ') + ' ';
+      return rows.filter((r, i) => cells[i].some((c) => spaced(c).includes(spaced(whole))));
+    }
+    const all = cells.map((c) => c.join(' ')), parts = all.map((t) => new Set(t.split(/[\s,;()]+/)));
+    const exact = new Set(want.filter((w) => /\d/.test(w) && parts.some((s) => s.has(w))));
+    return rows.filter((r, i) => want.every((w) => (exact.has(w) ? parts[i].has(w) : all[i].includes(w))));
+  }
+  /** Find person ▾: those rows, 30 at most, and what can be done with all of them (0.4.16). */
   function fillFound() {
-    const box = $('mailfindlist'), plain = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), want = plain($('mailfindq').value).split(/\s+/).filter(Boolean);
+    const box = $('mailfindlist'), rows = mail.list ? mail.list.rows : [], found = foundRows(), n = found.length, some = $('mailfindq').value.trim() !== '';
+    const by = $('mailsort'), place = new Map(rows.map((r, i) => [r, i]));
+    by.textContent = '';
+    for (const f of [null, ...(mail.list ? mail.list.fields : [])]) { const o = mk('option', '', f == null ? 'As on the list' : f); o.value = f == null ? '' : f; by.appendChild(o); }
+    by.value = mail.sort || '';
+    $('mailonly').disabled = !some || !n || n === rows.length;
+    $('mailnone').disabled = !some || !n;
+    $('mailonly').textContent = some && n ? `Copies for ${n === 1 ? 'this one' : 'these ' + n} only` : 'Copies for these only';
+    $('mailnone').textContent = some && n ? `Leave ${n === 1 ? 'this one' : 'these ' + n} out` : 'Leave these out';
+    $('mailall').disabled = !mail.skip.size;
     box.textContent = '';
-    let n = 0;
-    (mail.list ? mail.list.rows : []).forEach((row, at) => {
-      const all = plain(row.join(' '));
-      if (!want.every((w) => all.includes(w)) || ++n > 30) return;
+    found.slice(0, 30).forEach((row) => {
+      const at = place.get(row);
       const b = mk('button', '', row.filter(Boolean).slice(0, 4).join(', ') + (mail.skip.has(row) ? ' (left out)' : ''));
       b.title = 'Show the page for row ' + (at + 1);
       b.dataset.row = at;
@@ -5639,9 +5965,9 @@
     return { kind: 'text', shape_type: 202, from_master: true, role, wrap: 'through', x: L.left, y: role === 'header' ? Math.max(0, L.top - HF_H) : Math.min(doc.height - L.bottom, doc.height - HF_H), w: doc.width - L.left - L.right, h: HF_H, text: body };
   }
   /** The header or footer on a page, if it has one. */
-  function findHeaderFooter(page, role) {
-    const L = layoutOf(page);
-    const list = doc.pages[page].shapes.filter((s) => s.from_master && s.kind === 'text' && s.text && !s.rotation);
+  const findHeaderFooter = (page, role) => headerFooterIn(doc.pages[page].shapes, layoutOf(page), role);
+  function headerFooterIn(shapes, L, role) {
+    const list = shapes.filter((s) => s.from_master && s.kind === 'text' && s.text && !s.rotation);
     return list.find((s) => s.role === role)
       || list.find((s) => !s.role && s.w > doc.width / 2 && (role === 'header' ? s.y > -2 && s.y + s.h <= Math.max(L.top, 36) + 2 : s.y >= doc.height - Math.max(L.bottom, 36) - 2 && s.y + s.h <= doc.height + 2)) || null;
   }
@@ -5738,55 +6064,138 @@
     return had;
   }
   const NUMBER_PLACES = { tl: ['header', 0], tc: ['header', 1], tr: ['header', 2], bl: ['footer', 0], bc: ['footer', 1], br: ['footer', 2] };
-  /** Where the page number is on the current page: 'tl'...'br', or null. */
-  function pageNumberPlace() {
-    if (!doc) return null;
+  /** The master pages a page number goes on: the one of page i, and with a left and a right one,
+   * both. Each { id, page (one that uses it, or -1), shapes, L }. */
+  function numberHomes(i) {
+    const id = masterOf(i), pair = masterPair();
+    const ids = pair && (id === pair.left || id === pair.right) ? [pair.right, pair.left] : [id];
+    return ids.map((m) => {
+      const page = m === id ? i : doc.pages.findIndex((p) => p.master === m);
+      if (page < 0) { const e = masterEntry(m, true); if (!e.shapes) e.shapes = []; }
+      return { id: m, page, shapes: page < 0 ? masterEntry(m).shapes : doc.pages[page].shapes, L: layoutOf(page < 0 ? i : page) };
+    });
+  }
+  const isNumber = (r) => r.field === 'page';
+  /** The paragraphs of an object (a table's: those of its cells). */
+  const wordsOf = (s) => (s.table ? s.table.cells.flatMap((c) => c.paras || []) : s.text && !s.wordart ? s.text.paras : []);
+  /** The page numbers of a master page that are in boxes of their own, not in its header or footer. */
+  function otherNumbers(home) {
+    const hf = ['header', 'footer'].map((role) => headerFooterIn(home.shapes, home.L, role));
+    return leaves(home.shapes.filter((s) => s.from_master)).filter((s) => !hf.includes(s) && wordsOf(s).some((p) => p.runs.some(isNumber)));
+  }
+  const placeIn = (home) => {
     for (const [at, [role, n]] of Object.entries(NUMBER_PLACES)) {
-      const s = findHeaderFooter(current, role);
-      if (s && s.text.paras.some((p) => hfParts(p)[n].some((r) => r.field === 'page'))) return at;
+      const s = headerFooterIn(home.shapes, home.L, role);
+      if (s && s.text.paras.some((p) => hfParts(p)[n].some(isNumber))) return at;
     }
     return null;
+  };
+  /** Where the page number is on the current page: 'tl'...'br', 'bo' (at the bottom, on the outside
+   * edge of left and right pages), 'own' (in a box somewhere else), or null. */
+  function pageNumberPlace() {
+    if (!doc || !(masterOf(current) > 0)) return null;
+    const pair = masterPair(), id = masterOf(current), here = { id, page: current, shapes: doc.pages[current].shapes, L: layoutOf(current) }, at = placeIn(here);
+    if (at && pair && (id === pair.left || id === pair.right)) {
+      const o = id === pair.left ? pair.right : pair.left, other = placeIn({ id: o, shapes: masterItems(o), L: here.L });
+      if ((id === pair.right ? at + other : other + at) === 'brbl') return 'bo';
+    }
+    return at || (otherNumbers(here).length ? 'own' : null);
   }
-  /** Insert > Page number: puts it at a place ('tl' top left ... 'br' bottom right) on every page
-   * that uses this page's master, instead of where it was; null takes it off. */
+  /** Takes the page number off a master page, wherever it is. */
+  function takeNumbers(home) {
+    const drop = (s) => { const i = home.shapes.indexOf(s); if (i >= 0) home.shapes.splice(i, 1); };
+    for (const role of ['header', 'footer']) {
+      const s = headerFooterIn(home.shapes, home.L, role);
+      if (s && takeNumber(s) && noWords(s)) drop(s);
+    }
+    for (const s of otherNumbers(home)) { // (0.4.16: boxes made on the master page, or in Publisher)
+      for (const p of wordsOf(s)) {
+        if (!p.runs.some(isNumber)) continue;
+        const look = plainLook(p.runs[0]);
+        p.runs = p.runs.filter((r) => !isNumber(r));
+        // ("Page", "- -" and "of" say nothing without their number)
+        if (p.runs.every((r) => !r.field && !r.object) && /^[\s\-\u2013\u2014|/().,:]*(?:(?:page|tudalen|p|t|tud|of|o)\b[\s\-\u2013\u2014|/().,:]*)*$/i.test(p.runs.map((r) => r.text || '').join(''))) p.runs = [];
+        if (!p.runs.length) p.runs = [Object.assign({}, look, { text: '' })];
+      }
+      if (s.kind === 'text' && !s.fill && !s.line && !s.border_art && noWords(s)) drop(s);
+    }
+  }
+  function putNumber(home, at) {
+    const [role, n] = NUMBER_PLACES[at];
+    let s = headerFooterIn(home.shapes, home.L, role);
+    if (!s) {
+      s = newHeaderFooter(role);
+      s.seq = nextSeq++;
+      let j = 0;
+      home.shapes.forEach((x, i) => { if (x.from_master) j = i + 1; });
+      home.shapes.splice(j, 0, s);
+    }
+    s.role = role;
+    const p = s.text.paras[0], look = plainLook(p.runs[0] || DEFAULT_RUN), parts = hfParts(p);
+    const beside = parts[n][parts[n].length - 1];
+    if (beside) parts[n].push(Object.assign({}, plainLook(beside), { text: ' ' }));
+    parts[n].push(Object.assign({}, beside ? plainLook(beside) : look, { text: '#', field: 'page' }));
+    setHfParts(p, parts, look);
+  }
+  /** Insert > Page number: puts it at a place ('tl' top left ... 'br' bottom right, 'bo' bottom,
+   * on the outside edge) on every page that uses this page's master, instead of where it was;
+   * null takes it off. */
   function setPageNumber(at) {
-    if (!doc || (at != null && !Object.prototype.hasOwnProperty.call(NUMBER_PLACES, at))) return false;
+    if (!doc || (at != null && at !== 'bo' && !Object.prototype.hasOwnProperty.call(NUMBER_PLACES, at))) return false;
     commitEdit();
     const page = masterPage();
     if (page < 0) { showNotes(['No page uses a master page, so there is nowhere to put the page number. Choose one in Page Design > Master pages first.'], 7000); return false; }
-    const peers = masterPeers(page), pg = doc.pages[page];
     pushUndo(null);
     masterBase = null;
-    for (const role of ['header', 'footer']) {
-      const s = findHeaderFooter(page, role);
-      if (s && takeNumber(s) && noWords(s)) pg.shapes.splice(pg.shapes.indexOf(s), 1);
-    }
-    if (at != null) {
-      const [role, n] = NUMBER_PLACES[at];
-      let s = findHeaderFooter(page, role);
-      if (!s) {
-        s = newHeaderFooter(role);
-        s.seq = nextSeq++;
-        let j = 0;
-        pg.shapes.forEach((x, i) => { if (x.from_master) j = i + 1; });
-        pg.shapes.splice(j, 0, s);
+    if (at === 'bo' && !sidesKept()) clearSides(); // (left over: the pages don't follow it)
+    const id = masterOf(page), side = sideOf(page), was = masterPair(), mine = masterPeers(page);
+    let made = at === 'bo' && !(was && (id === was.left || id === was.right)), oneSide = false;
+    const front = firstIsDifferent() && (masterEntry(masterOf(0)) || {}).first ? 0 : -1;
+    // (only one left and right pair can be marked: the one in use stays that)
+    const taken = was && doc.pages.some((p) => p.master === was.left || p.master === was.right);
+    if (made && !taken) {
+      // a left and a right master page that are there already, but aren't marked (a Publisher file's)
+      const over = [...new Set(doc.pages.filter((p, i) => i !== front && sideOf(i) !== side).map((p) => p.master))], other = over.length === 1 && over[0] > 0 && over[0] !== id ? over[0] : 0;
+      if (page !== front && other && doc.pages.every((p, i) => (p.master !== id || sideOf(i) === side) && (p.master !== other || sideOf(i) !== side))) {
+        if (side === 'right') setSides(id, other); else setSides(other, id);
+        made = false;
       }
-      s.role = role;
-      const p = s.text.paras[0], look = plainLook(p.runs[0] || DEFAULT_RUN), parts = hfParts(p);
-      const beside = parts[n][parts[n].length - 1];
-      if (beside) parts[n].push(Object.assign({}, plainLook(beside), { text: ' ' }));
-      parts[n].push(Object.assign({}, beside ? plainLook(beside) : look, { text: '#', field: 'page' }));
-      setHfParts(p, parts, look);
+    }
+    // (a cover, or pages on one side only beside others with a master page of their own: the number
+    // goes on that edge, and there is nothing for a master page of the other side to be used by)
+    if (made && mine.length < doc.pages.length && mine.every((i) => sideOf(i) === side) && (page === front || doc.pages.some((p, i) => i !== front && p.master > 0 && p.master !== id))) { made = false; oneSide = true; }
+    let extra = 0;
+    if (made) {
+      // a master page for each side: this one for the right-hand pages, one like it for the left
+      const left = likeMaster(id, masterName(id) + ', left-hand'), flip = masterPeers(page).filter((i) => sideOf(i) === 'left');
+      if (taken) extra = left; else setSides(id, left);
+      if (flip.length) useMaster(flip, left);
+    }
+    const homes = extra ? [id, extra].map((m) => numberHomes(doc.pages.findIndex((p) => p.master === m))[0]) : numberHomes(page);
+    for (const home of homes) {
+      takeNumbers(home);
+      if (at != null) putNumber(home, at !== 'bo' ? at : (extra ? home.id === id : oneSide ? side === 'right' : home.id === masterPair().right) ? 'br' : 'bl');
     }
     sel = null;
     textSel = null;
     hideSel();
-    spreadMaster(page, peers);
-    redraw(page);
+    let used = 0;
+    for (const home of homes) {
+      if (home.page < 0) continue;
+      const peers = masterPeers(home.page);
+      used += peers.length;
+      spreadMaster(home.page, peers);
+      redraw(home.page);
+    }
     setDirty(true);
+    if (masterMode) updateMasterBar();
     updateButtons();
     syncToolbar();
-    if (at != null && peers.length < doc.pages.length) showNotes([`Page numbers added to the ${peers.length} page${peers.length === 1 ? '' : 's'} that use the same master page as this one. For the others, go to one of them and choose Page number again.`], 9000);
+    const notes = [];
+    if (extra) notes.push(`${masterName(id)} is for its right-hand pages now, and ${masterName(extra)} for its left-hand ones. If you add pages before them, choose their master pages again.`);
+    else if (made) notes.push('Left-hand and right-hand pages have a master page each now, so that the number can be on the outside edge. A header or footer is typed on each of them.');
+    if (at != null && used < doc.pages.length) notes.push(`Page numbers added to the ${used} page${used === 1 ? '' : 's'} that use the same master page as this one. For the others, go to one of them and choose Page number again.`);
+    if (notes.length) showNotes(notes, 9000);
     return true;
   }
   /** "Show page number on first page": off for a cover. */
@@ -7424,7 +7833,7 @@
     // (made narrow by an earlier size, a box of a Publisher file isn't known for a footer any more)
     for (const p of [...doc.pages, ...(doc.masters || [])]) for (const s of (p && p.shapes) || []) if (s.from_master && s.text && s.ref && s.ref.role) ends.set(s, s.ref.role);
     const always = [...doc.pages, ...(doc.masters || [])].flatMap((p) => ((p && p.shapes) || []).filter((s) => s.from_master && !ends.has(s)));
-    const cut = doc.pages.map((p) => p.background_fill).filter((f) => f && f.image != null && !f.tile && Array.isArray(f.crop) && f.crop.length === 4)
+    const cut = [...doc.pages, ...(doc.masters || [])].map((p) => p && p.background_fill).filter((f) => f && f.image != null && !f.tile && Array.isArray(f.crop) && f.crop.length === 4)
       .map((f) => { const [l, t, r, b] = f.crop; return [f, (doc.width / Math.max(0.001, 1 - l - r)) / (doc.height / Math.max(0.001, 1 - t - b)), Math.abs(l - r) < 0.001 && Math.abs(t - b) < 0.001]; });
     const even = (s) => s.kind !== 'group' && isPageBorder(s) && s.x >= 0 && s.y >= 0 && Math.abs(2 * s.x + s.w - doc.width) < 6 && Math.abs(2 * s.y + s.h - doc.height) < 6;
     const framed0 = new Set();
@@ -7527,10 +7936,13 @@
   }
   // Page Design > Background ▾ (0.4.10): pale enough for black words to be read on them
   const PAGE_BLENDS = [['Morning', '#cfe6fa', '#ffffff', 180], ['Sunrise', '#ffd9b8', '#fff6d6', 180], ['Meadow', '#d3efcf', '#ffffff', 180], ['Lilac', '#e3d8f7', '#ffffff', 135], ['Rose', '#fbd6e2', '#fff5f8', 135], ['Lemon', '#fff2a8', '#ffffff', 135], ['Sea', '#c4ebe8', '#dcebfb', 90], ['Peach', '#ffd8cc', '#ffffff', 90], ['Mint', '#cdf1e1', '#ffffff', 90], ['Silver', '#dfe3e8', '#ffffff', 180], ['Party', '#fbd6ec', '#d5e6fc', 135], ['Autumn', '#f7d9b0', '#f3ead9', 135]];
+  /** Whether there is a background to take off: this page's, or with the master page open, that
+   * one's and its pages'. */
+  const hasBackground = () => !!bgOf(doc.pages[current]) || (masterMode && (!!bgOf(masterEntry(masterOf(current))) || masterPeers(current).some((i) => bgOf(doc.pages[i]))));
   /** This page's background: `fill` as a shape has one (null: none). */
   function setPageFill(fill) {
     if (!doc || busy) return;
-    if (!fill && !doc.pages[current].background && !doc.pages[current].background_fill) return;
+    if (!fill && !hasBackground()) return;
     const plain = fill && fill.image == null && !fill.color2 && !fill.pattern;
     setPageBackground(plain ? fill.color : null, false, plain ? null : fill, plain ? fill.sc : null);
   }
@@ -7572,7 +7984,7 @@
     const pg = doc && doc.pages[current];
     if (!pg) return;
     const f = pg.background_fill, picture = !!f && f.image != null;
-    $('pgbgnone').disabled = !f && !pg.background;
+    $('pgbgnone').disabled = !hasBackground();
     for (const b of $('bglist').querySelectorAll('[data-bg]')) b.setAttribute('aria-pressed', String(!!b.opSame && b.opSame(pg)));
     const c = f && !picture ? f.color : pg.background;
     if (isHex(c)) $('bgc1').value = c;
@@ -7586,7 +7998,7 @@
     $('bgfaint').disabled = !picture;
     const o = picture && f.opacity != null ? f.opacity : 1;
     $('bgfaint').value = [...$('bgfaint').options].map((x) => x.value).sort((x, y) => Math.abs(x - o) - Math.abs(y - o))[0];
-    $('pgbgoff').disabled = !doc.pages.some((p) => p.background || p.background_fill);
+    $('pgbgoff').disabled = !doc.pages.some(bgOf) && !(doc.masters || []).some(bgOf);
     $('pgbgall').disabled = doc.pages.length < 2;
   }
   /** A background of one's own, from the boxes in the menu. */
@@ -7702,12 +8114,18 @@
     if (!doc) return;
     commitEdit();
     const set = (pg) => { delete pg.background_fill; delete pg.background_sc; if (color) pg.background = color; else delete pg.background; if (sc && color) pg.background_sc = sc; if (fill) pg.background_fill = clone(fill); };
+    // (a master page keeps its background for the pages still to come, 0.4.16)
     if (all) {
-      pushUndo();
+      pushUndo(null);
+      masterBase = null;
+      settleMasters();
+      for (const id of new Set([...usedMasters(), ...(doc.masters || []).map((m) => m.id)])) { const e = masterEntry(id, !!(color || fill)); if (e) set(e); }
       doc.pages.forEach((pg, i) => { set(pg); redraw(i); });
     } else if (masterMode) { // (the bar says: what you put here shows on all of its pages)
-      pushUndo(current);
-      const peers = masterPeers(current);
+      pushUndo(null);
+      masterBase = null;
+      const peers = masterPeers(current), e = masterEntry(masterOf(current), !!(color || fill));
+      if (e) set(e);
       for (const i of peers) set(doc.pages[i]);
       rerender(current);
       for (const i of peers) if (i !== current) redraw(i);
@@ -8026,7 +8444,8 @@
     listEl.hidden = true;
     sel.setAttribute('aria-expanded', 'false');
     if (!keep) sel.selectedIndex = dropList.start;
-    else if (sel.selectedIndex !== dropList.start) sel.dispatchEvent(new Event('change', { bubbles: true }));
+    // (Custom can be chosen again, to change the page's own size)
+    else if (sel.selectedIndex !== dropList.start || (sel.id === 'pgsize' && sel.value === 'custom')) sel.dispatchEvent(new Event('change', { bubbles: true }));
     // the choice made, the keyboard goes back to the page (or the text), as in Publisher: else Esc,
     // Delete and the arrow keys would go on working in the list's box
     if (keep && sel.closest('#bar, #status') && !sel.closest('.pop') && !resumeTyping() && document.activeElement === sel) view.focus({ preventScroll: true });
@@ -8995,6 +9414,9 @@
     add('Duplicate this page', '', duplicatePage);
     add('Delete this page', '', deletePage, doc.pages.length > 1);
     m.appendChild(document.createElement('hr'));
+    add('Move this page earlier', '', () => movePage(i, i - 1), i > 0);
+    add('Move this page later', '', () => movePage(i, i + 1), i < doc.pages.length - 1);
+    m.appendChild(document.createElement('hr'));
     add(doc.pages[i].section && i > 0 ? 'Join to the section before' : 'Start a new section here', '', () => toggleSection(i), i > 0);
     add('Page numbers…', '', () => { openRibbonMenu('insert', 'pnbtn'); });
     openCtx(x, y);
@@ -9036,7 +9458,7 @@
     hideCtx();
     if (!doc || busy || drag) return;
     const thumb = t.closest && t.closest('.thumb');
-    if (thumb && thumb.opThumb && !masterMode) {
+    if (thumb && thumb.opThumb) { // (on the master page too, 0.4.16)
       cancelTool();
       closeMenus();
       goTo(thumb.opThumb.index);
@@ -9048,6 +9470,13 @@
     cancelTool();
     closeMenus();
     const page = sheetEl.opSheet.index;
+    const line = t.closest('.guideline:not(.fixed):not(.live)');
+    if (line) {
+      commitEdit();
+      if (current !== page) setCurrent(page, true);
+      showGuideCtx(e.clientX, e.clientY, line.dataset.axis, +line.dataset.i);
+      return;
+    }
     const shape = topShape(clicked(e, sheetEl), sheetEl);
     if (current !== page) setCurrent(page, true);
     if (shape && !(sel && sel.page === page && sel.shapes.includes(shape))) select(page, shape);
@@ -10652,6 +11081,56 @@
     return n;
   }
   const chips = (colors) => { const c = mk('span', 'chips'); for (const i of OpenPubSchemes.ACCENTS) { const b = mk('i', ''); b.style.background = colors[i]; c.appendChild(b); } c.setAttribute('aria-hidden', 'true'); return c; };
+  // Schemes of one's own are kept on this computer, by name (0.4.16)
+  const OWN_MOST = 8;
+  function ownSchemes(what) {
+    let l = [];
+    try { l = JSON.parse(localStorage.getItem('openpub.' + what) || '[]'); } catch (e) { /* none */ }
+    if (!Array.isArray(l)) return [];
+    const word = (v) => typeof v === 'string' && v.length > 0 && v.length <= 80;
+    return l.filter((s) => s && word(s.name) && (what === 'schemes' ? Array.isArray(s.colors) && s.colors.length === 8 && s.colors.every(isHex) : word(s.heading) && word(s.body))).slice(0, OWN_MOST);
+  }
+  /** Keeps one, first on the list, in place of one of that name. The same one again under a name
+   * OpenPub made up is the one there is already. When there are too many, the oldest goes: one
+   * with a made-up name before one somebody named. Returns the one kept. */
+  function keepOwn(what, one) {
+    const auto = (s) => /^My (colours|fonts)( \d+)?$/i.test(s.name), key = (s) => (what === 'schemes' ? s.colors.join() : s.heading + '|' + s.body).toLowerCase();
+    const had = ownSchemes(what), same = auto(one) && had.find((s) => key(s) === key(one));
+    if (same) one = same;
+    const l = [one, ...had.filter((s) => s !== same && s.name.toLowerCase() !== one.name.toLowerCase())];
+    while (l.length > OWN_MOST) { let i = l.length - 1; while (i > 0 && !auto(l[i])) i--; l.splice(i || l.length - 1, 1); }
+    try { localStorage.setItem('openpub.' + what, JSON.stringify(l)); } catch (e) { /* not kept */ }
+    return one;
+  }
+  function dropOwn(what, name) {
+    try { localStorage.setItem('openpub.' + what, JSON.stringify(ownSchemes(what).filter((s) => s.name !== name))); } catch (e) { /* stays */ }
+  }
+  /** The box for the name of one's own scheme, with a name nothing has yet in it. */
+  function ownName(what, word) {
+    const l = mk('label', 'ownname', 'Keep it as'), i = mk('input', ''), names = new Set(ownSchemes(what).map((s) => s.name.toLowerCase()));
+    let name = word;
+    for (let n = 2; names.has(name.toLowerCase()); n++) name = word + ' ' + n;
+    Object.assign(i, { type: 'text', id: what + 'name', maxLength: 30, value: name, autocomplete: 'off', spellcheck: false });
+    l.appendChild(i);
+    return l;
+  }
+  /** The part of a menu with one's own schemes, each with a button that forgets it. */
+  function ownRows(pop, what, make, again) {
+    const own = ownSchemes(what);
+    if (!own.length) return;
+    pop.appendChild(mk('h3', '', 'Yours'));
+    const list = mk('div', 'schlist mine');
+    for (const s of own) {
+      const cell = mk('div', 'schmine'), b = make(s), x = mk('button', 'schx', '\u00d7');
+      b.addEventListener('click', () => keepOwn(what, s)); // (one in use stays on the list)
+      x.title = `Forget ${s.name}. Publications that use it stay as they are.`;
+      x.setAttribute('aria-label', 'Forget ' + s.name);
+      x.addEventListener('click', (e) => { e.stopPropagation(); dropOwn(what, s.name); again(); const f = pop.querySelector('.schx, button'); if (f) f.focus(); });
+      cell.append(b, x);
+      list.appendChild(cell);
+    }
+    pop.appendChild(list);
+  }
   /** The Colours menu: the schemes, whether to change every colour, and four colours of one's own. */
   function fillColours() {
     const S = OpenPubSchemes, pop = $('colschpop'), now = doc && doc.scheme && doc.scheme.colors && doc.scheme.colors.length >= 8 && doc.scheme.colors.every(isHex) ? doc.scheme : null;
@@ -10669,16 +11148,18 @@
     // (a Publisher file whose colours follow its scheme changes as in Publisher; a design or a
     // page made without one would hardly change at all)
     all.checked = !S.following(doc);
-    for (const s of S.LIST) {
+    const choice = (s) => {
       const b = mk('button', '');
       b.dataset.scheme = s.name;
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(same(s)));
       b.append(chips(s.colors), s.name);
       b.addEventListener('click', () => { closeMenus(); setColours(s, all.checked); });
-      list.appendChild(b);
-    }
+      return b;
+    };
+    for (const s of S.LIST) list.appendChild(choice(s));
     pop.appendChild(list);
+    ownRows(pop, 'schemes', choice, fillColours);
     const l = mk('label', 'popfield schall');
     l.title = 'Ticked: every colour changes, each staying as light or dark as it was. Not ticked: only what follows the colour scheme changes, as in Publisher. Black, white, greys and pictures stay as they are.';
     l.append(all, 'Change every colour, not just those that follow the scheme');
@@ -10694,14 +11175,16 @@
       f.appendChild(c);
       row.appendChild(f);
     });
+    row.appendChild(ownName('schemes', 'My colours'));
     const go = mk('button', 'primary', 'Use these');
     go.id = 'schownuse';
     go.title = "For example your school's colours";
     go.addEventListener('click', () => {
-      const own = { name: 'your own', colors: S.LIST[0].colors.slice() };
+      const own = { name: $('schemesname').value.trim() || 'My colours', colors: S.LIST[0].colors.slice() };
       S.ACCENTS.forEach((i) => { own.colors[i] = $('schown' + i).value.toLowerCase(); });
+      const kept = keepOwn('schemes', own);
       closeMenus();
-      setColours(own, all.checked);
+      setColours(kept, all.checked);
     });
     row.appendChild(go);
     pop.appendChild(row);
@@ -10715,7 +11198,7 @@
     const list = mk('div', 'schlist');
     list.setAttribute('role', 'radiogroup');
     list.setAttribute('aria-label', 'Font schemes');
-    for (const f of OpenPubSchemes.FONTS.filter((x) => fontInstalled(x.heading) && fontInstalled(x.body))) {
+    const choice = (f) => {
       const b = mk('button', ''), h = mk('span', 'fh', f.heading), t = mk('span', 'fb', f.body);
       h.style.fontFamily = fontCss(f.heading);
       t.style.fontFamily = fontCss(f.body);
@@ -10726,9 +11209,11 @@
       b.setAttribute('aria-checked', String(!!now && now.heading === f.heading && now.body === f.body));
       b.append(h, t);
       b.addEventListener('click', () => { closeMenus(); setFontScheme(f); });
-      list.appendChild(b);
-    }
+      return b;
+    };
+    for (const f of OpenPubSchemes.FONTS.filter((x) => fontInstalled(x.heading) && fontInstalled(x.body))) list.appendChild(choice(f));
     pop.appendChild(list);
+    ownRows(pop, 'fontpairs', choice, fillFontSchemes);
     pop.appendChild(mk('h3', '', 'Your own pair'));
     const row = mk('div', 'schown'), start = now || { heading: 'Cambria', body: 'Calibri' };
     for (const [id, t, v] of [['schfonth', 'Headings', start.heading], ['schfontb', 'The rest', start.body]]) {
@@ -10740,9 +11225,10 @@
       l.appendChild(s);
       row.appendChild(l);
     }
+    row.appendChild(ownName('fontpairs', 'My fonts'));
     const go = mk('button', 'primary', 'Use these');
     go.id = 'schfontuse';
-    go.addEventListener('click', () => { const own = { name: 'your own', heading: $('schfonth').value, body: $('schfontb').value }; closeMenus(); setFontScheme(own); });
+    go.addEventListener('click', () => { const own = { name: $('fontpairsname').value.trim() || 'My fonts', heading: $('schfonth').value, body: $('schfontb').value }; const kept = keepOwn('fontpairs', own); closeMenus(); setFontScheme(kept); });
     row.appendChild(go);
     pop.appendChild(row);
     const p = mk('p', 'note', 'Headings are text in a Title or Heading style, and text a good deal bigger than the rest. Symbols and WordArt keep their fonts.');
@@ -11222,8 +11708,9 @@
     en(['merge'], cs && rangeCells(cellSel).length > 1);
     en(['split'], cs && rangeCells(cellSel).some((c) => c.r1 > c.r0 || c.c1 > c.c0));
     syncCrop();
-    $('undo').disabled = !undoStack.length;
-    $('redo').disabled = !redoStack.length;
+    $('undo').disabled = busy || !undoStack.length;
+    $('redo').disabled = busy || !redoStack.length;
+    syncMail();
     updateTabs();
   }
 
@@ -13408,6 +13895,7 @@
     e.preventDefault();
     clearTimeout(pasteTimer);
     pasteTimer = 0;
+    if (busy) { stillBusy(); return; }
     pasteOnPage(e.clipboardData || window.clipboardData);
   });
   /** With cells selected and no cursor: puts the cursor in the first of them, for words to go there
@@ -13540,64 +14028,92 @@
     // (after a first page that is different, a new page is like the ones that follow)
     const next = i === 0 && firstIsDifferent() ? doc.pages[1] : null;
     if (next) { page.master = next.master; page.shapes = clone(next.shapes.filter((s) => s.from_master)); }
+    giveBg(page, masterEntry(page.master));
     return page;
   }
+  /** A copy of page `i`, with everything on it. */
+  function copyOfPage(i) {
+    const copy = clone(doc.pages[i]);
+    delete copy.section;
+    delete copy.id; // (a link to the page goes to the page itself)
+    // master items stay the master's; the page's own items are new shapes
+    for (const s of copy.shapes) if (!s.from_master) reseq(s);
+    const own = (pg) => pg.shapes.filter((s) => !s.from_master);
+    unlinkCopies(own(doc.pages[i]), own(copy), i);
+    return copy;
+  }
   /** Insert > Page ▾ (0.4.10): several pages at once, after this page or before it. */
-  function insertPages(n, before) {
+  function insertPages(n, before, copies) {
     if (!doc || busy) return;
     n = Math.max(1, Math.min(50, Math.round(n) || 1));
     commitEdit();
+    const sides = sidesKept();
     pushUndo(null);
+    if (copies) { // (0.4.16: this page's things on each of them)
+      const add = Array.from({ length: n }, () => copyOfPage(current)), to = before ? current : current + 1;
+      doc.pages.splice(to, 0, ...add);
+      settleSides(sides);
+      afterPages(to);
+      showNotes([n > 1 ? `${n} copies of the page added.` : 'A copy of the page added.'], 3000);
+      return;
+    }
     const at = before ? current : current + 1, cur = doc.pages[current];
     // (one put before a page has that page's master page; pages already there keep theirs)
     // ("Different first page": the first of them is the front page now, the rest and the old one follow it)
     // (only when that was chosen: a page 1 with a master page of its own for another reason keeps it)
     const front = before && current === 0 && firstIsDifferent() ? masterEntry(masterOf(0)) : null;
     const rest = front && front.first && masterOf(1) > 0 ? doc.pages[1] : null;
-    const like = (_, i) => (rest && i ? { name: '', number: 0, master: rest.master, shapes: clone(rest.shapes.filter((s) => s.from_master)) } : before ? { name: '', number: 0, master: masterOf(current), shapes: clone(cur.shapes.filter((s) => s.from_master)) } : pageAfter(current));
+    const like = (_, i) => {
+      if (!before) return pageAfter(current);
+      const src = rest && i ? rest : cur, pg = { name: '', number: 0, master: src.master, shapes: clone(src.shapes.filter((s) => s.from_master)) };
+      giveBg(pg, masterEntry(pg.master));
+      return pg;
+    };
     const add = Array.from({ length: n }, like);
     doc.pages.splice(at, 0, ...add);
     if (rest) useMaster([n], rest.master);
+    settleSides(sides);
     afterPages(at);
     if (n > 1) showNotes([`${n} pages added.`], 3000);
   }
   function addPage() {
     commitEdit();
+    const sides = sidesKept();
     pushUndo(null);
     doc.pages.splice(current + 1, 0, pageAfter(current));
+    settleSides(sides);
     afterPages(current + 1);
   }
   function duplicatePage() {
     if (!doc) return;
     commitEdit();
+    const sides = sidesKept();
     pushUndo(null);
-    const copy = clone(doc.pages[current]);
-    delete copy.section;
-    delete copy.id; // (a link to the page goes to the page itself)
-    // master items stay the master's; the page's own items are new shapes
-    for (const s of copy.shapes) if (!s.from_master) reseq(s);
-    const own = (pg) => pg.shapes.filter((s) => !s.from_master);
-    unlinkCopies(own(doc.pages[current]), own(copy), current);
-    doc.pages.splice(current + 1, 0, copy);
+    doc.pages.splice(current + 1, 0, copyOfPage(current));
+    settleSides(sides);
     afterPages(current + 1);
   }
   function deletePage() {
     if (doc.pages.length <= 1) return;
     commitEdit();
+    const sides = sidesKept();
     pushUndo(null);
     settleMasters();
     keepMasters([current]);
     passSection(current);
     doc.pages.splice(current, 1);
+    settleSides(sides);
     afterPages(Math.min(current, doc.pages.length - 1));
   }
   function movePage(from, to) {
     if (!doc || from === to || to < 0 || to >= doc.pages.length || from < 0 || from >= doc.pages.length) return;
     commitEdit();
+    const sides = sidesKept();
     pushUndo(null);
     passSection(from);
     const [p] = doc.pages.splice(from, 1);
     doc.pages.splice(to, 0, p);
+    settleSides(sides);
     afterPages(to);
   }
   function renumber() {
@@ -13686,6 +14202,26 @@
     } else n.textContent = list.join(' ');
     n.hidden = false;
     if (!failed) noteTimer = setTimeout(() => { n.hidden = true; }, ms || 12000);
+  }
+  /** A message with buttons on it: `buttons` are [words, hint, what it does]. */
+  function noteWith(msg, buttons, ms) {
+    showNotes([msg], ms);
+    const n = $('notes'), row = mk('div', 'nbtns');
+    n.textContent = '';
+    n.appendChild(mk('div', 'nmsg', msg));
+    for (const [say, hint, fn] of buttons) {
+      const b = mk('button', '', say);
+      b.title = hint;
+      b.addEventListener('click', fn);
+      row.appendChild(b);
+    }
+    n.appendChild(row);
+  }
+  /** Something was exported (0.4.16): said with buttons to open it and to see where it is. */
+  function exported(msg, isFolder) {
+    const go = (cmd) => () => { $('notes').hidden = true; send({ cmd }); };
+    noteWith(msg, isFolder ? [['Open the folder', 'See the pictures in their folder', go('openExported')]]
+      : [['Open', 'Open it in the program this computer uses for such files', go('openExported')], ['Show in folder', 'See where it is, to copy or send it', go('showExported')]], 20000);
   }
   // What to say for the things that can go wrong (the program's own words follow as "Details").
   const ERROR_WORDS = [
@@ -13807,7 +14343,8 @@
       b.setAttribute('aria-pressed', String(on));
       if (on) cur = b;
     }
-    if (pane === 'open') fillRecent();
+    for (const el of document.querySelectorAll('#filebody .apart')) el.hidden = !doc;
+    if (pane === 'open') { fillRecent(); fillUnsaved(); }
     if (pane === 'new') fillNew();
     if ((pane === 'open' || pane === 'new') && !doc) askAssoc(); else $('assocask').hidden = true;
     if (pane === 'info') { fillInfo(); fillTemplateSave(); }
@@ -13864,6 +14401,42 @@
     return e;
   }
 
+  // Open and New can leave this publication where it is (0.4.16)
+  const apart = () => (doc && $('openapart').checked ? { window: true } : {});
+  for (const id of ['openapart', 'newapart']) $(id).addEventListener('change', (e) => { $('openapart').checked = $('newapart').checked = e.target.checked; });
+  function windowOpened() {
+    $('openapart').checked = $('newapart').checked = false;
+    backToPage();
+    showNotes(['It is opening in another window. This publication stays open here.'], 5000);
+  }
+  /** File > Open: work that OpenPub kept when it stopped, or was closed without saving (0.4.16). */
+  async function fillUnsaved() {
+    let list = [];
+    try { list = await (await fetch('unsaved.json?v=' + Date.now())).json(); } catch (e) { list = []; }
+    const box = $('unsaved'), had = box.contains(document.activeElement);
+    box.textContent = '';
+    if (!Array.isArray(list)) list = [];
+    $('unsavedbox').hidden = !list.length;
+    for (const f of list) {
+      const row = mk('div', 'recent');
+      row.setAttribute('role', 'listitem');
+      const open = mk('button', 'openit');
+      open.title = 'Open it again, to look at it and save it';
+      open.appendChild(mk('b', '', f.name));
+      open.appendChild(mk('span', '', `Last changed ${f.when}${f.folder ? ', from ' + f.folder : ', never saved'}`));
+      open.addEventListener('click', () => send({ cmd: 'openUnsaved', path: f.path }));
+      const drop = mk('button', 'forget', '\u00d7');
+      drop.title = 'Delete this work for good';
+      drop.setAttribute('aria-label', `Delete the unsaved work on ${f.name}`);
+      drop.addEventListener('click', () => openAsk({
+        title: `Delete the unsaved work on \u201c${f.name}\u201d?`, text: `It was last changed ${f.when}. It can't be brought back. A saved publication stays as it is.`,
+        yes: 'Delete', yesHint: 'Delete it for good', cancel: 'Cancel', cancelHint: 'Keep it (Esc)',
+      }, (v) => { if (v === 'yes') send({ cmd: 'deleteUnsaved', path: f.path }); }));
+      row.append(open, drop);
+      box.appendChild(row);
+    }
+    if (had) $('open').focus();
+  }
   async function fillRecent() {
     const box = $('recent');
     let list = [];
@@ -13874,22 +14447,32 @@
       return;
     }
     for (const f of list) {
-      const row = mk('div', 'recent' + (f.exists ? '' : ' gone'));
+      const row = mk('div', 'recent' + (f.exists ? '' : ' gone') + (f.pinned ? ' pinned' : ''));
       row.setAttribute('role', 'listitem');
       const open = mk('button', 'openit');
       open.title = f.path;
       open.appendChild(mk('b', '', f.name));
       open.appendChild(mk('span', '', f.exists ? f.folder : f.folder + '  (not found)'));
-      open.addEventListener('click', () => send({ cmd: 'openRecent', path: f.path }));
+      open.addEventListener('click', () => send(Object.assign({ cmd: 'openRecent', path: f.path }, apart())));
       const forget = mk('button', 'forget', '×');
       forget.title = 'Remove from this list';
       forget.setAttribute('aria-label', 'Remove ' + f.name + ' from this list');
       forget.addEventListener('click', () => { send({ cmd: 'forgetRecent', path: f.path }); row.remove(); if (!box.children.length) fillRecent(); });
-      row.appendChild(open);
-      row.appendChild(forget);
+      // (0.4.16: one that is pinned stays at the top of the list)
+      const pin = mk('button', 'pin');
+      pin.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-pin"/></svg>';
+      pin.dataset.path = f.path;
+      pin.title = f.pinned ? 'Pinned: it stays at the top. Click to unpin it' : 'Pin it to the top of this list';
+      pin.setAttribute('aria-label', `Keep ${f.name} at the top of this list`);
+      pin.setAttribute('aria-pressed', String(!!f.pinned));
+      pin.addEventListener('click', () => { pinFocus = f.path; send({ cmd: 'pinRecent', path: f.path, on: !f.pinned }); });
+      row.append(open, pin, forget);
       box.appendChild(row);
+      if (pinFocus === f.path) pin.focus();
     }
+    pinFocus = null;
   }
+  let pinFocus = null; // the file whose pin was clicked: the keyboard stays on it when the list is made again
 
   const MM = 72 / 25.4;
   const NEW_SIZES = [
@@ -13905,57 +14488,78 @@
     ['DL leaflet', 'portrait · 9.9 × 21 cm', 99 * MM, 210 * MM],
     ['Business card', 'landscape · 8.5 × 5.5 cm', 85 * MM, 55 * MM],
   ];
-  /** File > Info: "School template" is there for those who may save into the school's folder (staff). */
-  let tplAgain = '';
+  /** File > Info > Template (0.4.16: for oneself as well; in the school's folder for those who may
+   * save there, staff). */
+  let tplAgain = '', tplSent = '';
   async function fillTemplateSave() {
-    let f = {};
-    try { f = await (await fetch('templatefolder.json?v=' + Date.now())).json(); } catch (e) { f = {}; }
-    const can = !!(doc && f && f.folder && f.writable);
-    $('tplsave').hidden = !can;
-    if (!can) return false;
+    if (!doc) return false;
     $('tplname').value = String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '');
     $('tplsaved').textContent = '';
     tplAgain = '';
+    let f = {};
+    try { f = await (await fetch('templatefolder.json?v=' + Date.now())).json(); } catch (e) { f = {}; }
+    const can = !!(f && f.folder && f.writable);
+    $('tplwherebox').hidden = !can;
+    if (!can) $('tplwhere').value = 'own';
     return true;
   }
-  /** Saves the publication into the school's template folder under the name in the box. A name
-   * that is taken is only replaced when asked a second time. */
+  const listOf = async (file) => { try { const l = await (await fetch(file + '?v=' + Date.now())).json(); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+  /** Saves a copy of the publication as a template under the name in the box. A name that is taken
+   * is only replaced when asked a second time. */
   async function saveTemplate() {
-    const name = $('tplname').value.trim();
+    const name = $('tplname').value.trim(), school = !$('tplwherebox').hidden && $('tplwhere').value === 'school';
     if (!doc || !name) { $('tplname').focus(); return false; }
-    let list = [];
-    try { list = await (await fetch('templates.json?v=' + Date.now())).json(); } catch (e) { list = []; }
-    const taken = list.some((t) => t && typeof t.name === 'string' && t.name.toLowerCase() === name.toLowerCase());
-    if (taken && tplAgain !== name.toLowerCase()) {
-      tplAgain = name.toLowerCase();
+    const list = await listOf(school ? 'templates.json' : 'owntemplates.json');
+    const taken = list.some((t) => t && typeof t.name === 'string' && t.name.toLowerCase() === name.toLowerCase()), key = school + name.toLowerCase();
+    if (taken && tplAgain !== key) {
+      tplAgain = key;
       $('tplsaved').textContent = `There is already a template called "${name}". Click the button again to replace it, or change the name.`;
       return false;
     }
+    const replace = tplAgain === key;
     tplAgain = '';
-    send({ cmd: 'saveTemplate', name, doc: docToSave() });
-    $('tplsaved').textContent = `Saving "${name}" as a school template. From now on, Save in this window changes the template.`;
+    tplSent = key;
+    $('tplsaved').textContent = 'Saving\u2026';
+    send({ cmd: 'saveTemplate', name, school, replace, doc: docToSave() });
     return true;
+  }
+  /** The program's answer. `taken`: nothing was saved, as there is one of that name (a file's name
+   * can't have every sign in it: "Quiz 1/2" is "Quiz 12"). */
+  function templateSaved(name, school, error, taken) {
+    if (taken) {
+      tplAgain = tplSent;
+      $('tplsaved').textContent = `There is already a template called "${name}". Click the button again to replace it, or change the name.`;
+      return;
+    }
+    $('tplsaved').textContent = error ? `The template wasn't saved: ${error}.` : `Saved "${name}". It is under File > New > ${school ? 'From your school' : 'Your templates'}. This publication stays as it was: Save still saves the publication, not the template.`;
   }
   /** The school's template folder (set by IT: app/src/templates.rs) as cards on File > New. */
   async function fillSchool() {
-    let list = [];
-    try { list = await (await fetch('templates.json?v=' + Date.now())).json(); } catch (e) { list = []; }
-    const box = $('schoolcards');
-    box.textContent = '';
-    $('schoolbox').hidden = !list.length;
-    for (const f of list) {
-      if (!f || typeof f.path !== 'string' || typeof f.name !== 'string') continue;
-      const card = mk('button', 'card');
-      const sheet = mk('div', 'sheetbox');
-      sheet.appendChild(mk('div', 'mini', '\u270e'));
-      card.appendChild(sheet);
-      card.appendChild(mk('b', '', f.name));
-      card.appendChild(mk('span', '', /\.pub$/i.test(f.path) ? 'Publisher file' : 'Template'));
-      card.title = `Start from "${f.name}" (a copy: the template stays as it is)`;
-      card.addEventListener('click', () => send({ cmd: 'openTemplate', path: f.path }));
-      box.appendChild(card);
+    for (const [file, boxId, cards] of [['owntemplates.json', 'ownbox', 'owncards'], ['templates.json', 'schoolbox', 'schoolcards']]) {
+      const list = await listOf(file), box = $(cards);
+      box.textContent = '';
+      $(boxId).hidden = !list.length;
+      for (const f of list) {
+        if (!f || typeof f.path !== 'string' || typeof f.name !== 'string') continue;
+        const card = mk('button', 'card'), sheet = mk('div', 'sheetbox');
+        sheet.appendChild(mk('div', 'mini', '\u270e'));
+        card.appendChild(sheet);
+        card.appendChild(mk('b', '', f.name));
+        card.appendChild(mk('span', '', /\.pub$/i.test(f.path) ? 'Publisher file' : 'Template'));
+        card.title = `Start from "${f.name}" (a copy: the template stays as it is)`;
+        card.addEventListener('click', () => send(Object.assign({ cmd: 'openTemplate', path: f.path }, apart())));
+        if (cards !== 'owncards') { box.appendChild(card); continue; }
+        const cell = mk('div', 'owncard'), x = mk('button', 'owndel', '\u00d7');
+        x.title = 'Delete this template';
+        x.setAttribute('aria-label', 'Delete the template ' + f.name);
+        x.addEventListener('click', () => openAsk({
+          title: `Delete the template \u201c${f.name}\u201d?`, text: "Publications made from it stay as they are. It can't be brought back.",
+          yes: 'Delete', yesHint: 'Delete the template', cancel: 'Cancel', cancelHint: 'Keep it (Esc)',
+        }, (v) => { if (v === 'yes') send({ cmd: 'deleteTemplate', path: f.path }); }));
+        cell.append(card, x);
+        box.appendChild(cell);
+      }
     }
-    return list.length;
   }
   function fillNew() {
     const box = $('newcards');
@@ -13973,9 +14577,41 @@
       card.appendChild(sheet);
       card.appendChild(mk('b', '', name));
       card.appendChild(mk('span', '', OpenPubOptions.words(what, prefs.unit).replace(' \u00b7 ', '\n')));
-      card.addEventListener('click', () => send({ cmd: 'new', width: w, height: h }));
+      card.addEventListener('click', () => send(Object.assign({ cmd: 'new', width: w, height: h }, apart())));
       box.appendChild(card);
     }
+    // (0.4.16: any size)
+    const own = mk('button', 'card'), sheet = mk('div', 'sheetbox');
+    own.id = 'newother';
+    own.setAttribute('aria-expanded', 'false');
+    own.setAttribute('aria-controls', 'newown');
+    sheet.appendChild(mk('div', 'mini other', '?'));
+    own.append(sheet, mk('b', '', 'Another size'), mk('span', '', 'type the width\nand height'));
+    own.addEventListener('click', () => {
+      const show = $('newown').hidden;
+      $('newown').hidden = !show;
+      own.setAttribute('aria-expanded', String(show));
+      if (!show) return;
+      $('newwhy').hidden = true;
+      if (!$('neww').value) { $('neww').value = fmtLen(210 * MM); $('newh').value = fmtLen(297 * MM); }
+      $('neww').focus();
+      $('neww').select();
+    });
+    box.appendChild(own);
+    $('newown').hidden = true;
+    $('neww').value = $('newh').value = '';
+  }
+  function newOwnSize() {
+    const [w, h] = ['neww', 'newh'].map((id) => parseLen($(id).value)), bad = [w, h].findIndex((v) => v === null || v < CM * 0.99 || v > 500 * CM);
+    if (bad >= 0) {
+      $('newwhy').textContent = `A page can be from ${fmtLen(CM)} to ${fmtLen(500 * CM)} wide and high.`;
+      $('newwhy').hidden = false;
+      $(['neww', 'newh'][bad]).focus();
+      $(['neww', 'newh'][bad]).select();
+      return;
+    }
+    $('newwhy').hidden = true;
+    send(Object.assign({ cmd: 'new', width: w, height: h }, apart()));
   }
 
   /** With nothing open: the Open page, or New for someone who hasn't opened anything yet. */
@@ -14254,7 +14890,7 @@
         card.appendChild(sheet);
         card.appendChild(mk('b', '', t.name));
         card.appendChild(mk('span', '', t.what));
-        card.addEventListener('click', () => send({ cmd: 'new', width: t.w, height: t.h, template: id }));
+        card.addEventListener('click', () => send(Object.assign({ cmd: 'new', width: t.w, height: t.h, template: id }, apart())));
         cards.appendChild(card);
       }
     }
@@ -14273,6 +14909,8 @@
   async function pagePicture(index, dpi, kind, part) {
     // (`part`: a piece of a page - { from: the publication to draw, crop: { x, y, w, h } in
     // points, clear: no white paper behind it } - for a picture of one shape: shapePictures)
+    // (a poster at 300 dpi can be more than a picture can hold: as sharp as there is room for)
+    if (!part) dpi = Math.min(dpi, 16000 * 72 / Math.max(doc.width, doc.height), Math.sqrt(60e6 / (doc.width * doc.height)) * 72);
     const scale = dpi / 96;
     const wrap = OpenPub.renderPage((part && part.from) || doc, index, { scale, imageUrl });
     if (part && part.clear) for (const pg of wrap.querySelectorAll('.op-page')) pg.style.background = 'transparent';
@@ -14333,11 +14971,31 @@
   // The same pictures can go into a Word document instead, a page each ("pages as pictures"):
   // it looks the same in Word, in Google Docs and on a phone, though its words can't be changed.
   let pagesJob = null;
+  const pictureDpi = () => +$('picdpi').value || 150;
+  /** Whether something is being made already; says so, with the pictures' count. */
+  function stillBusy() {
+    if (pagesJob && pagesJob.running) pagesNote(`Still making the pictures (${pagesJob.done} of ${pagesJob.total}). Wait for them, or press Stop.`);
+    else if (busy) showNotes(['Still busy with the last one. Try again in a moment.'], 5000);
+    return busy || !!pagesJob;
+  }
+  function pagesNote(say) {
+    const at = $('notes').querySelector('.nmsg.pages');
+    if (at && !$('notes').hidden) { at.textContent = say; return; } // (the Stop button stays where it is)
+    noteWith(say, [['Stop', 'Make no more pictures', stopPages]], 3600000);
+    $('notes').querySelector('.nmsg').classList.add('pages');
+  }
+  function stopPages() {
+    const job = pagesJob;
+    if (!job) return;
+    pagesJob = null;
+    send({ cmd: 'pagesStop' });
+    showNotes([job.word ? 'Stopped. No Word document was made.' : job.done ? `Stopped. The first ${job.done === 1 ? 'picture is' : job.done + ' pictures are'} in the folder.` : 'Stopped.'], 7000);
+  }
   function exportPages(kind, word) {
-    if (!doc || busy || pagesJob) return;
+    if (!doc || stillBusy()) return;
     commitEdit();
     const base = String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '');
-    pagesJob = { kind: word ? 'auto' : kind === 'jpg' ? 'jpg' : 'png', dpi: word ? 200 : 150, word: !!word, total: doc.pages.length, running: false };
+    pagesJob = { kind: word ? 'auto' : kind === 'jpg' ? 'jpg' : 'png', dpi: word ? 200 : pictureDpi(), word: !!word, total: doc.pages.length, running: false, done: 0 };
     send({ cmd: 'pagesStart', name: base, total: pagesJob.total, kind: pagesJob.kind, word: !!word, width: doc.width, height: doc.height, path: exportPages.path });
   }
   /** The program's answer: go ahead (a folder is ready) - or stop (none chosen, or a file couldn't be written). */
@@ -14352,14 +15010,16 @@
     try {
       for (let i = 0; i < job.total; i++) {
         if (pagesJob !== job) return; // (stopped)
-        showNotes([`Making picture ${i + 1} of ${job.total}\u2026`], 120000);
+        pagesNote(`Making picture ${i + 1} of ${job.total}\u2026`);
         const data = await pagePicture(i, job.dpi, job.kind);
         if (pagesJob !== job) return;
         // (a Word document keeps the page's words as its picture's description, for screen readers)
         send({ cmd: 'savePage', n: i + 1, data, words: job.word ? plainText(doc.pages[i].shapes).slice(0, 8000) : '' });
+        job.done = i + 1;
         await new Promise((r) => setTimeout(r, 0));
       }
     } catch (e) {
+      if (pagesJob !== job) return;
       send({ cmd: 'pagesStop' });
       showNotes(['The pictures could not be made: ' + e], 0, true);
     } finally {
@@ -14368,15 +15028,22 @@
       updateButtons();
     }
   }
-  async function exportPng() {
-    if (!doc || busy) return;
+  async function exportPng(kind) {
+    if (!doc || stillBusy()) return;
     commitEdit();
+    const at = current, name = `${String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '')} - page ${at + 1}`;
+    busy = true;
+    updateButtons();
+    showNotes(['Making the picture\u2026'], 120000);
     try {
-      const data = await pagePng(current, 150);
-      const base = String(doc.name || 'Publication').replace(/\.[a-z]+$/i, '');
-      send({ cmd: 'savePng', data, name: `${base} - page ${current + 1}`, path: exportPng.path });
+      const data = await pagePicture(at, pictureDpi(), kind === 'jpg' ? 'jpg' : 'png');
+      showNotes([]);
+      send({ cmd: 'savePng', data, name, path: exportPng.path });
     } catch (e) {
       showNotes(['The picture could not be made: ' + e]);
+    } finally {
+      busy = false;
+      updateButtons();
     }
   }
 
@@ -14686,6 +15353,7 @@
     } catch (e) {
       data = { error: 'Could not read the document: ' + e };
     }
+    if (!data.error && pagesJob) { pagesJob = null; send({ cmd: 'pagesStop' }); $('notes').hidden = true; }
     version++;
     if (data.error) {
       showNotes([data.error]);
@@ -14700,6 +15368,10 @@
       startScreen();
       return;
     }
+    // (which pages go in a PDF was chosen for the publication before)
+    $('pdfwhich').value = 'all';
+    $('pdfpages').value = '';
+    $('pdfpages').hidden = $('pdfwhy').hidden = true;
     // (installed fonts CSS can't find by the publication's name, before anything is measured)
     try { await OpenPub.prepareFonts(data); } catch (e) { /* drawn with a stand-in, as before */ }
     doc = data;
@@ -14731,6 +15403,11 @@
     borderImages.clear();
     textureImages.clear();
     unsavedSince = 0;
+    // (the list of a mail merge stays for the next publication; its preview and its pictures,
+    // which were put with the last one, don't, 0.4.16)
+    mail.at = null;
+    mail.pics = null;
+    OpenPub.mergeRow = OpenPub.mergePicture = null;
     $('savebar').hidden = true;
     if (masterMode) setMasterMode(false);
     nextSeq = Math.max(1000000, maxSeq(doc) + 1);
@@ -15155,7 +15832,7 @@
   }
   /** File > Export > Word document: `same` for the one whose pages look as they do here. */
   async function exportDocx(same) {
-    if (!doc || busy) return;
+    if (!doc || stillBusy()) return;
     if (!same) { send({ cmd: 'docx', doc: forWord(docJson()), path: exportDocx.path }); return; }
     commitEdit();
     showNotes(['Making the Word document\u2026'], 120000);
@@ -15256,6 +15933,8 @@
     const place = (el, link) => {
       const sheet = el.closest('.sheet'), slot = el.closest('[data-page]');
       const to = pageOfLink(link, sheet ? sheets.findIndex((s) => s && s.el === sheet) : slot ? slot.dataset.page - 1 : current);
+      // (in a booklet: the page's place on its sheet of paper)
+      if (to >= 0 && slot && !sheet) { const t = root.querySelector(`.bslot[data-page="${to + 1}"]`); if (!t) return null; t.id = 'op-sheet-b' + (to + 1); return '#' + t.id; }
       if (to < 0 || !sheets[to] || !sheets[to].el) return null;
       if (!sheets[to].el.id) sheets[to].el.id = 'op-sheet-' + (doc.pages[to].id || 'at' + to);
       return '#' + sheets[to].el.id;
@@ -15286,7 +15965,7 @@
     }
   }
   function printAll() {
-    if (!doc || busy) return;
+    if (!doc || stillBusy()) return;
     // (photos at 300 dpi for the size they're printed, not the camera's: a smaller, quicker job
     // for the printer)
     busy = true;
@@ -15311,12 +15990,36 @@
     } catch (e) { console.error(e); /* (a PDF without them is better than none) */ }
     send({ cmd: 'pdf', width, height, path });
   }
-  function exportPdf() {
-    if (!doc || busy) return;
+  const PDF_PICTURES = { small: 110, usual: 220, best: 350 };
+  /** What is chosen under PDF: { pages (null: all of them), dpi }, or null when the pages typed
+   * aren't pages of this publication. */
+  function pdfChoice() {
+    const which = $('pdfwhich').value, why = $('pdfwhy');
+    const pages = which === 'some' ? readPages($('pdfpages').value) : which === 'this' ? [current] : null;
+    why.hidden = !(which === 'some' && !pages);
+    if (!why.hidden) { why.textContent = badPages(); $('pdfpages').focus(); $('pdfpages').select(); return null; }
+    return { pages, dpi: PDF_PICTURES[$('pdfpics').value] || PDF_DPI };
+  }
+  /** Only these of the pages laid out for printing (0.4.16): the others take no paper, and what
+   * was linked to them is no link. */
+  function printOnly(pages) {
+    const keep = new Set(pages), real = sheets.filter((s) => s && doc.pages[s.index] && !isPark(s.index));
+    let last = null;
+    for (const s of real) if (keep.has(s.index)) last = s; else s.el.classList.add('leftout');
+    if (last) last.el.classList.add('lastout');
+    const gone = new Set(real.filter((s) => !keep.has(s.index) && s.el.id).map((s) => '#' + s.el.id));
+    for (const link of pagesEl.querySelectorAll('a.op-printlink')) if (gone.has(link.getAttribute('href'))) link.replaceWith(...link.childNodes);
+  }
+  function exportPdf(what) {
+    if (!doc || stillBusy()) return;
+    const o = Object.assign({ pages: null, dpi: PDF_DPI }, what);
     // a PDF to send or hand in: pictures at 220 dpi for the size they are shown at, not the
     // camera's full size (a booklet of photos was 40 MB)
     busy = true;
-    preparePictures(PDF_DPI).then(preparePrint).then(() => sendPdf(doc.width, doc.height, exportPdf.path, pagesEl));
+    preparePictures(o.dpi).then(preparePrint).then(() => {
+      if (o.pages && o.pages.length < doc.pages.length) printOnly(o.pages);
+      sendPdf(doc.width, doc.height, exportPdf.path, pagesEl);
+    });
   }
   const PDF_DPI = 220;
   const PRINT_DPI = 300;
@@ -15356,22 +16059,30 @@
   // ---- booklets ---------------------------------------------------------------------------------
   // Pages two to a side of a sheet, in the order for folding the printed stack in half: sheet i has
   // pages n-1-2i and 2i on its front and 2i+1 and n-2-2i on its back (n: the pages, made up to a
-  // multiple of 4 with blanks). Pages bigger than A5 are printed smaller, on A4 paper.
-  const A4_LAND = [841.89, 595.28];
-  function bookletPlan() {
+  // multiple of 4 with blanks). The paper is chosen (0.4.16): pages that are too big for it are
+  // printed smaller, and round smaller ones there are marks to cut along.
+  const BOOK_PAPERS = [['a4', 'A4', 841.89, 595.28], ['a3', 'A3', 1190.55, 841.89], ['cut', 'Two pages wide', 0, 0]];
+  let bookPaper = 'a4';
+  try { const v = localStorage.getItem('openpub.bookpaper'); if (BOOK_PAPERS.some((p) => p[0] === v)) bookPaper = v; } catch (e) { /* A4 */ }
+  function setBookPaper(v) {
+    if (!BOOK_PAPERS.some((p) => p[0] === v)) return;
+    bookPaper = v;
+    try { localStorage.setItem('openpub.bookpaper', v); } catch (e) { /* not remembered */ }
+    bookletInfo();
+  }
+  function bookletPlan(on) {
     const n = Math.ceil(doc.pages.length / 4) * 4;
     const sides = [];
     for (let i = 0; i < n / 4; i++) {
       sides.push([n - 1 - 2 * i, 2 * i]);
       sides.push([2 * i + 1, n - 2 - 2 * i]);
     }
-    let pw = 2 * doc.width, ph = doc.height, k = 1;
-    if (pw > A4_LAND[0] + 2 || ph > A4_LAND[1] + 2) {
-      k = Math.min(A4_LAND[0] / pw, A4_LAND[1] / ph);
-      pw = A4_LAND[0];
-      ph = A4_LAND[1];
-    }
-    return { n, sides, paper: [pw, ph], k };
+    const two = [2 * doc.width, doc.height], id = on || bookPaper, p = BOOK_PAPERS.find((x) => x[0] === id) || BOOK_PAPERS[0];
+    // (the same size, give or take a hair: the paper is the pages', so nothing is scaled)
+    const same = p[2] && Math.abs(two[0] - p[2]) <= 2 && Math.abs(two[1] - p[3]) <= 2;
+    const paper = !p[2] || same ? two : [p[2], p[3]];
+    const k = Math.min(1, paper[0] / two[0], paper[1] / two[1]);
+    return { n, sides, paper, k, on: p[1], marks: paper[0] - two[0] * k > 30 || paper[1] - two[1] * k > 30 };
   }
   /** File > Print and Export: what a booklet of this publication takes, which of its pages are
    * blank (the pages are made up to a multiple of 4 at the end, as Publisher does) and a map of
@@ -15381,7 +16092,19 @@
     const b = bookletPlan();
     const pages = doc.pages.length;
     const blanks = b.n - pages;
-    const paper = b.k < 1 ? 'A4 paper (landscape), with each page printed smaller' : `paper ${fmtLen(b.paper[0], true)} × ${fmtLen(b.paper[1], true)} ${prefs.unit}`;
+    const sized = (x) => `${fmtLen(x.paper[0], true)} × ${fmtLen(x.paper[1], true)} ${prefs.unit}`;
+    const how = (x) => (x.k < 1 ? `each page printed smaller, at ${Math.round(x.k * 100)}%` : x.marks ? 'each page at its real size, with marks to cut along' : 'each page at its real size');
+    for (const id of ['bookpaper', 'pdfbookpaper']) {
+      const list = $(id);
+      list.textContent = '';
+      for (const p of BOOK_PAPERS) {
+        const x = bookletPlan(p[0]), o = mk('option', '', p[0] === 'cut' ? `Paper ${sized(x)}: two pages exactly` : `${p[1]}: ${how(x)}`);
+        o.value = p[0];
+        list.appendChild(o);
+      }
+      list.value = bookPaper;
+    }
+    const paper = bookPaper === 'cut' ? `paper ${sized(b)}, ${how(b)}` : `${b.on} paper (landscape), ${how(b)}`;
     const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
     $('bookinfo').textContent = `${s(pages, 'page')} on ${s(b.n / 4, 'sheet')} of ${paper}${blanks ? `; ${s(blanks, 'blank page')} at the end (see below)` : ''}.`;
     $('pdfbookinfo').textContent = `The pages two to a side, ready to print on both sides and fold (see File > Print).${blanks ? ` ${s(blanks, 'blank page')} at the end.` : ''}`;
@@ -15465,6 +16188,14 @@
         }
         side.appendChild(slot);
       }
+      if (b.marks) {
+        // where to cut: a short line at the ends of every edge
+        side.style.position = 'relative';
+        const w = 2 * doc.width * b.k, h = doc.height * b.k, x = (b.paper[0] - w) / 2, y = (b.paper[1] - h) / 2, long = 10;
+        const mark = (l, t, mw, mh) => { if (l < 0 || t < 0 || l + mw > b.paper[0] || t + mh > b.paper[1]) return; const d = mk('div', 'cutmark'); d.style.cssText = `left:${l}pt;top:${t}pt;width:${mw}pt;height:${mh}pt`; side.appendChild(d); };
+        for (const cx of [x, x + w]) for (const cy of [y - long - 3, y + h + 3]) mark(cx - 0.25, cy, 0.5, long);
+        for (const cy of [y, y + h]) for (const cx of [x - long - 3, x + w + 3]) mark(cx, cy - 0.25, long, 0.5);
+      }
       box.appendChild(side);
     }
     for (const w of finish) {
@@ -15485,7 +16216,7 @@
     return loadPictures(box).then((pages) => notePictures(pages, failed)).then(() => b);
   }
   function printBooklet() {
-    if (!doc || busy) return;
+    if (!doc || stillBusy()) return;
     busy = true;
     preparePictures(PRINT_DPI).then(prepareBooklet).then(() => {
       window.addEventListener('afterprint', () => printRestore && printRestore(), { once: true });
@@ -15493,7 +16224,7 @@
     });
   }
   function exportBookletPdf() {
-    if (!doc || busy) return;
+    if (!doc || stillBusy()) return;
     busy = true;
     preparePictures(PDF_DPI).then(prepareBooklet).then((b) => sendPdf(b.paper[0], b.paper[1], exportBookletPdf.path, document.querySelector('.bside').parentElement));
   }
@@ -15553,6 +16284,7 @@
     }
     if (sizes.map(String).includes(was)) list.value = was;
     const c = posterChoice(), b = posterPlan(c.paper, c.across);
+    $('posterpage').value = String(c.page + 1); // (a page there isn't: the nearest one, 0.4.16)
     $('posterinfo').textContent = `${b.cols * b.rows} sheets of ${c.paper.toUpperCase()}, ${b.cols} across and ${b.rows} down${b.paper[0] > b.paper[1] ? ', landscape' : ''}. The finished poster is ${cmOf(b.w)} × ${cmOf(b.h)} ${prefs.unit}.`;
     const map = $('postermap'), ks = Math.min(260 / doc.width, 260 / doc.height), z = ks / b.k;
     map.textContent = '';
@@ -15632,7 +16364,7 @@
   }
   /** Prints the poster chosen, or saves it as a PDF. Pictures are sent for their size on the poster. */
   function doPoster(pdf) {
-    if (!doc || busy) return;
+    if (!doc || stillBusy()) return;
     const c = posterChoice(), b = posterPlan(c.paper, c.across);
     hideFile();
     busy = true;
@@ -15675,7 +16407,7 @@
     $('sheetsinfo').textContent = n < 2 ? `These pages are too big to go side by side on ${paper.toUpperCase()}.` : `${b.cols} across and ${b.rows} down: ${n} to a sheet${b.paper[0] > b.paper[1] ? ', landscape' : ''}. ${s === 1 ? '1 sheet' : s + ' sheets'} of ${paper.toUpperCase()}.${b.tight ? ' The pages go up to the edge of the paper, where most printers leave a thin white strip.' : ''}${(b.cols > 1 && b.y < 15) || (b.rows > 1 && b.x < 15) ? ' There is no room for cutting marks: cut between the pages.' : ''}`;
     $('sheetsfulllab').hidden = !more;
     if (more) $('sheetsfulln').textContent = `Use the whole sheet: ${more} to a sheet`;
-    $('sheetsgo').disabled = $('sheetspdf').disabled = n < 2 || busy;
+    $('sheetsgo').disabled = $('sheetspdf').disabled = n < 2;
   }
   function prepareSheets(b, pages) {
     commitEdit();
@@ -15734,7 +16466,7 @@
     return loadPictures(box).then((p) => notePictures(p, [...new Set(failed)]));
   }
   function doSheets(pdf) {
-    if (!doc || busy) return;
+    if (!doc || stillBusy()) return;
     const b = sheetsPlan($('sheetspaper').value, $('sheetsfull').checked), pages = sheetsPages(b, $('sheetswhat').value === 'same');
     if (b.cols * b.rows < 2) return;
     hideFile();
@@ -15751,12 +16483,15 @@
   const on = (id, fn) => $(id).addEventListener('click', fn);
   const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
   const onChange = (id, fn) => $(id).addEventListener('change', (e) => { fn(e.target.value, e); if (e.target.type === 'text' && e.target.closest('#bar')) settled(e.target); });
-  on('open', () => send({ cmd: 'open' }));
+  on('open', () => send(Object.assign({ cmd: 'open' }, apart())));
   on('save', () => save(false));
   on('fsave', () => { backToPage(); save(false); });
   on('saveas', () => { backToPage(); save(true); });
-  on('pdf', () => { hideFile(); exportPdf(); });
+  on('pdf', () => { const what = pdfChoice(); if (!what) return; hideFile(); exportPdf(what); });
+  onChange('pdfwhich', (v) => { $('pdfpages').hidden = v !== 'some'; $('pdfwhy').hidden = true; if (v === 'some') $('pdfpages').focus(); });
+  $('pdfpages').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('pdf').click(); } });
   on('png', () => { hideFile(); exportPng(); });
+  on('jpg', () => { hideFile(); exportPng('jpg'); });
   on('assocyes', () => { $('assocask').hidden = true; send({ cmd: 'assocAnswer', yes: true }); });
   on('assocno', () => { $('assocask').hidden = true; send({ cmd: 'assocAnswer', yes: false }); });
   on('docx', () => { if (!doc) return; hideFile(); exportDocx(false); });
@@ -15785,11 +16520,18 @@
   onChange('postersize', () => posterInfo(false));
   on('postergo', () => doPoster(false));
   on('posterpdf', () => doPoster(true));
+  onChange('bookpaper', setBookPaper);
+  onChange('pdfbookpaper', setBookPaper);
   on('pdfbook', () => { hideFile(); exportBookletPdf(); });
   on('assoc', () => send({ cmd: 'associate' }));
   on('optfolderset', () => send({ cmd: 'optionFolder' }));
   on('optfolderx', () => { send({ cmd: 'option', key: 'folder', value: null }); $('optfolderset').focus(); });
-  on('optreset', () => { send({ cmd: 'option', reset: true }); announce('The usual settings are back.'); });
+  on('optreset', () => openAsk({
+    title: 'Put the usual settings back?', text: "Every choice on this page goes back to how it was when OpenPub was new. Your publications aren't changed.",
+    yes: 'Put them back', yesHint: 'All of the settings on this page', cancel: 'Cancel', cancelHint: 'Leave them as they are (Esc)',
+  }, (v) => { if (v === 'yes') { send({ cmd: 'option', reset: true }); showNotes(['The usual settings are back.'], 4000); } }));
+  on('newgo', newOwnSize);
+  for (const id of ['neww', 'newh']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); newOwnSize(); } });
   // File > Options: which OpenPub this is, and the licences (asked for only when wanted: long)
   fetch('about.json').then((r) => r.json()).then((a) => {
     $('about').textContent = `OpenPub ${a.version} opens Microsoft Publisher files and makes publications of its own. It is free software under the MIT licence: anyone may use it, copy it and change it.`;
@@ -15953,6 +16695,7 @@
   on('maillist', listCommand);
   on('listok', () => answerList(true));
   on('listcancel', () => answerList(false));
+  on('listoff', removeList);
   on('listfile', () => $('listpick').click());
   $('listtext').addEventListener('input', sayList);
   $('listpick').addEventListener('change', async (e) => {
@@ -15993,6 +16736,8 @@
   on('mailskip', leaveOut);
   $('mailfind').addEventListener('click', () => { if ($('mailfindpop').hidden) { $('mailfindq').value = ''; fillFound(); setTimeout(() => $('mailfindq').focus(), 0); } }, true);
   $('mailfindq').addEventListener('input', fillFound);
+  for (const [id, what] of [['mailonly', 'others'], ['mailnone', 'these'], ['mailall', 'back']]) $(id).addEventListener('click', (e) => { e.stopPropagation(); leaveMany(what); if ($(id).disabled) $('mailfindq').focus(); });
+  $('mailsort').addEventListener('change', (e) => sortList(e.target.value));
   on('mailback', () => showPerson(Math.max(0, (mail.at || 0) - 1)));
   on('mailnext', () => showPerson(Math.min(mail.list.rows.length - 1, (mail.at || 0) + 1)));
   $('fieldbtn').addEventListener('click', fillFields, true);
@@ -16047,12 +16792,23 @@
   on('fliph', () => flipSel('h'));
   on('flipv', () => flipSel('v'));
   // Page: setup, background, border
-  onChange('pgsize', (v) => { if (v !== 'custom' && doc) { const [a, b] = PAGE_SIZES[v]; const land = doc.width > doc.height; setPageSize(land ? b : a, land ? a : b); } });
+  onChange('pgsize', (v) => {
+    if (!doc) return;
+    if (v !== 'custom') { const [a, b] = PAGE_SIZES[v], land = doc.width > doc.height; setPageSize(land ? b : a, land ? a : b); return; }
+    // (0.4.16: it did nothing: the two boxes beside it are the ones to type in - and what is typed
+    // must not go into the text that was being typed before)
+    typingAway = null;
+    syncPageUi();
+    $('pgw').focus();
+    $('pgw').select();
+    showNotes(['Type the width, press Tab, type the height and press Enter.'], 6000);
+  });
   on('pgport', () => doc && doc.width > doc.height && setPageSize(doc.height, doc.width));
   on('pgland', () => doc && doc.height > doc.width && setPageSize(doc.height, doc.width));
   const pageLen = (id) => { const v = parseLen($(id).value); return v !== null && v >= CM * 0.99 && v <= 500 * CM ? v : null; };
-  onChange('pgw', () => { const v = pageLen('pgw'); if (doc && v) setPageSize(v, doc.height); else syncPageUi(); });
-  onChange('pgh', () => { const v = pageLen('pgh'); if (doc && v) setPageSize(doc.width, v); else syncPageUi(); });
+  const badSize = () => { syncPageUi(); if (doc) showNotes([`A page can be from ${fmtLen(CM)} to ${fmtLen(500 * CM)} wide and high.`], 6000, true); };
+  onChange('pgw', () => { const v = pageLen('pgw'); if (doc && v) setPageSize(v, doc.height); else badSize(); });
+  onChange('pgh', () => { const v = pageLen('pgh'); if (doc && v) setPageSize(doc.width, v); else badSize(); });
   $('pgbg').addEventListener('change', (e) => setPageBackground(e.target.value));
   on('pgbgnone', () => setPageFill(null));
   // (a gradient or a picture behind the page goes with it)
@@ -16185,7 +16941,7 @@
   on('inspage', addPage);
   on('insblank', () => { closeMenus(); addPage(); });
   on('insdup', () => { closeMenus(); duplicatePage(); });
-  on('insmany', () => { closeMenus(); insertPages(num('inscount'), $('inswhere').value === 'before'); });
+  on('insmany', () => { closeMenus(); insertPages(num('inscount'), $('inswhere').value === 'before', $('inswith').value === 'copy'); });
   on('tblinsert', () => { closeMenus(); addTable(num('tblrows'), num('tblcols')); });
   // point at the size of the table, then click
   (function tableGrid() {
@@ -16230,6 +16986,18 @@
   $('mastersbtn').addEventListener('click', fillMasters, true);
   on('masternew', () => { closeMenus(); newMaster(); });
   on('masterall', () => { closeMenus(); applyMaster(doc.pages.map((p, i) => i), masterOf(current)); });
+  on('masterright', () => { closeMenus(); applySide('right'); });
+  on('masterleft', () => { closeMenus(); applySide('left'); });
+  $('masterpagesgo').addEventListener('click', (e) => { e.stopPropagation(); applyMasterToPages(); });
+  $('masterpages').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); applyMasterToPages(); } });
+  on('mastercopy', () => { closeMenus(); copyMaster(); });
+  on('masterdel', () => { closeMenus(); deleteMaster(masterOf(current)); });
+  $('masterren').addEventListener('click', (e) => { e.stopPropagation(); showMasterRename($('masterrenbox').hidden); });
+  $('masterrenok').addEventListener('click', (e) => { e.stopPropagation(); renameMasterFromMenu(); });
+  $('masterrenname').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); renameMasterFromMenu(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showMasterRename(false); $('masterren').focus(); }
+  });
   on('masterfirst', () => { closeMenus(); setDifferentFirst(!firstIsDifferent()); });
   $('mfirst').addEventListener('change', () => {
     setDifferentFirst($('mfirst').checked);
@@ -16401,6 +17169,8 @@
   for (const b of document.querySelectorAll('#textfxpop [data-tfx]')) b.addEventListener('click', () => { closeMenus(); textEffect(b.dataset.tfx); });
   for (const b of document.querySelectorAll('#textfxpop [data-track]')) b.addEventListener('click', () => { closeMenus(); format({ tracking: +b.dataset.track }); });
   on('wordguide', guideCommand);
+  on('gposok', () => answerGuidePos('ok'));
+  on('gposcancel', () => answerGuidePos('cancel'));
   on('guideok', () => answerGuide('ok'));
   on('guidedel', () => answerGuide('remove'));
   on('guidecancel', () => answerGuide('cancel'));
@@ -16449,6 +17219,8 @@
     if (t.type !== 'checkbox') e.preventDefault();
     if (t.id === 'tblrows' || t.id === 'tblcols') { $('tblinsert').click(); return; }
     if (t.id === 'inscount') { $('insmany').click(); return; }
+    if (t.id === 'schemesname') { $('schownuse').click(); return; }
+    if (t.id === 'fontpairsname') { $('schfontuse').click(); return; }
     if (t.id === 'mailfindq') { const b = $('mailfindlist').querySelector('button'); if (b) b.click(); return; }
     if (t.closest('.pop')) t.blur();
     else view.focus({ preventScroll: true });
@@ -16669,6 +17441,7 @@
     if (linkAskOpen()) { linkKey(e); return; }
     if (guideAskOpen()) { askBoxKey('guideask', answerGuide, e); return; }
     if (tabAskOpen()) { askBoxKey('tabask', answerTabs, e); return; }
+    if (gposAskOpen()) { askBoxKey('gposask', answerGuidePos, e); return; }
     if (altAskOpen()) { altKey(e); return; }
     if (qrAskOpen()) { qrKey(e); return; }
     if (calAskOpen()) { calKey(e); return; }
@@ -16681,10 +17454,11 @@
     if (e.key === 'F3' && e.shiftKey) { e.preventDefault(); if (doc && !fileOpen() && !editing) cycleCase(); return; }
     if (e.key === 'F7') { e.preventDefault(); if (doc && !fileOpen() && !busy) showSpelling(); return; }
     if (e.key === 'Escape' && document.querySelector('.pop:not([hidden])')) { closeMenus(); return; }
-    if (ctrl && key === 'o') { e.preventDefault(); send({ cmd: 'open' }); return; }
+    // (the tick for a new window counts while it can be seen)
+    if (ctrl && key === 'o') { e.preventDefault(); send(Object.assign({ cmd: 'open' }, fileOpen() && (!$('fp-open').hidden || !$('fp-new').hidden) ? apart() : {})); return; }
     if (ctrl && key === 'n') { e.preventDefault(); showFile('new'); return; }
     if (ctrl && (key === 'f' || key === 'h') && doc && !fileOpen()) { e.preventDefault(); showFind(key === 'h'); return; }
-    if (ctrl && e.shiftKey && (e.key === '>' || e.key === '<') && doc && !fileOpen()) { e.preventDefault(); stepSize(e.key === '>' ? 1 : -1); return; }
+    if (ctrl && e.shiftKey && (e.key === '>' || e.key === '<') && doc && !fileOpen()) { e.preventDefault(); if (busy) stillBusy(); else stepSize(e.key === '>' ? 1 : -1); return; }
     if (fileOpen()) {
       // the File screen is in front: only its own keys work
       if (e.key === 'Escape' && doc) { e.preventDefault(); backToPage(); }
@@ -16703,8 +17477,8 @@
     if (e.key === 'F10' && e.altKey && !ctrl) { e.preventDefault(); if (doc) showObjects(!objOpen()); return; }
     const t = e.target;
     if (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t.tagName === 'SELECT' && !((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)))) return;
-    if (e.key === 'Enter' && !ctrl && tool && tool.kind === 'clear' && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) clearAt(null); return; }
-    if (e.key === 'Enter' && !ctrl && tool && ['text', 'line', 'shape'].includes(tool.kind) && !drag && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) placeByKey(); return; }
+    if (e.key === 'Enter' && !ctrl && tool && tool.kind === 'clear' && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) { if (busy) stillBusy(); else clearAt(null); } return; }
+    if (e.key === 'Enter' && !ctrl && tool && ['text', 'line', 'shape'].includes(tool.kind) && !drag && (t === document.body || view.contains(t))) { e.preventDefault(); if (!e.repeat) { if (busy) stillBusy(); else placeByKey(); } return; }
     // the Menu key, or Shift+F10: the menu of what is selected, beside it; else the page's (0.4.13)
     if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !ctrl && !e.altKey)) && doc && !busy && !drag) {
       if (t.closest && t.closest('#ctxmenu, .thumb')) return;
@@ -16731,6 +17505,9 @@
       if (thumbs[current]) thumbs[current].el.focus({ preventScroll: true });
       return;
     }
+    // nothing changes while pictures, a PDF or a printout are being made of the pages (0.4.16)
+    if (busy && doc && ((ctrl && (/^[zydgxvbiu]$/.test(key) || key in ALIGN_KEYS || e.code === 'BracketRight' || e.code === 'BracketLeft'))
+      || (!!sel && (['Delete', 'Backspace', 'F2', 'Enter'].includes(e.key) || e.key.startsWith('Arrow') || (!ctrl && e.key.length === 1 && e.key !== ' '))))) { e.preventDefault(); stillBusy(); return; }
     if (ctrl && key === 'z') { e.preventDefault(); restore(e.shiftKey ? redoStack : undoStack, e.shiftKey ? undoStack : redoStack); return; }
     if (ctrl && key === 'y') { e.preventDefault(); restore(redoStack, undoStack); return; }
     if (ctrl && key === 'd') { e.preventDefault(); duplicate(); return; }
@@ -16845,7 +17622,7 @@
 
   window.OpenPubApp = {
     // (what the key tips need: web/keytips.js)
-    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || tabAskOpen() || altAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
+    keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || gposAskOpen() || tabAskOpen() || altAskOpen() || calAskOpen() || qrAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
     merged: (path) => { mail.made = path; },
     mergePictures,
@@ -16864,6 +17641,12 @@
     askUnsaved,
     question,
     note: (msg, ms) => showNotes([msg], ms || 6000),
+    exported,
+    windowOpened,
+    unsavedList: fillUnsaved,
+    templateSaved,
+    templatesChanged: fillSchool,
+    recentChanged: fillRecent,
     saved: (name, path) => {
       if (doc) { doc.name = name; if (path) doc.path = path; delete doc.newer; }
       dirty = true; // force the title refresh below
@@ -16932,10 +17715,10 @@
       posterPlan, posterSizes, posterInfo, preparePoster, doPoster,
       showObjects, fillObjects, objShapes, objName, hideObject, lockObject, showAllObjects,
       cropPic, selPics, setPicStyle, setPicBorder, armClear, clearAt, clearColour, panBy,
-      fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate,
+      fixFinding, addQr, qrCommand, answerQr, fillTemplateSave, saveTemplate, setBookPaper, stopPages, sortList, leaveMany, removeList, pdfChoice,
       fillSchool, editHeaderFooter, findHeaderFooter, setPageNumber, pageNumberPlace, setFirstNumber,
       insertPages, picturePixels, wordArtOf, WA_LOOKS, fillWordArt, pasteTable, setPageFill, textureBackground, pictureToBackground, askBackground, applyGuideLayout, setSnap, snapTo, insertAddress, addressLines, mailRows, goPerson, leaveOut, pasteOnPage,
-      addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
+      addShape, current: () => current, masterOf, masterList, masterItems, applyMaster, applySide, masterPair, sidesKept, readPages, renameMaster, copyMaster, deleteMaster, masterEntry, ownSchemes, askGuidePos, answerGuidePos, newMaster, setDifferentFirst, firstIsDifferent, layoutOf, setLayout, columnGuides, addGuide, removeGuide, removeAllGuides, guidesOf, setGuidesShown, drawGuides,
       addStyle, renameStyle, deleteStyle, applyStyle, clearStyle, updateStyle, styleNow: currentStyle, styleLook, styleNames, fillStyles,
       setHighlight, toggleHighlight, clearLook, linkCommand, answerLink, linkAt, keepTextOnly, pasteChip: () => pasteChip.plain, pastedLook, insertParas, caretNow, setPageBorder, bordersOf, borderKey, borderEverywhere,
       findMatches, findNext, findElsewhere, differing, setUnderline, setBulletSize, setListGap, setListStart, setIndent, numberNow, setTextLang, signOf, replaceOne, replaceAll, showFind, hideFind, stepSize, toggleScript, replaceRange,
@@ -16943,7 +17726,7 @@
       quiet: (v) => { quiet = !!v; }, holdSends: (on) => { heldSends = on ? [] : null; }, sent: () => heldSends, toLocal, gridHit, rowEdges,
       clean: () => setDirty(false),
       setBorderArt, setBorderSize, docBorders,
-      bookletPlan, prepareBooklet, exportBookletPdf, printRestore: () => printRestore && printRestore(), loadPictures, lastMissing: () => lastMissing,
+      flowOnPages, foundRows, keepOwn, preparePrint, bookletPlan, prepareBooklet, exportBookletPdf, printRestore: () => printRestore && printRestore(), loadPictures, lastMissing: () => lastMissing,
       // (printing as printAll does it, without the print dialog)
       preparePrintPictures: () => preparePictures(PRINT_DPI).then(preparePrint),
       preparePdfPictures: () => preparePictures(PDF_DPI).then(preparePrint), pdfSplit: () => pdfSplit,

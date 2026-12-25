@@ -150,7 +150,8 @@
     <symbol id="i-zoompage" viewBox="0 0 16 16"><path d="M9 1.5H2.5v13H7"/><circle cx="10" cy="8.6" r="3.3"/><path d="M12.4 11l2.4 2.6"/></symbol>
     <symbol id="i-zoomwide" viewBox="0 0 16 16"><path d="M1.5 2.5v11M14.5 2.5v11M3.5 8h9M5.8 5.6 3.5 8l2.3 2.4M10.2 5.6 12.5 8l-2.3 2.4"/></symbol>
     <symbol id="i-zoomsel" viewBox="0 0 16 16"><path d="M1.5 5V1.5H5M11 1.5h3.5V5M14.5 11v3.5H11M5 14.5H1.5V11"/><rect x="4.8" y="4.8" width="6.4" height="6.4" fill="currentColor"/></symbol>
-    <symbol id="i-find" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l4 4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 16 16"><path d="M10 1.8 14.2 6l-1.6.5-2.4 2.4-.3 3.1-1.6 1.6-3-3L2 13.9l3.3-3.3-3-3 1.6-1.6 3.1-.3 2.4-2.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-find" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l4 4"/></symbol>
     <symbol id="i-save" viewBox="0 0 16 16"><path d="M2.5 2.5h8.6l2.4 2.4v8.6h-11z"/><path d="M5 2.5v3.6h5.2V2.5M4.6 13.5V9.2h6.8v4.3"/></symbol>
   </defs>
 </svg>
@@ -470,7 +471,8 @@
             <hr>
             <label class="popfield">How many <input id="inscount" type="number" min="1" max="50" value="2" aria-label="How many pages to add"></label>
             <label class="popfield">Where <select id="inswhere" aria-label="Where to add the pages"><option value="after">After this page</option><option value="before">Before this page</option></select></label>
-            <button id="insmany" class="primary" title="Add this many blank pages">Add pages</button>
+            <label class="popfield">With <select id="inswith" aria-label="What is on the pages added"><option value="none">Nothing on them</option><option value="copy">A copy of this page</option></select></label>
+            <button id="insmany" class="primary" title="Add this many pages">Add pages</button>
           </div></div></span></div>
         <div class="gl">Pages</div>
       </div>
@@ -565,6 +567,7 @@
               <button data-pn="bl" title="In the footer, on the left">Bottom left</button>
               <button data-pn="bc" title="In the footer, in the middle">Bottom centre</button>
               <button data-pn="br" title="In the footer, on the right">Bottom right</button>
+              <button data-pn="bo" title="For a booklet: on the right of right-hand pages and on the left of left-hand pages">Bottom, outside edge</button>
               <button id="pnsection" role="menuitemcheckbox" aria-checked="false" title="From this page on, the numbers can be written another way or start again">Start a new section on this page</button>
               <div id="pnwhich" hidden></div>
               <div class="pnstyles" role="group" aria-label="Number style"><button data-pf="" title="1, 2, 3">1 2 3</button><button data-pf="i" title="i, ii, iii">i ii iii</button><button data-pf="I" title="I, II, III">I II III</button><button data-pf="a" title="a, b, c">a b c</button><button data-pf="A" title="A, B, C">A B C</button></div>
@@ -727,9 +730,22 @@
         <div class="gb col"><div class="menu"><button id="mastersbtn" class="ib" aria-haspopup="true" aria-expanded="false" title="Choose which master page this page uses, or make another"><svg class="i"><use href="#i-pagedup"/></svg>Master pages ▾</button>
           <div class="pop right ticks" id="masterpop" hidden>
             <div id="masterlist" role="group" aria-label="Master page for this page"></div>
-            <button id="masterall" class="sep" title="Every page uses the master page this one does">Use this one for all pages</button>
+            <div class="ph sep" id="masterfor">Use this one for</div>
+            <button id="masterall" title="Every page uses the master page this one does">All pages</button>
+            <button id="masterright" title="Pages 1, 3, 5 and so on: the right-hand pages of a booklet. Pages you add later follow">Right-hand pages (1, 3, 5)</button>
+            <button id="masterleft" title="Pages 2, 4, 6 and so on: the left-hand pages of a booklet. Pages you add later follow">Left-hand pages (2, 4, 6)</button>
+            <div class="popfield"><label for="masterpages">Pages</label> <input id="masterpages" type="text" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="masterpageswhy" title="Such as 2-4, 7"><button id="masterpagesgo" class="primary" title="These pages use the master page this one does (Enter)">Use</button></div>
+            <p id="masterpageswhy" class="popwhy" role="alert" hidden></p>
             <button id="masterfirst" role="menuitemcheckbox" aria-checked="false" title="Page 1 gets a master page of its own, so that it can have another header and footer, or none">Different first page</button>
             <button id="masternew" title="A blank master page for this page">New master page</button>
+            <button id="mastercopy" title="Another master page with the same things on it, used by this page: change it without changing the other pages">Make a copy for this page</button>
+            <button id="masterren" aria-expanded="false" title="Give the master page this page uses another name">Rename…</button>
+            <div class="popbox" id="masterrenbox" hidden>
+              <label class="popfield">New name <input id="masterrenname" data-esc="1" type="text" maxlength="40" autocomplete="off" spellcheck="false" aria-label="New name of the master page"></label>
+              <button id="masterrenok" class="primary" title="Rename it (Enter)">Rename</button>
+              <p id="masterrenwhy" class="popwhy" role="alert" hidden></p>
+            </div>
+            <button id="masterdel" title="Take this master page out of the publication. Its pages use another one">Delete the master page</button>
           </div></div>
           <button id="mastermode" class="tog ib" aria-pressed="false" title="Edit the items shared by every page that uses this page's master (headers, footers, page numbers)"><svg class="i"><use href="#i-master"/></svg>Edit master page</button></div>
         <div class="gl">Master page</div>
@@ -752,7 +768,11 @@
         <div class="gb col">
           <div class="r"><button id="mailprev" class="tog ib" title="Show the page as one person will get it" disabled><svg class="i"><use href="#i-eye"/></svg>Preview</button>
             <div class="menu"><button id="mailfind" class="ib" title="Find somebody (or something) on the list and show their page" aria-haspopup="true" aria-expanded="false" aria-controls="mailfindpop" disabled><svg class="i"><use href="#i-find"/></svg>Find person ▾</button>
-              <div class="pop" id="mailfindpop" hidden><label class="popfield wide">Any word on their row<input id="mailfindq" type="search" autocomplete="off" spellcheck="false" aria-label="Find on the list" aria-controls="mailfindlist"></label><div id="mailfindlist" role="group" aria-label="Found"></div></div>
+              <div class="pop" id="mailfindpop" hidden><label class="popfield wide">Any word on their row<input id="mailfindq" type="search" autocomplete="off" spellcheck="false" aria-label="Find on the list" aria-controls="mailfindlist"></label><div id="mailfindlist" role="group" aria-label="Found"></div>
+                <button id="mailonly" class="sep" title="Everybody else on the list is left out of the copies">Copies for these only</button>
+                <button id="mailnone" title="No copies for everybody found, those not shown here too">Leave these out</button>
+                <button id="mailall" title="Nobody is left out any more">Put everybody back</button>
+                <label class="popfield sortby">Put the list in order of <select id="mailsort" aria-label="Column to put the list in order of"></select></label></div>
             </div>
             <button id="mailskip" class="tog ib" aria-pressed="false" title="Make no copy for the person shown. Click again to put them back" disabled><svg class="i"><use href="#i-leave"/></svg>Leave out</button></div>
           <div class="r"><button id="mailfirst" class="ib" title="The first person" aria-label="First person" disabled><svg class="i"><use href="#i-first"/></svg></button><button id="mailback" class="ib" title="The person before" aria-label="Previous person" disabled><svg class="i"><use href="#i-prev"/></svg></button><input id="mailno" type="text" inputmode="numeric" title="Type a number to go to that person" aria-label="Number of the person shown" disabled><span id="mailwho" role="status"></span><button id="mailnext" class="ib" title="The next person" aria-label="Next person" disabled><svg class="i"><use href="#i-next"/></svg></button><button id="mailend" class="ib" title="The last person" aria-label="Last person" disabled><svg class="i"><use href="#i-last"/></svg></button></div>
@@ -1528,12 +1548,24 @@
     <div id="assocask" hidden role="region" aria-label="Open Publisher files with OpenPub">
       <b>Open .pub files with OpenPub?</b>
       <span>Publisher files aren't set to open with OpenPub on this computer yet.</span>
-      <span class="btns"><button id="assocyes" class="primary" title="Make OpenPub open .pub files when they are double-clicked">Yes, set it up</button><button id="assocno" title="Don't ask again">Not now</button></span>
+      <span class="btns"><button id="assocyes" class="primary" title="Make OpenPub open .pub files when they are double-clicked">Yes, set it up</button><button id="assocno" title="It won't ask again. You can do this later under File > Options">No thanks</button></span>
     </div>
     <section id="fp-new" hidden>
       <h1>New</h1>
       <p class="lead">Start a blank publication. Choose the page size.</p>
+      <label class="askcheck apart" hidden><input type="checkbox" id="newapart"> Open in a new window, and keep this publication open</label>
       <div id="newcards" class="cards"></div>
+      <div id="newown" class="exportset" role="group" aria-label="Size of the page" hidden>
+        <label class="askfield">Width <input id="neww" type="text" maxlength="12" autocomplete="off" aria-describedby="newwhy"></label>
+        <label class="askfield">Height <input id="newh" type="text" maxlength="12" autocomplete="off" aria-describedby="newwhy"></label>
+        <button id="newgo" class="primary" title="Start a publication of this size (Enter)">Create</button>
+        <p id="newwhy" class="askwhy" role="alert" hidden></p>
+      </div>
+      <div id="ownbox" hidden>
+        <h2>Your templates</h2>
+        <p class="lead">Publications you saved as templates (File &gt; Info). You get a copy to work on: the template itself stays as it is.</p>
+        <div id="owncards" class="cards"></div>
+      </div>
       <div id="schoolbox" hidden>
         <h2>From your school</h2>
         <p class="lead">Templates your school has set up. You get a copy to work on: the template itself stays as it is.</p>
@@ -1546,7 +1578,13 @@
     <section id="fp-open" hidden>
       <h1>Open</h1>
       <p class="lead">Open a Microsoft Publisher (.pub) or OpenPub (.opub) file. You can also drop a file onto this window.</p>
+      <div id="unsavedbox" hidden>
+        <h2>Work that wasn't saved</h2>
+        <p class="lead">OpenPub kept a copy of this work when it stopped or was closed. Open it to look at it and save it. It opens in this window.</p>
+        <div id="unsaved" role="list"></div>
+      </div>
       <p><button id="open" class="primary big" title="Find a publication on this computer or a network drive (Ctrl+O)">Browse…</button></p>
+      <label class="askcheck apart" hidden><input type="checkbox" id="openapart"> Open in a new window, and keep this publication open</label>
       <h2>Recent</h2>
       <div id="recent" role="list"></div>
       <h2>Convert a whole folder</h2>
@@ -1561,13 +1599,24 @@
       <h1>Export</h1>
       <p class="lead">Save a copy of this publication in another format. The publication itself isn't changed.</p>
       <h2>PDF</h2>
+      <div class="exportset" role="group" aria-label="What goes in the PDF">
+        <label class="askfield">Pages <select id="pdfwhich"><option value="all">All pages</option><option value="this">The page I'm on</option><option value="some">These pages:</option></select></label>
+        <input id="pdfpages" type="text" maxlength="60" autocomplete="off" placeholder="2-4, 7" aria-label="Pages to put in the PDF, such as 2-4, 7" aria-describedby="pdfwhy" hidden>
+        <label class="askfield">Pictures <select id="pdfpics" title="How sharp the photos in the PDF are"><option value="small">Smaller file, to e-mail</option><option value="usual" selected>Usual</option><option value="best">Best, for a print shop</option></select></label>
+        <p id="pdfwhy" class="askwhy" role="alert" hidden></p>
+      </div>
       <div class="rows">
-        <button id="pdf" class="rowbtn" title="Save every page as a PDF"><b>PDF</b><span>Every page at its real size, with real text. Best for sharing and printing.</span></button>
+        <button id="pdf" class="rowbtn" title="Save the pages chosen above as a PDF"><b>PDF</b><span>Each page at its real size, with real text. Best for sharing and printing.</span></button>
         <button id="pdfbook" class="rowbtn" title="Save a PDF laid out as a folded booklet"><b>PDF booklet</b><span id="pdfbookinfo">The pages two to a side, ready to print on both sides and fold (see File &gt; Print).</span></button>
+        <label class="askfield under">Paper for the booklet <select id="pdfbookpaper"></select></label>
       </div>
       <h2>Pictures</h2>
+      <div class="exportset" role="group" aria-label="How sharp the pictures are">
+        <label class="askfield">Sharpness <select id="picdpi" title="Very large pages are made a little less sharp than this, to keep the pictures to a size programs can open"><option value="96">For a screen: small files (96 dots per inch)</option><option value="150" selected>Usual (150 dots per inch)</option><option value="300">For printing: large files (300 dots per inch)</option></select></label>
+      </div>
       <div class="rows">
-        <button id="png" class="rowbtn"><b>Picture of this page</b><span>The page you are on as a PNG picture (150 dots per inch), for a website, an e-mail or a slide.</span></button>
+        <button id="png" class="rowbtn" title="Save the page you are on as a PNG picture"><b>Picture of this page (PNG)</b><span>Sharp text: best for posters on a website, in an e-mail or on a slide.</span></button>
+        <button id="jpg" class="rowbtn" title="Save the page you are on as a JPG picture"><b>Picture of this page (JPG)</b><span>A smaller file: best for a page with photos.</span></button>
         <button id="pngall" class="rowbtn" title="Save every page as a PNG picture, in a new folder"><b>Pictures of every page (PNG)</b><span>Each page as its own picture, in a new folder you choose the place for. Sharp text; best for posters on a screen.</span></button>
         <button id="jpgall" class="rowbtn" title="Save every page as a JPG picture, in a new folder"><b>Pictures of every page (JPG)</b><span>The same as smaller files: best for pages with photos, for websites and for slides.</span></button>
       </div>
@@ -1584,6 +1633,7 @@
       <div class="rows">
         <button id="print" class="rowbtn" title="Print every page (Ctrl+P)"><b>Print every page</b><span>Each page on its own sheet of paper, at its real size.</span></button>
         <button id="printbook" class="rowbtn" title="Print the pages two to a sheet, in the order for folding into a booklet"><b>Print as a folded booklet</b><span id="bookinfo">Pages two to a side, in the order needed to fold the stack in half and staple it in the middle.</span></button>
+        <label class="askfield under">Paper for the booklet <select id="bookpaper"></select></label>
         <button id="printposter" class="rowbtn" aria-expanded="false" aria-controls="posterbox" title="Print one page large, over several sheets to trim and glue together"><b>Print as a large poster</b><span>One page made bigger, over several sheets of A4 or A3 to glue together.</span></button>
         <button id="printsheet" class="rowbtn" aria-expanded="false" aria-controls="sheetsbox" title="Print small pages side by side on each sheet of paper, to cut out"><b>Print several to a sheet</b><span id="sheetsay">Small pages such as badges, tickets and postcards, side by side on A4 or A3, to cut out.</span></button>
         <button id="printcheck" class="rowbtn" title="Look for things to fix before printing (File > Info)"><b>Check first</b><span>Text that doesn't fit, objects off the page, blurry pictures, placeholder text left in.</span></button>
@@ -1640,11 +1690,12 @@
       <p class="lead">Looks for things that spoil a printout or a piece of work: text that doesn't fit, objects off the page, blurry pictures, empty boxes, placeholder text left in and fonts this computer doesn't have.</p>
       <p><button id="checkpub" class="primary" title="Look through every page for things to fix before printing">Check the publication</button></p>
       <div id="checklist" role="list" aria-live="polite"></div>
-      <div id="tplsave" hidden>
-        <h2>School template</h2>
-        <p class="lead">Save this publication into the school's template folder. It is then listed for everyone under File &gt; New &gt; From your school, and each person who chooses it gets a copy.</p>
+      <div id="tplsave">
+        <h2>Template</h2>
+        <p class="lead">Save a copy of this publication to start others from. It is then listed under File &gt; New, and whoever chooses it gets a copy.</p>
         <p><label class="askfield">Name <input id="tplname" type="text" maxlength="80" autocomplete="off" aria-label="Template name"></label>
-          <button id="tplsavebtn" title="Save into the school's template folder under this name">Save as a school template</button></p>
+          <label class="askfield" id="tplwherebox" hidden>For <select id="tplwhere"><option value="own">me only</option><option value="school">everybody at school</option></select></label>
+          <button id="tplsavebtn" title="Save a copy as a template under this name">Save as a template</button></p>
         <p id="tplsaved" class="lead" aria-live="polite"></p>
       </div>
       <h2>Fonts</h2>
@@ -1670,8 +1721,8 @@
         <div><h3>Add WordArt</h3><p><b>Insert</b> &gt; <b>WordArt</b>, type your words in the box that appears, then press <kbd>Esc</kbd>. Double-click WordArt to change its words. <b>Shape Format</b> &gt; <b>WordArt shape</b> bends it into an arch, a circle or a wave - make the box square for a round circle. <b>Letters</b> puts them further apart, or one above the other. The menu shows ready-made looks to start from.</p></div>
         <div><h3>Change how OpenPub works</h3><p><b>File</b> &gt; <b>Options</b>: measure in inches or millimetres, choose what shows when OpenPub starts, the language of new text, the folder to save in, and more. Each change is kept straight away.</p></div>
         <div><h3>Undo a mistake</h3><p><kbd>Ctrl+Z</kbd> takes back the last change (again for the one before); <kbd>Ctrl+Y</kbd> puts it back. While typing it takes back a word at a time.</p></div>
-        <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly.</p></div>
-        <div><h3>Make a PDF or print</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>PDF</b> to hand in or share; <b>File</b> &gt; <b>Print</b> (<kbd>Ctrl+P</kbd>) to print.</p></div>
+        <div><h3>Save your work</h3><p><kbd>Ctrl+S</kbd>. OpenPub saves an OpenPub (.opub) file; a Publisher (.pub) file you opened is left as it was. Unsaved work is kept in a recovery copy and offered back if OpenPub closes unexpectedly. <b>File</b> &gt; <b>Open</b> &gt; <b>Work that wasn't saved</b> lists the copies.</p></div>
+        <div><h3>Make a PDF or print</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>PDF</b> to hand in or share; <b>File</b> &gt; <b>Print</b> (<kbd>Ctrl+P</kbd>) to print. For only some pages, choose <b>These pages</b> first and type them, such as 2-4. If the file is too big to e-mail, choose <b>Smaller file</b> under <b>Pictures</b>.</p></div>
         <div><h3>Right-click</h3><p>Right-click an object for copy, paste, delete, bring to front and more; right-click an empty part of the page to add a text box there.</p></div>
       </div>
       <h2>Words and typing</h2>
@@ -1742,10 +1793,11 @@
         <div><h3>Pages</h3><p>The <b>Page Design</b> tab adds, copies, deletes and moves pages, and changes the page size, background and border. If the new size is smaller, what no longer fits is put beside the page, on the grey, for you to drag back. Things on the master page appear on every page. For several blank pages at once: <b>Insert</b> &gt; the arrow by <b>Page</b>.</p></div>
         <div><h3>A border round the page</h3><p><b>Page Design</b> &gt; <b>Page border</b>: lines, dashes, stars, snowflakes, balloons and more. Its colour, width and how far it is from the edge are in the same menu. <b>No border</b> takes it off again.</p></div>
         <div><h3>A background for the page</h3><p><b>Page Design</b> &gt; <b>Background</b>: a pale colour, a blend, a texture or a picture of your own, faint enough to read over. Under <b>Make your own</b>, mix two colours or choose a pattern. <b>None</b> or <b>Remove</b> takes it off again, and <b>Apply to all pages</b> is in the same menu. A picture already on the page: right-click it and choose <b>Make it the page background</b>.</p></div>
-        <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu.</p></div>
+        <div><h3>Page numbers</h3><p><b>Insert</b> &gt; <b>Page number</b>, then where: top or bottom, left, centre or right. It goes on every page. <b>Insert</b> &gt; <b>Header</b> or <b>Footer</b> lets you type words there: press Tab for the centre and again for the right, then <b>Close master page</b>. The style (i, ii, iii) and the first number are in the Page number menu. For a booklet, <b>Bottom, outside edge</b> puts the number on the right of right-hand pages and the left of left-hand ones.</p></div>
         <div><h3>Start the page numbers again</h3><p>For a cover or contents page with its own numbers (i, ii, iii): go to the page where the numbers should change, <b>Insert</b> &gt; <b>Page number</b> &gt; <b>Start a new section on this page</b>. Then untick <b>Carry on from the page before</b> or choose another style. Right-clicking a page in the list on the left does it too.</p></div>
         <div><h3>A front page without the header</h3><p><b>Page Design</b> &gt; <b>Master pages</b> &gt; <b>Different first page</b>. Page 1 then has a header and footer of its own, or none. The same menu chooses the master page for any other page.</p></div>
-        <div><h3>Margins, columns and guides</h3><p><b>Page Design</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page Design</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. None of them are printed. The <b>Guides</b> menu has ready-made layouts, such as thirds or a heading over two columns, and turns the snapping on and off. Hold <kbd>Alt</kbd> while dragging to place something freely.</p></div>
+        <div><h3>One master page for some of the pages</h3><p><b>Page Design</b> &gt; <b>Master pages</b>: choose the master page, then <b>Use this one for</b> all pages, the right-hand or left-hand pages, or type the pages, such as 2-4. <b>Make a copy for this page</b> gives a page its own, to change without changing the others. <b>Rename</b> and <b>Delete the master page</b> are there too.</p></div>
+        <div><h3>Margins, columns and guides</h3><p><b>Page Design</b> &gt; <b>Margins</b> sets the dashed lines you work inside, and <b>Columns</b> there divides the page up. <b>Page Design</b> &gt; <b>Guides</b>, or dragging from a ruler, adds a green line to this page that things snap to. Right-click a guide to type its exact position or delete it. None of them are printed. The <b>Guides</b> menu has ready-made layouts, such as thirds or a heading over two columns, and turns the snapping on and off. Hold <kbd>Alt</kbd> while dragging to place something freely.</p></div>
       </div>
       <h2>Ready-made looks and parts</h2>
       <div class="howto">
@@ -1762,13 +1814,15 @@
       <div class="howto">
         <div><h3>Check before printing</h3><p><b>File</b> &gt; <b>Info</b> &gt; <b>Check the publication</b> (or <b>File</b> &gt; <b>Print</b> &gt; <b>Check first</b>) lists text that doesn't fit, things off the page, blurry pictures and placeholder text left in. <b>Show</b> takes you to each one.</p></div>
         <div><h3>Print a large poster</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a large poster</b>. Choose how many sheets, print, cut along the dashed lines and glue the sheets together.</p></div>
-        <div><h3>Print a folded booklet</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a folded booklet</b>, then print on both sides, flipping on the short edge. Fold the stack in half and staple it.</p></div>
+        <div><h3>Print a folded booklet</h3><p><b>File</b> &gt; <b>Print</b> &gt; <b>Print as a folded booklet</b>, then print on both sides, flipping on the short edge. Fold the stack in half and staple it. Choose the paper under it first: A4 pages at full size need A3 paper.</p></div>
         <div><h3>Print badges or tickets several to a sheet</h3><p>When the pages are small: <b>File</b> &gt; <b>Print</b> &gt; <b>Print several to a sheet</b>. Small marks show where to cut, when there is room round the pages.</p></div>
         <div><h3>Pages as pictures</h3><p><b>File</b> &gt; <b>Export</b> &gt; <b>Pictures of every page</b> saves each page as a PNG or JPG picture in a new folder, for a website, a slide show or a screen.</p></div>
       </div>
       <h2>Mail merge</h2>
       <div class="howto">
         <div><h3>Certificates, letters or badges for a list of people (mail merge)</h3><p><b>Mailings</b> &gt; <b>Choose list</b>: open the Excel or CSV file, or paste the cells with their headings. Click where a name should go, then <b>Insert field</b>. <b>Preview</b> shows each person's page; <b>Make copies</b> opens the finished pages in a new window, ready to print. The list is not saved in the publication.</p></div>
+        <div><h3>Mail merge for only some of the people</h3><p><b>Mailings</b> &gt; <b>Find</b>: type a word on their row, such as a form, then <b>Copies for these only</b> or <b>Leave these out</b>. The same menu puts the list in order, for example of surname. <b>Put everybody back</b> undoes it.</p></div>
+        <div><h3>Start new work from one of your own publications</h3><p>Open it, then <b>File</b> &gt; <b>Info</b> &gt; <b>Save as a template</b>. It is then under <b>Your templates</b> in <b>File</b> &gt; <b>New</b>, and choosing it opens a copy.</p></div>
         <div><h3>A different picture for each person or thing</h3><p>Put the pictures in one folder, and their file names in a column of the list. Then <b>Mailings</b> &gt; <b>Insert field</b>, choose the column under <b>A picture for each</b>, and show OpenPub the folder with <b>Pictures folder</b>.</p></div>
         <div><h3>Addresses, and leaving somebody out</h3><p><b>Mailings</b> &gt; <b>Insert field</b> &gt; <b>Address, a line for each part</b> puts in the name and address together; a line somebody has nothing for is left out of their copy. <b>Find person</b> goes to somebody's page, and <b>Leave out</b> makes no copy for the person shown. For a letter, type <b>Dear</b> and then insert the name.</p></div>
         <div><h3>A catalogue or price list from a list</h3><p>Lay out one item at the top of the page with its fields and picture. Then <b>Mailings</b> &gt; <b>Make copies</b> &gt; <b>Repeat the block for each row</b>. As many as fit go on each page.</p></div>
@@ -1880,6 +1934,19 @@
   </div>
 </div>
 
+<div id="gposask" hidden>
+  <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="gposq" aria-describedby="gposd">
+    <h2 id="gposq">Position of the guide</h2>
+    <p id="gposd"></p>
+    <label class="askfield"><span id="gposl">From the top</span> <input id="gpos" type="text" maxlength="20" spellcheck="false" autocomplete="off" aria-describedby="gposwhy"></label>
+    <p id="gposwhy" class="askwhy" role="alert" hidden></p>
+    <div class="askbtns">
+      <button id="gposok" class="primary" title="Put the guide there (Enter)">OK</button>
+      <button id="gposcancel" title="Leave it where it is (Esc)">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div id="qrask" hidden>
   <div class="askbox" role="dialog" aria-modal="true" aria-labelledby="qrq" aria-describedby="qrd">
     <h2 id="qrq">QR code</h2>
@@ -1901,6 +1968,7 @@
     <div class="askbtns">
       <button id="listok" class="primary" title="Use this list" disabled>Use this list</button>
       <button id="listfile" title="Read the list from an Excel workbook (.xlsx) or a CSV file">Open an Excel or CSV file…</button>
+      <button id="listoff" title="The publication has no list any more. Its fields stay where they are" hidden>Take the list away</button>
       <button id="listcancel" title="Change nothing (Esc)">Cancel</button>
     </div>
     <input id="listpick" type="file" accept=".xlsx,.xlsm,.csv,.txt,.xls" hidden aria-label="Excel or CSV file">
