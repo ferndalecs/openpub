@@ -68,8 +68,7 @@ impl WordPics {
     pub fn begin(target: &Path, width: f64, height: f64) -> Result<WordPics, String> {
         let (width, height) = (width.clamp(36.0, 14400.0), height.clamp(36.0, 14400.0));
         let k = (WORD_MAX / width.max(height)).min(1.0);
-        let tmp = target.with_extension("docx.tmp");
-        let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let (tmp, file) = openpub_core::export::create_temp(target, &mut std::fs::OpenOptions::new()).map_err(|e| e.to_string())?;
         Ok(WordPics { zip: zip::ZipWriter::new(file), tmp, target: target.to_path_buf(), width: width * k, height: height * k, pages: Vec::new() })
     }
 
@@ -165,12 +164,16 @@ mod tests {
         // A2 upright (1191 x 1684 pt): taller than Word's largest page, so made smaller in proportion
         let mut w = WordPics::begin(&target, 1190.55, 1683.78).unwrap();
         w.add(PNG, "Sports  day\n\"Friday\" <2pm> & all welcome").unwrap();
+        // A second window abandoning an export to the same name must leave ours alone.
+        let second = WordPics::begin(&target, 595.0, 842.0).unwrap();
+        assert_ne!(second.tmp, w.tmp);
+        second.abandon();
         w.add(JPG, "").unwrap();
         assert!(w.add(b"GIF89a....", "x").is_err());
         assert!(!target.exists());
         let out = w.finish().unwrap();
         assert_eq!(out, target);
-        assert!(!dir.join("poster.docx.tmp").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&target).unwrap()).unwrap();
         let mut names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();

@@ -299,9 +299,18 @@ pub fn used_pictures(doc: &mut serde_json::Value, images: &[openpub_core::model:
 
 pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
     // write next to the target first so a failure can't destroy an existing file
-    let tmp = path.with_extension("opub.tmp");
+    let tmp = write_temp(doc, path, &mut std::fs::OpenOptions::new(), None)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        e.to_string()
+    })
+}
+
+/// Recovery copies need the same format and version markers as ordinary publications.
+/// Without them, modern WordArt can be mistaken for the slants in files from 0.3.14.
+pub fn write_temp(doc: &Document, path: &Path, options: &mut std::fs::OpenOptions, recovery: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let (tmp, file) = openpub_core::export::create_temp(path, options).map_err(|e| e.to_string())?;
     let result = (|| -> Result<(), String> {
-        let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         let mut zip = zip::ZipWriter::new(file);
         let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -310,9 +319,13 @@ pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
         let kept = used_pictures(&mut value, &doc.images);
         value["format"] = format_needed(&value).into();
         zip.write_all(value.to_string().as_bytes()).map_err(|e| e.to_string())?;
-        // which OpenPub wrote it (files without this are from 0.3.14 or older: see `read`)
+        // Which OpenPub wrote it (see `read` for files without this).
         zip.start_file(VERSION_FILE, deflate).map_err(|e| e.to_string())?;
         zip.write_all(format!("OpenPub {}\n", env!("CARGO_PKG_VERSION")).as_bytes()).map_err(|e| e.to_string())?;
+        if let Some(meta) = recovery {
+            zip.start_file("recovery.json", deflate).map_err(|e| e.to_string())?;
+            zip.write_all(meta.as_bytes()).map_err(|e| e.to_string())?;
+        }
         for (i, img) in kept.iter().map(|i| &doc.images[*i]).enumerate() {
             // pictures are already compressed
             zip.start_file(format!("images/{i}.{}", image_ext(&img.mime)), stored).map_err(|e| e.to_string())?;
@@ -322,11 +335,10 @@ pub fn write(doc: &Document, path: &Path) -> Result<(), String> {
         zip.finish().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
         Ok(())
     })();
-    let result = result.and_then(|()| std::fs::rename(&tmp, path).map_err(|e| e.to_string()));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    result
+    result.map(|()| tmp)
 }
 
 const VERSION_FILE: &str = "openpub-version.txt";
@@ -385,7 +397,8 @@ pub fn read(path: &Path) -> Result<Document, String> {
     drop(json);
     clean_colours(&mut value);
     let mut doc: Document = serde_json::from_value(value).map_err(|e| format!("The document is damaged: {e}"))?;
-    if doc.format > OPUB_FORMAT {
+    let recovery = zip.by_name("recovery.json").is_ok();
+    if doc.format > OPUB_FORMAT && !(recovery && doc.newer.is_some()) {
         // saved by a newer OpenPub, in a format this one doesn't know: say which (see `Document::newer`)
         let mut by = String::new();
         if let Ok(f) = zip.by_name(VERSION_FILE) {
@@ -394,7 +407,9 @@ pub fn read(path: &Path) -> Result<Document, String> {
         let by: String = by.trim().trim_start_matches("OpenPub").trim().chars().filter(|c| c.is_ascii_digit() || *c == '.').take(20).collect();
         doc.newer = Some(by);
     }
-    if zip.by_name(VERSION_FILE).is_err() {
+    // Recovery copies made before the version marker was added but carrying a format
+    // number (introduced in 0.3.47) also use Office's current shape numbers.
+    if zip.by_name(VERSION_FILE).is_err() && !(doc.format > 0 && recovery) {
         // OpenPub 0.3.14 and older drew WordArt shapes 168 and 169 slanting (and its WordArt
         // style list saved its "Slant up/down" as them); they are Office's "fade right/left",
         // its slants being 172 and 173. Older files keep the look they were made with.
@@ -476,6 +491,40 @@ mod tests {
     }
 
     #[test]
+    fn recovery_keeps_wordart_and_format() {
+        use crate::recovery;
+        let path = std::env::temp_dir().join(format!("opub-recover-art-{}.opub", std::process::id()));
+        let roundtrip = |doc: &Document| {
+            let tmp = recovery::write_temp(doc, &recovery::Meta::default(), &path).unwrap();
+            recovery::finish(&tmp, &path).unwrap();
+            let (back, _) = recovery::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            back
+        };
+        let mut doc = doc_with_wordart(168);
+        doc.scratch.push(doc_with_wordart(169).pages[0].shapes.remove(0));
+        let back = roundtrip(&doc);
+        assert_eq!(back.pages[0].shapes[0].shape_type, 168);
+        assert_eq!(back.scratch[0].shape_type, 169);
+        assert_eq!(back.format, 12);
+        doc.format = OPUB_FORMAT + 1;
+        doc.newer = Some("9.9.9".into());
+        assert_eq!(roundtrip(&doc).newer, doc.newer);
+    }
+
+    #[test]
+    fn saving_leaves_another_writers_temporary_file_alone() {
+        let path = std::env::temp_dir().join(format!("opub-save-{}.opub", std::process::id()));
+        let other = path.with_extension("opub.tmp");
+        std::fs::write(&other, "other work").unwrap();
+        write(&doc_with_wordart(168), &path).unwrap();
+        let untouched = std::fs::read_to_string(&other).ok();
+        std::fs::remove_file(&path).unwrap();
+        let _ = std::fs::remove_file(other);
+        assert_eq!(untouched.as_deref(), Some("other work"));
+    }
+
+    #[test]
     fn old_slants_keep_their_look() {
         let dir = std::env::temp_dir().join(format!("opub-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -488,6 +537,22 @@ mod tests {
             zip.finish().unwrap();
         }
         assert_eq!(read(&old).unwrap().pages[0].shapes[0].shape_type, 172);
+        // A recovery copy from 0.4.22 lacks the version file too, but has a format number.
+        let copy = dir.join("old.recovery.opub");
+        {
+            let mut doc = doc_with_wordart(168);
+            doc.format = OPUB_FORMAT + 1;
+            doc.newer = Some("9.9.9".into());
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&copy).unwrap());
+            zip.start_file("document.json", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            zip.start_file("recovery.json", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"{}").unwrap();
+            zip.finish().unwrap();
+        }
+        let back = read(&copy).unwrap();
+        assert_eq!(back.pages[0].shapes[0].shape_type, 168);
+        assert_eq!(back.newer.as_deref(), Some("9.9.9"));
         // written now: 168 is "fade right" and stays so
         let new = dir.join("new.opub");
         write(&doc_with_wordart(168), &new).unwrap();

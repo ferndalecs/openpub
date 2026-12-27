@@ -1214,6 +1214,7 @@
   // 5 seconds after the first change, then at most every 30 seconds
   // (or the time chosen under File > Options).
   let autosaveTimer = 0, lastAutosave = 0;
+  let recoveryWarning = null;
   function scheduleAutosave() {
     if (autosaveTimer || !doc) return;
     const wait = lastAutosave ? Math.max(5000, prefs.recovery * 1000 - (Date.now() - lastAutosave)) : 5000;
@@ -1226,6 +1227,27 @@
     if (drag || busy) { scheduleAutosave(); return; }
     lastAutosave = Date.now();
     send({ cmd: 'autosave', doc: docJsonLive() });
+  }
+  function clearRecoveryWarning() {
+    if (recoveryWarning && recoveryWarning.isConnected) $('notes').hidden = true;
+    recoveryWarning = null;
+  }
+  function resetAutosave() {
+    // Saving removes the copy. The next change needs its own first copy after five seconds.
+    clearTimeout(autosaveTimer);
+    autosaveTimer = lastAutosave = 0;
+    clearRecoveryWarning();
+  }
+  function autosaveDone(ok, again) {
+    if (!doc || !dirty) return;
+    if (ok) clearRecoveryWarning();
+    else if (!recoveryWarning) {
+      showNotes(["OpenPub couldn't update the recovery copy. Save your work now. If saving fails, use File > Save As to choose another folder."], 0, true);
+      recoveryWarning = $('notes').firstChild;
+    }
+    // A full disk or disconnected share can clear up even if typing has stopped.
+    if (again) autosaveNow();
+    else if (!ok) scheduleAutosave();
   }
   /** The publication as JSON with the text being typed in it, without ending the typing. */
   function docJsonLive() {
@@ -1275,6 +1297,7 @@
       scheduleAutosave();
       if (!unsavedSince) unsavedSince = Date.now();
     } else {
+      resetAutosave();
       unsavedSince = 0;
       remindAfter = 5 * 60000;
       $('savebar').hidden = true;
@@ -16810,9 +16833,7 @@
     rowsWas = null;
     redoStack.length = 0;
     dirty = false;
-    clearTimeout(autosaveTimer);
-    autosaveTimer = 0;
-    lastAutosave = 0;
+    resetAutosave();
     cancelTool();
     hideCtx();
     hideSwatches();
@@ -19107,6 +19128,7 @@
     // (what the key tips need: web/keytips.js)
     keys: { showTab, tab: () => activeTab, announce, closeMenus, blocked: () => busy || !!waEdit || askOpen() || linkAskOpen() || guideAskOpen() || gposAskOpen() || tabAskOpen() || altAskOpen() || calAskOpen() || qrAskOpen() || shrinkAskOpen() || partAskOpen() || listAskOpen() || fileAskOpen() || !!drag },
     reload: load,
+    autosaveDone,
     merged: (path) => { mail.made = path; },
     mergePictures,
     drag: (v) => {

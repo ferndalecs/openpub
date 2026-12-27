@@ -335,9 +335,8 @@ pub fn export_docx(doc: &Document, path: &std::path::Path) -> Result<(), String>
     );
 
     // written next to the target first, so a failure can't destroy a document already there
-    let tmp = path.with_extension("docx.tmp");
+    let (tmp, file) = crate::export::create_temp(path, &mut std::fs::OpenOptions::new()).map_err(|e| format!("Couldn't create {}: {e}", path.display()))?;
     let written = (|| -> Result<(), String> {
-    let file = std::fs::File::create(&tmp).map_err(|e| format!("Couldn't create {}: {e}", path.display()))?;
     let mut zw = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);

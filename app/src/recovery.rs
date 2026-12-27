@@ -11,7 +11,7 @@
 //! crashed - and is offered back the next time.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use openpub_core::model::Document;
@@ -132,39 +132,10 @@ pub fn adopt(file: &Path) -> Option<Active> {
 
 /// Writes a copy to a temporary file next to `file` (the caller then calls `finish`).
 pub fn write_temp(doc: &Document, meta: &Meta, file: &Path) -> Result<PathBuf, String> {
-    let tmp = {
-        let mut s = file.as_os_str().to_owned();
-        s.push(".tmp");
-        PathBuf::from(s)
-    };
-    let result = (|| -> Result<(), String> {
-        let mut o = OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        hidden(&mut o);
-        let f = o.open(&tmp).map_err(|e| e.to_string())?;
-        let mut zip = zip::ZipWriter::new(f);
-        let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        zip.start_file("document.json", deflate).map_err(|e| e.to_string())?;
-        let mut value = serde_json::to_value(doc).map_err(|e| e.to_string())?;
-        let kept = crate::opub::used_pictures(&mut value, &doc.images);
-        zip.write_all(value.to_string().as_bytes()).map_err(|e| e.to_string())?;
-        zip.start_file("recovery.json", deflate).map_err(|e| e.to_string())?;
-        zip.write_all(serde_json::to_string(meta).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
-        for (i, img) in kept.iter().map(|i| &doc.images[*i]).enumerate() {
-            zip.start_file(format!("images/{i}.{}", openpub_core::export::image_ext(&img.mime)), stored).map_err(|e| e.to_string())?;
-            zip.write_all(&img.bytes).map_err(|e| e.to_string())?;
-        }
-        zip.finish().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
-        Ok(())
-    })();
-    match result {
-        Ok(()) => Ok(tmp),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    let mut options = OpenOptions::new();
+    hidden(&mut options);
+    let json = serde_json::to_string(meta).map_err(|e| e.to_string())?;
+    crate::opub::write_temp(doc, file, &mut options, Some(&json))
 }
 
 /// Puts a finished temporary copy in place.

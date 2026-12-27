@@ -106,6 +106,8 @@ struct State {
     /// Counts the times the copy was let go: a copy still being written for an older one is thrown away.
     recovery_gen: u64,
     autosave_busy: bool,
+    /// Another copy came due while one was being written. Ask for the latest edits when it finishes.
+    autosave_again: bool,
     /// While testing: recovery copies are written only when a test asks for them.
     autosave_test: bool,
     /// Recovery copies written (for tests).
@@ -125,6 +127,7 @@ struct State {
 fn drop_recovery(state: &Mutex<State>) {
     let mut st = state.lock().unwrap();
     st.recovery_gen += 1;
+    st.autosave_again = false;
     if let Some(a) = st.recovery.take() {
         recovery::discard(a);
     }
@@ -1411,13 +1414,21 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Autosave { doc }) => {
                 let job = {
                     let mut st = state.lock().unwrap();
-                    if !st.dirty || st.autosave_busy || (st.testing && !st.autosave_test) || st.json.is_none() {
+                    if !st.dirty || (st.testing && !st.autosave_test) || st.json.is_none() {
+                        return;
+                    }
+                    if st.autosave_busy {
+                        st.autosave_again = true;
                         return;
                     }
                     if st.recovery.is_none() {
                         st.recovery = recovery::start(st.path.as_deref());
                     }
-                    let Some(file) = st.recovery.as_ref().map(|a| a.file.clone()) else { return };
+                    let Some(file) = st.recovery.as_ref().map(|a| a.file.clone()) else {
+                        drop(st);
+                        let _ = webview.evaluate_script("window.OpenPubApp && OpenPubApp.autosaveDone(false, false)");
+                        return;
+                    };
                     st.autosave_busy = true;
                     let meta = recovery::Meta { name: st.name.clone(), original: st.path.clone(), time: recovery::now(), seen: recovery::Meta::seen_as(st.stamp) };
                     (st.images.clone(), meta, file, st.recovery_gen)
@@ -1432,19 +1443,26 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Autosaved { generation, file, result }) => {
                 let mut st = state.lock().unwrap();
                 st.autosave_busy = false;
-                match result {
-                    // (only if the copy is still wanted: the publication may have been saved meanwhile)
-                    Ok(tmp) if generation == st.recovery_gen && st.recovery.as_ref().map(|a| a.file == file).unwrap_or(false) => {
-                        if recovery::finish(&tmp, &file).is_ok() {
-                            recovery::index_add(&file);
-                            st.autosaves += 1;
-                        }
+                let again = std::mem::take(&mut st.autosave_again) && st.dirty;
+                // The old publication may have been saved or replaced. Only a waiting request
+                // for the current publication should be acted on in that case.
+                let current = generation == st.recovery_gen && st.recovery.as_ref().is_some_and(|a| a.file == file);
+                let ok = if current {
+                    let written = result.and_then(|tmp| recovery::finish(&tmp, &file)).is_ok();
+                    if written {
+                        recovery::index_add(&file);
+                        st.autosaves += 1;
                     }
-                    Ok(tmp) => {
+                    written
+                } else {
+                    if let Ok(tmp) = result {
                         let _ = std::fs::remove_file(tmp);
                     }
-                    // (tried again with the next change)
-                    Err(_) => {}
+                    true
+                };
+                drop(st);
+                if current || again {
+                    let _ = webview.evaluate_script(&format!("window.OpenPubApp && OpenPubApp.autosaveDone({ok}, {again})"));
                 }
             }
             Event::UserEvent(UserEvent::Ready) => {
@@ -2599,7 +2617,7 @@ mod tests {
         let path = dir.join("empty.opub");
         let doc = Document { width: 595.0, height: 842.0, ..Default::default() };
         opub::write(&doc, &path).unwrap();
-        assert!(!dir.join("empty.opub.tmp").exists(), "the temporary file is gone");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the temporary file is gone");
         let err = opub::read(&path).unwrap_err();
         assert!(err.contains("no pages"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);

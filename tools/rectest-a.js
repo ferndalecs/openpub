@@ -22,10 +22,14 @@ const state = async () => (await fetch('state.json?v=' + Date.now())).json();
     const flow = T.shapeEl(page, box).querySelector('.op-flow');
     T.startEdit(page, box, flow, null, { a: { p: 0, o: 1e9 }, b: { p: 0, o: 1e9 } });
     await wait(100);
-    document.execCommand('insertText', false, ' LIVE');
-    T.autosaveNow(); await wait(2000);
+    // Two copies due together. The second has the last letters typed before the crash.
+    document.execCommand('insertText', false, ' LI');
+    T.autosaveNow();
+    document.execCommand('insertText', false, 'VE');
+    T.autosaveNow();
+    for (let i = 0; i < 80 && (await state()).autosaves < 3; i++) await wait(100);
     st = await state();
-    check('a copy can be written while typing, without stopping it', st.autosaves === 2 && T.state().editing, [st.autosaves, T.state().editing]);
+    check('the last copy is written too, without stopping typing', st.autosaves === 3 && T.state().editing, [st.autosaves, T.state().editing]);
     log(`SUMMARY ${okN} OK, ${failN} FAIL`);
     log('KILL-ME');
   } catch (e) { check('no error', false, String(e)); log(`SUMMARY ${okN} OK, ${failN} FAIL`); log('KILL-ME'); }

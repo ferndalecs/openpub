@@ -3,6 +3,24 @@
 use crate::model::Document;
 use std::path::Path;
 
+/// Reserve a private file in the destination folder for an atomic rename. A second window
+/// or a previous interrupted save may already have a temporary file here.
+pub fn create_temp(target: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    options.write(true).create_new(true);
+    for _ in 0..100 {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = target.with_file_name(format!(".openpub-{}-{n}.tmp", std::process::id()));
+        match options.open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "Couldn't reserve a temporary file"))
+}
+
 /// The page renderer, with the shape geometry library it uses in front of it.
 pub const RENDER_JS: &str = concat!(include_str!("../../web/shapes.js"), "\n", include_str!("../../web/render.js"));
 pub const HYPHEN_JS: &str = include_str!("../../web/hyphen.js");

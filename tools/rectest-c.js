@@ -13,6 +13,17 @@ const state = async () => (await fetch('state.json?v=' + Date.now())).json();
     T.addBasic(1); await wait(200);
     T.autosaveNow(); await wait(2000);
     check('a copy is kept', !!(await state()).recovery);
+    // One unreadable snapshot, then no more changes. The page should warn once and retry.
+    const width = T.doc().width;
+    T.prefsNow().recovery = 5;
+    T.doc().width = 'invalid';
+    T.autosaveNow();
+    T.doc().width = width;
+    const warning = () => !$('notes').hidden && $('notes').getAttribute('role') === 'alert' && /recovery copy/.test($('notes').textContent);
+    for (let i = 0; i < 30 && !warning(); i++) await wait(100);
+    check('a failed copy warns the user to save', warning() && /Save As/.test($('notes').textContent));
+    for (let i = 0; i < 90 && (await state()).autosaves < 2; i++) await wait(100);
+    check('a successful retry clears the warning and leaves the work unsaved', (await state()).autosaves === 2 && !warning() && T.state().dirty);
     // a new publication, unsaved for a while
     T.send({ cmd: 'new', width: 595.276, height: 841.89 });
     await wait(1500);
